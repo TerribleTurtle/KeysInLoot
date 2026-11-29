@@ -1,0 +1,472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/TerribleTurtle/DynamicKeyLoot/schemas/config.schema.json",
+  "title": "Dynamic Key Loot Configuration Schema (v4)",
+  "description": "Configuration schema for Dynamic Key Loot v3.0.0+ (configVersion 4).",
+  "type": "object",
+  "required": [
+    "configVersion",
+    "enabled",
+    "preset"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "configVersion": {
+      "const": 4,
+      "description": "Configuration schema version (must be 4)."
+    },
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "Master switch. Set to false to disable all Dynamic Key Loot features without uninstalling."
+    },
+    "preset": {
+      "type": "string",
+      "enum": [
+        "Hardcore",
+        "Balanced",
+        "Casual",
+        "Custom"
+      ],
+      "default": "Balanced",
+      "description": "Built-in balance personality ('Hardcore', 'Balanced', 'Casual') or 'Custom' for full manual control."
+    },
+    "spawnWeightMultiplier": {
+      "type": "number",
+      "minimum": 0.0,
+      "default": 1.0,
+      "description": "Global container key-rate multiplier applied on top of the active preset (1.0 = preset default)."
+    },
+    "maxCombinedKeyMultiplier": {
+      "type": "number",
+      "minimum": 1.0,
+      "default": 15.0,
+      "description": "Safety ceiling on stacked per-key smart rules (LevelProgression * OwnedKeyDampening * ActiveQuestBoost)."
+    },
+    "fleaPriceMultiplier": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.0,
+      "default": null,
+      "description": "Optional Flea Market price multiplier override. Leave null to use the active preset (1.0 across all built-in presets)."
+    },
+    "traderPriceMultiplier": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.0,
+      "default": null,
+      "description": "Optional Handbook & Trader cash key price multiplier override. Leave null to use the active preset (1.0 across all built-in presets, preserving Cultist Circle 400k thresholds)."
+    },
+    "banKeysFromFence": {
+      "type": "boolean",
+      "default": false,
+      "description": "Opt-in toggle to add all cataloged keys to Fence's shop blacklist (defaults to false across all presets)."
+    },
+    "enableLevelScaling": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null,
+      "description": "Smoothly interpolates Rare, SuperRare, Apex, and Keycard weights by PMC/party level while keeping total container keys/100 steady."
+    },
+    "enableHomeMapBoost": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null,
+      "description": "Subtly skews container key drops toward keys belonging to the current map without changing total keys per 100 containers."
+    },
+    "homeMapBoostMultiplier": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 1.0,
+      "default": null,
+      "description": "Multiplicative weight boost for keys belonging to the current map before mass-preserving normalization (null = preset: 2.2 Hardcore, 1.6 Balanced, 3.0 Casual)."
+    },
+    "enableOwnedKeyDampening": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null,
+      "description": "Reduces weights of standard keys already owned in usable condition by all active human squadmates (null = preset: false Hardcore, true Balanced/Casual)."
+    },
+    "ownedKeyMultiplier": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "default": null,
+      "description": "Multiplier applied to already-owned non-exempt standard keys (0.65 Balanced [-35%], 0.45 Casual [-55%], 1.0 Hardcore [Off], 0.0 removes owned standard keys)."
+    },
+    "exemptJackpotKeysFromDampening": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null,
+      "description": "Spares all Keycards, curated 1..10-use consumable/jackpot keys (43 items), and <=10-use modded keys from anti-duplicate dampening."
+    },
+    "enableQuestKeyBoost": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null,
+      "description": "Boosts door keys needed for currently active (Started) quests when at least one active player still lacks a usable copy."
+    },
+    "questKeyBoostMultiplier": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 1.0,
+      "default": null,
+      "description": "Multiplier applied to unowned keys required by active quests (null = preset: 2.0 Hardcore, 3.0 Balanced, 4.0 Casual)."
+    },
+    "enableLooseKeyBoost": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null,
+      "description": "Revives broken ultra-low world loose key hooks using smooth odds-saturation while keeping Mixed valuable spots 100% mass-neutral."
+    },
+    "looseKeyMultiplier": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.0,
+      "default": null,
+      "description": "Odds multiplier for non-guaranteed Pure Key loose spawns below maxLooseKeyProbability (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual)."
+    },
+    "maxLooseKeyProbability": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.01,
+      "maximum": 0.95,
+      "default": null,
+      "description": "Asymptotic ceiling for boosted loose key spawnpoints; vanilla hooks already >= this value stay untouched (null = preset: 0.15 Hardcore/Balanced, 0.25 Casual)."
+    },
+    "protectCappedWorldKeySpawns": {
+      "type": "boolean",
+      "default": true,
+      "description": "Excludes keys with live LootMaxSpawnLimits == 1 (Relaxation, Skybridge, Labs residential) from containers globally so containers never steal guaranteed world spawns."
+    },
+    "debugLogs": {
+      "type": "boolean",
+      "default": false,
+      "description": "Logs per-map raid snapshot, container key rates, and loose spawn statistics to the server console."
+    },
+    "mapMultipliers": {
+      "type": "object",
+      "description": "Case-insensitive per-map container key multipliers merged over built-in defaults (customs: 1.20, laboratory: 1.25, labyrinth: 1.25).",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0.0
+      }
+    },
+    "containerMultipliers": {
+      "type": "object",
+      "description": "Case-insensitive per-container-family multipliers (jacket, duffleBag, deadScav, filingCabinetDrawer, safe).",
+      "propertyNames": {
+        "pattern": "^([jJ][aA][cC][kK][eE][tT][sS]?|[dD][uU][fF][fF][lL][eE]([bB][aA][gG][sS]?)?|[dD][eE][aA][dD][sS][cC][aA][vV][sS]?|[fF][iI][lL][iI][nN][gG][cC][aA][bB][iI][nN][eE][tT]([dD][rR][aA][wW][eE][rR][sS]?)?|[dD][rR][aA][wW][eE][rR][sS]?|[sS][aA][fF][eE][sS]?)$"
+      },
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0.0
+      }
+    },
+    "custom": {
+      "$ref": "#/$defs/customPresetSettings"
+    }
+  },
+  "$defs": {
+    "rarityWeights": {
+      "type": "object",
+      "required": [
+        "notExist",
+        "common",
+        "rare",
+        "superRare",
+        "apex"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "notExist": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "common": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "rare": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "superRare": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "apex": {
+          "type": "number",
+          "minimum": 0.0
+        }
+      }
+    },
+    "tierRatios": {
+      "type": "object",
+      "required": [
+        "key",
+        "keycard",
+        "safeKey",
+        "safeKeycard"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/rarityWeights"
+        },
+        "keycard": {
+          "$ref": "#/$defs/rarityWeights"
+        },
+        "safeKey": {
+          "$ref": "#/$defs/rarityWeights"
+        },
+        "safeKeycard": {
+          "$ref": "#/$defs/rarityWeights"
+        }
+      }
+    },
+    "targetKeysPer100": {
+      "type": "object",
+      "required": [
+        "jacket",
+        "duffleBag",
+        "deadScav",
+        "filingCabinetDrawer",
+        "safe"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "jacket": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "duffleBag": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "deadScav": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "filingCabinetDrawer": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "safe": {
+          "type": "number",
+          "minimum": 0.0
+        }
+      }
+    },
+    "levelCurve": {
+      "type": "object",
+      "required": [
+        "minLevel",
+        "fullLevel",
+        "maxLevel",
+        "rareAtMin",
+        "superRareAtMin",
+        "apexAtMin",
+        "keycardAtMin",
+        "highTierAtMax"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "minLevel": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fullLevel": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxLevel": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rareAtMin": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "superRareAtMin": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "apexAtMin": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "keycardAtMin": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "highTierAtMax": {
+          "type": "number",
+          "minimum": 0.0
+        }
+      }
+    },
+    "itemCountEntry": {
+      "type": "object",
+      "required": [
+        "count",
+        "relativeProbability"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "relativeProbability": {
+          "type": "number",
+          "minimum": 0.0
+        }
+      }
+    },
+    "customPresetSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fleaPriceMultiplier": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "traderPriceMultiplier": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "enableLevelScaling": {
+          "type": "boolean"
+        },
+        "levelCurve": {
+          "$ref": "#/$defs/levelCurve"
+        },
+        "enableHomeMapBoost": {
+          "type": "boolean"
+        },
+        "homeMapBoostMultiplier": {
+          "type": "number",
+          "minimum": 1.0
+        },
+        "enableOwnedKeyDampening": {
+          "type": "boolean"
+        },
+        "ownedKeyMultiplier": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "exemptJackpotKeysFromDampening": {
+          "type": "boolean"
+        },
+        "enableQuestKeyBoost": {
+          "type": "boolean"
+        },
+        "questKeyBoostMultiplier": {
+          "type": "number",
+          "minimum": 1.0
+        },
+        "enableLooseKeyBoost": {
+          "type": "boolean"
+        },
+        "looseKeyMultiplier": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "maxLooseKeyProbability": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 0.95
+        },
+        "overrideLootDistribution": {
+          "type": "boolean"
+        },
+        "minCellsH": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 14
+        },
+        "minCellsV": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 14
+        },
+        "jacketsItemCounts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/itemCountEntry"
+          }
+        },
+        "duffleBagsItemCounts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/itemCountEntry"
+          }
+        },
+        "deadScavsItemCounts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/itemCountEntry"
+          }
+        },
+        "targetKeysPer100Containers": {
+          "$ref": "#/$defs/targetKeysPer100"
+        },
+        "tierRatios": {
+          "$ref": "#/$defs/tierRatios"
+        },
+        "customContainerTargets": {
+          "type": "object",
+          "description": "Extra container template MongoIds to inject keys into (at N keys per 100 containers) without modifying their grids.",
+          "propertyNames": {
+            "pattern": "^[0-9a-fA-F]{24}$"
+          },
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0.0
+          }
+        }
+      }
+    }
+  }
+}

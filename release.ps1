@@ -15,6 +15,56 @@ $testCsprojPath = [System.IO.Path]::Combine($repoRoot, "DynamicKeyLoot.Tests", "
 $pluginPath = [System.IO.Path]::Combine($repoRoot, "DynamicKeyLoot", "DynamicKeyLootPlugin.cs")
 $changelogPath = [System.IO.Path]::Combine($repoRoot, "CHANGELOG.md")
 $distSptPath = [System.IO.Path]::Combine($repoRoot, "dist", "SPT")
+$configJsoncPath = [System.IO.Path]::Combine($repoRoot, "config.jsonc")
+$catalogJsoncPath = [System.IO.Path]::Combine($repoRoot, "data", "key_catalog.jsonc")
+$configSchemaPath = [System.IO.Path]::Combine($repoRoot, "schemas", "config.schema.json")
+$catalogSchemaPath = [System.IO.Path]::Combine($repoRoot, "schemas", "key_catalog.schema.json")
+
+function ConvertFrom-JsoncToPureJson {
+    param([Parameter(Mandatory = $true)][string]$FilePath)
+
+    $opts = [System.Text.Json.JsonDocumentOptions]::new()
+    $opts.CommentHandling = [System.Text.Json.JsonCommentHandling]::Skip
+    $opts.AllowTrailingCommas = $true
+
+    $raw = [System.IO.File]::ReadAllText($FilePath, [System.Text.Encoding]::UTF8)
+    $doc = [System.Text.Json.JsonDocument]::Parse($raw, $opts)
+    try {
+        $ms = [System.IO.MemoryStream]::new()
+        $writer = [System.Text.Json.Utf8JsonWriter]::new($ms)
+        try {
+            $doc.WriteTo($writer)
+            $writer.Flush()
+            return [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
+        } finally {
+            $writer.Dispose()
+            $ms.Dispose()
+        }
+    } finally {
+        $doc.Dispose()
+    }
+}
+
+Write-Host "Validating config.jsonc and data/key_catalog.jsonc against Draft 2020-12 JSON Schemas..."
+foreach ($pair in @(
+    @{ Jsonc = $configJsoncPath; Schema = $configSchemaPath; Label = "config.jsonc" },
+    @{ Jsonc = $catalogJsoncPath; Schema = $catalogSchemaPath; Label = "data/key_catalog.jsonc" }
+)) {
+    if (-not (Test-Path -LiteralPath $pair.Jsonc)) {
+        throw "Required data file not found: $($pair.Jsonc)"
+    }
+    if (-not (Test-Path -LiteralPath $pair.Schema)) {
+        throw "Required schema file not found: $($pair.Schema)"
+    }
+    $schemaRaw = [System.IO.File]::ReadAllText($pair.Schema, [System.Text.Encoding]::UTF8)
+    if ($schemaRaw -match '\(\?[imsx-]+\)') {
+        throw "Non-ECMA-262 inline regex flag found in '$($pair.Schema)'; use standard ECMA-262 character classes."
+    }
+    $pureJson = ConvertFrom-JsoncToPureJson -FilePath $pair.Jsonc
+    if (-not (Test-Json -Json $pureJson -SchemaFile $pair.Schema)) {
+        throw "JSON Schema validation failed for '$($pair.Label)' against '$($pair.Schema)'."
+    }
+}
 
 Write-Host "Parsing version from $csprojPath..."
 [xml]$project = Get-Content -LiteralPath $csprojPath -Raw -Encoding UTF8
@@ -26,12 +76,25 @@ if ([string]::IsNullOrWhiteSpace($version)) {
 
 Write-Host "Verifying ModMetadata.Version in $pluginPath..."
 $pluginSource = Get-Content -LiteralPath $pluginPath -Raw -Encoding UTF8
-if ($pluginSource -notmatch 'SemanticVersioning\.Version\s+Version\s*\{[^}]*\}\s*=\s*(?:new\s+SemanticVersioning\.Version|new)\(\s*"([^"]+)"\s*\)') {
+if ($pluginSource -notmatch 'SemanticVersioning\.Version\s+Version\s*\{[^}]*\}\s*=\s*(?:new\s+SemanticVersioning\.Version|new)\(\s*([^)]+)\)') {
     throw "Could not parse ModMetadata.Version in $pluginPath"
 }
-$metadataVersion = $matches[1].Trim()
+$rawVersionExpr = $matches[1].Trim()
+if ($rawVersionExpr -match '^"([^"]+)"$') {
+    $metadataVersion = $matches[1].Trim()
+} elseif ($rawVersionExpr -eq 'BalanceConstants.ModVersion') {
+    $constantsPath = [System.IO.Path]::Combine($repoRoot, "DynamicKeyLoot", "Core", "BalanceConstants.cs")
+    $constantsSource = Get-Content -LiteralPath $constantsPath -Raw -Encoding UTF8
+    if ($constantsSource -notmatch 'ModVersion\s*=\s*"([^"]+)"') {
+        throw "Could not resolve BalanceConstants.ModVersion in $constantsPath"
+    }
+    $metadataVersion = $matches[1].Trim()
+} else {
+    throw "Unrecognized ModMetadata.Version initializer '$rawVersionExpr' in $pluginPath"
+}
+
 if ($metadataVersion -ne $version) {
-    throw "Version mismatch: DynamicKeyLoot.csproj <Version> is '$version', whereas ModMetadata.Version in DynamicKeyLootPlugin.cs is '$metadataVersion'."
+    throw "Version mismatch: DynamicKeyLoot.csproj <Version> is '$version', whereas ModMetadata.Version is '$metadataVersion'."
 }
 
 $releaseTag = if ([string]::IsNullOrWhiteSpace($TagName)) { $version } else { $TagName.Trim() }
@@ -73,33 +136,36 @@ if ($forbiddenFiles.Count -gt 0) {
     throw "Forbidden debug/dependency/source files staged in dist/SPT: $badList"
 }
 
+$expectedEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+@(
+    "user/mods/DynamicKeyLoot/DynamicKeyLoot.dll",
+    "user/mods/DynamicKeyLoot/config.jsonc",
+    "user/mods/DynamicKeyLoot/data/key_catalog.jsonc",
+    "user/mods/DynamicKeyLoot/schemas/config.schema.json",
+    "user/mods/DynamicKeyLoot/schemas/key_catalog.schema.json"
+) | ForEach-Object { [void]$expectedEntries.Add($_) }
+
+$seenEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 $entryPairs = @()
-$locationFileCount = 0
-$hasDll = $false
-$hasConfig = $false
 
 foreach ($file in $stagedFiles) {
     if (-not $file.FullName.StartsWith($stagePrefix, [System.StringComparison]::Ordinal)) {
         throw "Staged file '$($file.FullName)' is outside '$stagePrefix'."
     }
     $relPosix = $file.FullName.Substring($stagePrefix.Length).Replace('\', '/')
-    if ($relPosix -eq "user/mods/DynamicKeyLoot/DynamicKeyLoot.dll") {
-        $hasDll = $true
-    } elseif ($relPosix -eq "user/mods/DynamicKeyLoot/config.jsonc") {
-        $hasConfig = $true
-    } elseif ($relPosix -match '^user/mods/DynamicKeyLoot/locations/[^/]+\.jsonc$') {
-        $locationFileCount++
-    } else {
+    if (-not $expectedEntries.Contains($relPosix)) {
         throw "Unexpected file staged in dist/SPT: '$relPosix'"
     }
+    [void]$seenEntries.Add($relPosix)
     $entryPairs += [PSCustomObject]@{
         FullName  = $file.FullName
         EntryName = $relPosix
     }
 }
 
-if (-not $hasDll -or -not $hasConfig -or $locationFileCount -lt 13) {
-    throw "Incomplete staging tree in dist/SPT (dll=$hasDll, config=$hasConfig, locations=$locationFileCount)."
+if ($seenEntries.Count -ne $expectedEntries.Count) {
+    $missing = @($expectedEntries | Where-Object { -not $seenEntries.Contains($_) }) -join ", "
+    throw "Incomplete staging tree in dist/SPT; missing required files: $missing"
 }
 
 $zipName = "DynamicKeyLoot-$version.zip"

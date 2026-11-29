@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/TerribleTurtle/DynamicKeyLoot/schemas/key_catalog.schema.json",
+  "title": "Dynamic Key Loot Curated Key Catalog Schema (v1)",
+  "description": "4-tier gameplay/economic rarity and relationship catalog for Dynamic Key Loot v3.0.0+.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "keys"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Relative or URI reference to this JSON Schema."
+    },
+    "schemaVersion": {
+      "const": 1,
+      "description": "Catalog schema version (must be 1)."
+    },
+    "keys": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/catalogKeyEntry"
+      }
+    }
+  },
+  "$defs": {
+    "mongoId": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{24}$"
+    },
+    "catalogKeyEntry": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "rarity",
+        "isMapEntryKey",
+        "exemptFromDampening",
+        "homeMaps",
+        "questIds",
+        "cappedLooseSpawnMaps"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/mongoId",
+          "description": "24-hex EFT item template MongoId."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable English item name."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "key",
+            "keycard"
+          ],
+          "description": "Whether the item inherits KeyMechanical ('key') or Keycard ('keycard')."
+        },
+        "rarity": {
+          "type": "string",
+          "enum": [
+            "common",
+            "rare",
+            "superRare",
+            "apex"
+          ],
+          "description": "Curated 4-tier gameplay/economic rarity."
+        },
+        "isMapEntryKey": {
+          "type": "boolean",
+          "description": "True for map-entry keycards (Labs access, Labrys access) that remain global across maps rather than home-map boosted."
+        },
+        "exemptFromDampening": {
+          "type": "boolean",
+          "description": "True for consumable 1..10-use keys, Keycards, and select chase keys spared from anti-duplicate dampening when exemptJackpotKeysFromDampening is enabled."
+        },
+        "homeMaps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "EFT location IDs / folder names where this key unlocks a door or container."
+        },
+        "questIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mongoId"
+          },
+          "description": "EFT quest IDs whose completion directly requires or benefits from this door key."
+        },
+        "cappedLooseSpawnMaps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Lowercase map slugs where vanilla SPT enforces LootMaxSpawnLimits == 1 on world spawns."
+        }
+      }
+    }
+  }
+}

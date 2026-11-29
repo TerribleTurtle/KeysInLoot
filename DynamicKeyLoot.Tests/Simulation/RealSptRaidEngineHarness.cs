@@ -1,5 +1,8 @@
+using System.Collections.Frozen;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using DynamicKeyLoot.Core;
+using DynamicKeyLoot.Features;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.Server.Core.Generators.Loot;
 using SPTarkov.Server.Core.Helpers.InRaid;
@@ -31,10 +34,17 @@ public sealed record RealRaidContainerStats(
     double TotalKeysPer100IncludingForced,
     double AvgTotalKeysPerRaid);
 
+public sealed record WholeRaidSummaryStats(
+    int RaidsSimulated,
+    Dictionary<MongoId, RealRaidContainerStats> ContainerStats,
+    double AvgLooseCatalogKeysPerRaid,
+    int CappedWorldKeyContainerDrops);
+
 /// <summary>
 /// Boots SPT 4.1.6's actual compiled <see cref="LocationLootGenerator"/> against a live read-only
-/// SPT_Data folder (with real staticContainers.json, statics.json, staticAmmo.json, globals.json
-/// weapon presets, seasonal event filters, and per-raid LootMaxSpawnLimits) to verify 1:1 raid parity.
+/// <c>SPT_Data</c> directory—including <c>GenerateLocationLoot</c> (both static containers AND loose world
+/// spawns, weapon presets, seasonal event exclusions, and per-raid <c>CounterTrackerHelper</c>
+/// <c>LootMaxSpawnLimits</c>)—to verify 1:1 raid parity.
 /// </summary>
 public sealed class RealSptRaidEngineHarness
 {
@@ -44,7 +54,10 @@ public sealed class RealSptRaidEngineHarness
     private readonly CounterTrackerHelper _counterTracker;
     private readonly ICloner _cloner;
     private readonly Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>> _staticAmmoByMap;
-    public IReadOnlySet<MongoId> InjectedKeyIds { get; }
+
+    public KeyCatalog KeyCatalog { get; }
+    public MutableRaidSnapshotProvider SnapshotProvider { get; }
+    public LocationConfig LocationConfig => _locationConfig;
 
     private RealSptRaidEngineHarness(
         LocationLootGenerator generator,
@@ -53,7 +66,8 @@ public sealed class RealSptRaidEngineHarness
         CounterTrackerHelper counterTracker,
         ICloner cloner,
         Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>> staticAmmoByMap,
-        IReadOnlySet<MongoId> injectedKeyIds)
+        KeyCatalog keyCatalog,
+        MutableRaidSnapshotProvider snapshotProvider)
     {
         _generator = generator;
         _locationTable = locationTable;
@@ -61,19 +75,19 @@ public sealed class RealSptRaidEngineHarness
         _counterTracker = counterTracker;
         _cloner = cloner;
         _staticAmmoByMap = staticAmmoByMap;
-        InjectedKeyIds = injectedKeyIds;
+        KeyCatalog = keyCatalog;
+        SnapshotProvider = snapshotProvider;
     }
 
-    public static async Task<RealSptRaidEngineHarness> CreateAsync(string sptDataPath, string rawProfile)
+    public static async Task<RealSptRaidEngineHarness> CreateAsync(
+        string sptDataPath,
+        string presetName = "Balanced",
+        Action<DynamicKeyLootConfig>? configure = null,
+        Func<string, RaidSnapshot>? snapshotFactory = null)
     {
         string root = System.IO.Path.GetFullPath(sptDataPath);
-        var asm = typeof(JsonUtil).Assembly;
-        var regs = asm.GetTypes()
-            .Where(t => !t.IsAbstract && !t.IsInterface && typeof(IJsonConverterRegistrator).IsAssignableFrom(t)
-                        && t.GetConstructors().Any(c => c.GetParameters().Length == 0))
-            .Select(t => (IJsonConverterRegistrator)Activator.CreateInstance(t)!)
-            .ToList();
-        var jsonUtil = new JsonUtil(regs);
+        JsonUtil jsonUtil = SptDatabaseLoader.CreateSptJsonUtil();
+        ICloner cloner = new SPTarkov.Server.Core.Utils.Cloners.FastCloner();
 
         var items = jsonUtil.DeserializeFromFile<Dictionary<MongoId, TemplateItem>>(
             System.IO.Path.Combine(root, "database", "templates", "items.json"))!;
@@ -83,8 +97,8 @@ public sealed class RealSptRaidEngineHarness
             System.IO.Path.Combine(root, "database", "templates", "prices.json"))!;
         var defaultEqPresets = jsonUtil.DeserializeFromFile<List<DefaultEquipmentPreset>>(
             System.IO.Path.Combine(root, "database", "templates", "defaultEquipmentPresets.json"))!;
-        var globalTable = jsonUtil.DeserializeFromFile<GlobalTable>(
-            System.IO.Path.Combine(root, "database", "globals.json"))!;
+        var globalTable = SptDatabaseLoader.DeserializeGlobalTableForLoot(
+            jsonUtil, System.IO.Path.Combine(root, "database", "globals.json"));
         var itemCfg = jsonUtil.DeserializeFromFile<ItemConfig>(
             System.IO.Path.Combine(root, "configs", "item.json"))!;
         var traderCfg = jsonUtil.DeserializeFromFile<TraderConfig>(
@@ -138,42 +152,27 @@ public sealed class RealSptRaidEngineHarness
                 typeof(Location).GetProperty("Statics")!.SetValue(loc, statics);
             }
 
-            string staticLootFile = System.IO.Path.Combine(mapDir, "staticLoot.json");
-            string staticContFile = System.IO.Path.Combine(mapDir, "staticContainers.json");
+            var rawStaticLoot = jsonUtil.DeserializeFromFile<Dictionary<MongoId, StaticLootDetails>>(
+                System.IO.Path.Combine(mapDir, "staticLoot.json"))!;
+            var rawStaticCont = jsonUtil.DeserializeFromFile<StaticContainerDetails>(
+                System.IO.Path.Combine(mapDir, "staticContainers.json"))!;
+            var rawLooseLoot = jsonUtil.DeserializeFromFile<LooseLoot>(
+                System.IO.Path.Combine(mapDir, "looseLoot.json"))!;
 
             typeof(Location).GetProperty("Base")!.SetValue(loc, locBase);
             typeof(Location).GetProperty("StaticAmmo")!.SetValue(loc, ammo);
             typeof(Location).GetProperty("StaticLoot")!.SetValue(loc,
-                new LazyLoad<Dictionary<MongoId, StaticLootDetails>>(
-                    () => jsonUtil.DeserializeFromFile<Dictionary<MongoId, StaticLootDetails>>(staticLootFile)!, false));
+                new LazyLoad<Dictionary<MongoId, StaticLootDetails>>(() => cloner.Clone(rawStaticLoot)!, false));
             typeof(Location).GetProperty("StaticContainers")!.SetValue(loc,
-                new LazyLoad<StaticContainerDetails>(
-                    () => jsonUtil.DeserializeFromFile<StaticContainerDetails>(staticContFile)!, false));
+                new LazyLoad<StaticContainerDetails>(() => cloner.Clone(rawStaticCont)!, false));
+            typeof(Location).GetProperty("LooseLoot")!.SetValue(loc,
+                new LazyLoad<LooseLoot>(() => cloner.Clone(rawLooseLoot)!, false));
 
             typeof(LocationTable).GetProperty(propName)!.SetValue(locationTable, loc);
         }
 
-        // Execute the real DynamicKeyLoot plugin against these live tables BEFORE raid generation!
-        var modHelper = (ModHelper)RuntimeHelpers.GetUninitializedObject(typeof(ModHelper));
-        var configLoader = new DynamicKeyLootConfigLoader(NoOpLoggerProxy.Create<DynamicKeyLootConfigLoader>(), modHelper);
-        ContainerLootSimulator.ApplyProfileToLoader(configLoader, rawProfile);
-
-        var itemFilter = new ItemFilterService(itemCfg);
-        var injectedKeysSvc = new InjectedKeysService();
-
-        var plugin = new DynamicKeyLootPlugin(
-            configLoader,
-            new LootInjectionService(NoOpLoggerProxy.Create<LootInjectionService>(), templateTable, locationTable, configLoader, injectedKeysSvc, itemFilter),
-            new ItemPriceService(NoOpLoggerProxy.Create<ItemPriceService>(), templateTable, configLoader, injectedKeysSvc, traderCfg),
-            new ContainerGridService(NoOpLoggerProxy.Create<ContainerGridService>(), templateTable, configLoader),
-            NoOpLoggerProxy.Create<DynamicKeyLootPlugin>());
-
-        await plugin.OnLoadAsync(CancellationToken.None);
-
-        // Wire SPT 4.1.6's actual LocationLootGenerator and its real item/preset/seasonal helpers
-        ICloner cloner = new SPTarkov.Server.Core.Utils.Cloners.FastCloner();
+        // Wire SPT 4.1.6's actual services
         var rand = new RandomUtil(ValueSafeNoOpProxy.Create<ISptLogger<RandomUtil>>(), cloner);
-
         var localeTable = (LocaleTable)RuntimeHelpers.GetUninitializedObject(typeof(LocaleTable));
         typeof(LocaleTable).GetProperty("Global")!.SetValue(localeTable, new Dictionary<string, LazyLoad<GlobalLocaleDictionary>>
         {
@@ -183,6 +182,63 @@ public sealed class RealSptRaidEngineHarness
 
         var localeSvc = new LocaleService(ValueSafeNoOpProxy.Create<ISptLogger<LocaleService>>(), localeTable, localeCfg);
         var serverLocSvc = new InMemoryServerLocalisationService(rand, localeSvc, jsonUtil);
+        var itemFilter = new ItemFilterService(itemCfg);
+        var seasonalSvc = new SeasonalEventService(
+            ValueSafeNoOpProxy.Create<ISptLogger<SeasonalEventService>>(),
+            localeTable, globalTable, null!, locationTable, null!, null!, serverLocSvc,
+            null!, null!, locCfg, null!, seasonalCfg, null!, rand);
+
+        // Execute real DynamicKeyLoot v3.0.0 EarlyPlugin + LatePlugin
+        var modHelper = (ModHelper)RuntimeHelpers.GetUninitializedObject(typeof(ModHelper));
+        var configProvider = new ConfigProvider(TestLoggerProxy.Create<ConfigProvider>(), modHelper);
+        var rawConfig = new DynamicKeyLootConfig
+        {
+            ConfigVersion = BalanceConstants.CurrentConfigVersion,
+            Enabled = !string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase),
+            Preset = string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase) ? "Balanced" : presetName
+        };
+        configure?.Invoke(rawConfig);
+        configProvider.OverrideInMemory(rawConfig);
+
+        var keyCatalog = new KeyCatalog(configProvider, templateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
+        var snapshotProvider = new MutableRaidSnapshotProvider();
+        if (snapshotFactory != null)
+        {
+            snapshotProvider.Factory = snapshotFactory;
+        }
+
+        var weightPipeline = new WeightPipeline([
+            new LevelProgressionFeature(),
+            new HomeMapAffinityFeature(),
+            new OwnedKeyDampeningFeature(),
+            new ActiveQuestBoostFeature()
+        ]);
+
+        var genFlea = (GenerateFleaPrices)RuntimeHelpers.GetUninitializedObject(typeof(GenerateFleaPrices));
+        genFlea.UseHandbookPrice = true;
+        var dynRagfair = (Dynamic)RuntimeHelpers.GetUninitializedObject(typeof(Dynamic));
+        typeof(Dynamic).GetProperty("GenerateBaseFleaPrices")!.SetValue(dynRagfair, genFlea);
+        var ragfairCfg = (RagfairConfig)RuntimeHelpers.GetUninitializedObject(typeof(RagfairConfig));
+        typeof(RagfairConfig).GetProperty("Dynamic")!.SetValue(ragfairCfg, dynRagfair);
+
+        var economyFeature = new EconomyFeature(
+            configProvider, keyCatalog, templateTable, new TradersTable(), traderCfg, ragfairCfg,
+            TestLoggerProxy.Create<EconomyFeature>());
+        var gridFeature = new ContainerGridFeature(configProvider, templateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+        var containerLootFeature = new ContainerLootFeature(
+            configProvider, keyCatalog, snapshotProvider, weightPipeline, gridFeature, itemFilter, locCfg,
+            TestLoggerProxy.Create<ContainerLootFeature>(), seasonalSvc);
+        var looseLootFeature = new LooseLootFeature(
+            configProvider, keyCatalog, snapshotProvider, weightPipeline, TestLoggerProxy.Create<LooseLootFeature>());
+
+        var earlyPlugin = new DynamicKeyLootEarlyPlugin(
+            configProvider, keyCatalog, [economyFeature, gridFeature], TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
+        var latePlugin = new DynamicKeyLootLatePlugin(
+            configProvider, keyCatalog, locationTable, economyFeature, [containerLootFeature, looseLootFeature],
+            TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
+
+        await earlyPlugin.OnLoadAsync(CancellationToken.None);
+        await latePlugin.OnLoadAsync(CancellationToken.None);
 
         var hbHelperType = typeof(ItemHelper).GetConstructors()[0].GetParameters()[3].ParameterType;
         var hbHelper = RuntimeHelpers.GetUninitializedObject(hbHelperType);
@@ -203,10 +259,6 @@ public sealed class RealSptRaidEngineHarness
             cloner
         ])!;
         var presetHelper = new PresetHelper(globalTable, itemHelper, cloner);
-        var seasonalSvc = new SeasonalEventService(
-            ValueSafeNoOpProxy.Create<ISptLogger<SeasonalEventService>>(),
-            localeTable, globalTable, null!, locationTable, null!, null!, serverLocSvc,
-            null!, null!, locCfg, null!, seasonalCfg, null!, rand);
         var counterTracker = new CounterTrackerHelper();
 
         var generator = new LocationLootGenerator(
@@ -224,39 +276,41 @@ public sealed class RealSptRaidEngineHarness
             cloner);
 
         return new RealSptRaidEngineHarness(
-            generator, locationTable, locCfg, counterTracker, cloner, staticAmmoByMap, injectedKeysSvc.InjectedKeyIds);
+            generator, locationTable, locCfg, counterTracker, cloner, staticAmmoByMap, keyCatalog, snapshotProvider);
     }
 
-    public Dictionary<MongoId, RealRaidContainerStats> SimulateRealRaids(
+    public WholeRaidSummaryStats SimulateWholeRaids(
         string mapFolder,
         int raidCount,
         IReadOnlyCollection<MongoId> trackedContainerIds)
     {
         var trackedSet = trackedContainerIds.ToHashSet();
         var countsByContainer = trackedSet.ToDictionary(
-            id => id,
-            _ => (Containers: 0, Items: 0, RandomKeys: 0, ForcedKeys: 0));
+            static id => id,
+            static _ => (Containers: 0, Items: 0, RandomKeys: 0, ForcedKeys: 0));
 
         string locId = mapFolder.ToLowerInvariant();
-        var baseAmmo = _staticAmmoByMap[mapFolder];
-        var forcedPairs = (_locationTable.GetLocation(locId)?.StaticContainers?.Value?.StaticForced ?? [])
-            .Where(f => !string.IsNullOrEmpty(f.ContainerId))
-            .Select(f => (ContainerId: f.ContainerId!, f.ItemTpl))
+        Location loc = _locationTable.GetLocation(locId)
+                       ?? throw new InvalidOperationException($"Location '{locId}' not found.");
+
+        var forcedPairs = (loc.StaticContainers?.Value?.StaticForced ?? [])
+            .Where(static f => !string.IsNullOrEmpty(f.ContainerId))
+            .Select(static f => (ContainerId: f.ContainerId!, f.ItemTpl))
             .ToHashSet();
+
+        var cappedKeyIds = KeyCatalog.Keys
+            .Where(static k => k.CappedLooseSpawnMaps.Count > 0)
+            .Select(static k => k.Id)
+            .ToHashSet();
+
+        int totalLooseCatalogKeys = 0;
+        int cappedContainerDrops = 0;
 
         for (int r = 0; r < raidCount; r++)
         {
-            // Mirror LocationLootGenerator.GenerateLocationLoot per-raid spawn limit tracking
-            var raidLimits = _cloner.Clone(_locationConfig.LootMaxSpawnLimits.GetValueOrDefault(locId));
-            if (raidLimits != null)
-            {
-                _counterTracker.AddDataToTrack(raidLimits);
-            }
+            IEnumerable<SpawnpointTemplate> spawned = _generator.GenerateLocationLoot(locId);
 
-            var spawned = _generator.GenerateStaticContainers(locId, _cloner.Clone(baseAmmo)!);
-            _counterTracker.Clear();
-
-            foreach (var sp in spawned)
+            foreach (SpawnpointTemplate sp in spawned)
             {
                 var itemList = sp.Items?.ToList();
                 if (itemList is not { Count: > 0 })
@@ -264,52 +318,73 @@ public sealed class RealSptRaidEngineHarness
                     continue;
                 }
 
-                var rootContainerTpl = itemList[0].Template;
-                if (!trackedSet.Contains(rootContainerTpl))
-                {
-                    continue;
-                }
+                MongoId rootTpl = itemList[0].Template;
+                bool isContainerSpawn = sp.IsContainer == true || trackedSet.Contains(rootTpl);
 
-                var rootId = itemList[0].Id;
-                int rootLootItems = 0;
-                int randomKeyItems = 0;
-                int forcedKeyItems = 0;
-                var creditedForcedTpls = new HashSet<MongoId>();
-
-                for (int i = 1; i < itemList.Count; i++)
+                if (isContainerSpawn)
                 {
-                    var child = itemList[i];
-                    // Count direct container items (SlotId == "main", ParentId == rootId) rather than weapon sub-attachments
-                    if (!string.IsNullOrEmpty(child.ParentId) && child.ParentId == rootId && child.SlotId == "main")
+                    var rootId = itemList[0].Id;
+
+                    for (int i = 1; i < itemList.Count; i++)
                     {
-                        rootLootItems++;
-                        if (InjectedKeyIds.Contains(child.Template))
+                        var child = itemList[i];
+                        if (!string.IsNullOrEmpty(child.ParentId) && child.ParentId == rootId && child.SlotId == "main")
                         {
-                            if (!string.IsNullOrEmpty(sp.Id)
-                                && forcedPairs.Contains((sp.Id, child.Template))
-                                && creditedForcedTpls.Add(child.Template))
+                            if (cappedKeyIds.Contains(child.Template))
                             {
-                                forcedKeyItems++;
-                            }
-                            else
-                            {
-                                randomKeyItems++;
+                                cappedContainerDrops++;
                             }
                         }
                     }
-                }
 
-                var prev = countsByContainer[rootContainerTpl];
-                countsByContainer[rootContainerTpl] = (
-                    prev.Containers + 1,
-                    prev.Items + rootLootItems,
-                    prev.RandomKeys + randomKeyItems,
-                    prev.ForcedKeys + forcedKeyItems);
+                    if (!trackedSet.Contains(rootTpl))
+                    {
+                        continue;
+                    }
+
+                    int rootLootItems = 0;
+                    int randomKeyItems = 0;
+                    int forcedKeyItems = 0;
+                    var creditedForcedTpls = new HashSet<MongoId>();
+
+                    for (int i = 1; i < itemList.Count; i++)
+                    {
+                        var child = itemList[i];
+                        if (!string.IsNullOrEmpty(child.ParentId) && child.ParentId == rootId && child.SlotId == "main")
+                        {
+                            rootLootItems++;
+                            if (KeyCatalog.ById.ContainsKey(child.Template))
+                            {
+                                if (!string.IsNullOrEmpty(sp.Id)
+                                    && forcedPairs.Contains((sp.Id, child.Template))
+                                    && creditedForcedTpls.Add(child.Template))
+                                {
+                                    forcedKeyItems++;
+                                }
+                                else
+                                {
+                                    randomKeyItems++;
+                                }
+                            }
+                        }
+                    }
+
+                    var prev = countsByContainer[rootTpl];
+                    countsByContainer[rootTpl] = (
+                        prev.Containers + 1,
+                        prev.Items + rootLootItems,
+                        prev.RandomKeys + randomKeyItems,
+                        prev.ForcedKeys + forcedKeyItems);
+                }
+                else if (KeyCatalog.ById.ContainsKey(rootTpl))
+                {
+                    totalLooseCatalogKeys++;
+                }
             }
         }
 
-        return countsByContainer.ToDictionary(
-            kvp => kvp.Key,
+        var containerStats = countsByContainer.ToDictionary(
+            static kvp => kvp.Key,
             kvp =>
             {
                 var (c, it, rk, fk) = kvp.Value;
@@ -325,6 +400,12 @@ public sealed class RealSptRaidEngineHarness
                     TotalKeysPer100IncludingForced: c > 0 ? (100.0 * totalK / c) : 0.0,
                     AvgTotalKeysPerRaid: (double)totalK / raidCount);
             });
+
+        return new WholeRaidSummaryStats(
+            RaidsSimulated: raidCount,
+            ContainerStats: containerStats,
+            AvgLooseCatalogKeysPerRaid: (double)totalLooseCatalogKeys / raidCount,
+            CappedWorldKeyContainerDrops: cappedContainerDrops);
     }
 
     private sealed class InMemoryServerLocalisationService(RandomUtil rand, LocaleService localeSvc, JsonUtil jsonUtil)
@@ -341,11 +422,12 @@ public sealed class RealSptRaidEngineHarness
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            var ret = targetMethod?.ReturnType;
+            Type? ret = targetMethod?.ReturnType;
             if (ret == null || ret == typeof(void))
             {
                 return null;
             }
+
             return ret.IsValueType ? Activator.CreateInstance(ret) : null;
         }
 

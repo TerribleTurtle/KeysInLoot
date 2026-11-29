@@ -32,12 +32,17 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\config.jsonc" LogicalName="DynamicKeyLoot.default_config.jsonc" />
+    <EmbeddedResource Include="..\data\key_catalog.jsonc" LogicalName="DynamicKeyLoot.default_key_catalog.jsonc" />
     <None Include="..\config.jsonc">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Include="..\locations\**\*.jsonc">
+    <None Include="..\data\key_catalog.jsonc">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>locations\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <Link>data\key_catalog.jsonc</Link>
+    </None>
+    <None Include="..\schemas\*.schema.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>schemas\%(Filename)%(Extension)</Link>
     </None>
   </ItemGroup>
 

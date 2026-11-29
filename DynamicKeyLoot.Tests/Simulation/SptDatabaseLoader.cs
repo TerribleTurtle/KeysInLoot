@@ -25,17 +25,39 @@ public sealed record ItemMetadata(
     double? FleaPrice,
     int? CellsH,
     int? CellsV,
-    int? MaxCount);
+    int? MaxCount,
+    int? MaxUses = null);
+
+public sealed record RawLooseItemEntry(
+    string Id,
+    MongoId Template,
+    string? ParentId,
+    string? SlotId,
+    string? ComposedKey);
+
+public sealed record RawLooseSpawnpoint(
+    string LocationId,
+    double Probability,
+    string TemplateId,
+    bool IsAlwaysSpawn,
+    IReadOnlyList<RawLooseItemEntry> Items,
+    IReadOnlyList<(string Key, double RelativeProbability)> ItemDistribution);
 
 public sealed record RawLocationSnapshot(
     string FolderName,
     string? BaseId,
     bool HasStaticLoot,
-    IReadOnlyDictionary<MongoId, RawContainerPool> Containers);
+    IReadOnlyDictionary<MongoId, RawContainerPool> Containers,
+    IReadOnlyList<RawLooseSpawnpoint> LooseSpawnpoints);
 
 public sealed record RawContainerPool(
     IReadOnlyList<(int Count, double RelativeProbability)> ItemCountDistribution,
     IReadOnlyList<(MongoId Tpl, double RelativeProbability)> ItemDistribution);
+
+public sealed record RawTraderAssortSnapshot(
+    IReadOnlyList<(MongoId Id, MongoId Template, string ParentId, string SlotId)> Items,
+    IReadOnlyDictionary<MongoId, IReadOnlyList<IReadOnlyList<(MongoId Template, double Count)>>> BarterScheme,
+    IReadOnlyDictionary<MongoId, int> LoyalLevelItems);
 
 public sealed class SptDatabaseSnapshot
 {
@@ -44,14 +66,17 @@ public sealed class SptDatabaseSnapshot
     public required IReadOnlySet<MongoId> Blacklist { get; init; }
     public required IReadOnlySet<MongoId> LootableItemBlacklist { get; init; }
     public required IReadOnlySet<MongoId> FenceBlacklist { get; init; }
+    public required IReadOnlyDictionary<string, IReadOnlyDictionary<MongoId, int>> LootMaxSpawnLimits { get; init; }
+    public required IReadOnlyDictionary<MongoId, RawTraderAssortSnapshot> Traders { get; init; }
     public required IReadOnlyDictionary<string, RawLocationSnapshot> Locations { get; init; }
     public required IReadOnlyDictionary<MongoId, (int Width, int Height)> ItemDimensions { get; init; }
 
     /// <summary>
-    /// Creates a completely isolated in-memory SPT table environment so each profile simulation
-    /// can mutate TemplateTable, Prices, Handbook, Grids, Fence.Blacklist, and LazyLoad transformers cleanly.
+    /// Creates a completely isolated in-memory SPT table environment so each simulation or test
+    /// can mutate TemplateTable, Prices, Handbook, Grids, TradersTable, Fence.Blacklist, LocationConfig,
+    /// RagfairConfig, and LazyLoad transformers cleanly without shared state.
     /// </summary>
-    public InMemorySptEnvironment CreateFreshEnvironment()
+    public InMemorySptEnvironment CreateFreshEnvironment(bool cacheLooseLoot = false)
     {
         var itemsDict = new Dictionary<MongoId, TemplateItem>(Items.Count);
         var pricesDict = new Dictionary<MongoId, double>();
@@ -82,7 +107,7 @@ public sealed class SptDatabaseSnapshot
         typeof(TemplateTable).GetProperty("Handbook")!.SetValue(templateTable, handbook);
 
         var locationTable = (LocationTable)RuntimeHelpers.GetUninitializedObject(typeof(LocationTable));
-        PopulateLocationTable(locationTable, Locations);
+        PopulateLocationTable(locationTable, Locations, cacheLooseLoot);
 
         var itemConfig = (ItemConfig)RuntimeHelpers.GetUninitializedObject(typeof(ItemConfig));
         typeof(ItemConfig).GetProperty("Blacklist")!.SetValue(itemConfig, new HashSet<MongoId>(Blacklist));
@@ -94,12 +119,59 @@ public sealed class SptDatabaseSnapshot
         var traderConfig = (TraderConfig)RuntimeHelpers.GetUninitializedObject(typeof(TraderConfig));
         typeof(TraderConfig).GetProperty("Fence")!.SetValue(traderConfig, fenceConfig);
 
+        var locationConfig = (LocationConfig)RuntimeHelpers.GetUninitializedObject(typeof(LocationConfig));
+        var limitsDict = new Dictionary<string, Dictionary<MongoId, int>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (mapKey, mapLimits) in LootMaxSpawnLimits)
+        {
+            limitsDict[mapKey] = new Dictionary<MongoId, int>(mapLimits);
+        }
+        typeof(LocationConfig).GetProperty("LootMaxSpawnLimits")!.SetValue(locationConfig, limitsDict);
+
+        var tradersTable = new TradersTable();
+        foreach (var (traderId, rawTrader) in Traders)
+        {
+            var assort = new TraderAssort
+            {
+                Items = rawTrader.Items.Select(it => new Item
+                {
+                    Id = it.Id,
+                    Template = it.Template,
+                    ParentId = it.ParentId,
+                    SlotId = it.SlotId
+                }).ToList(),
+                BarterScheme = rawTrader.BarterScheme.ToDictionary(
+                    kvp => kvp.Key,
+                    kvp => kvp.Value.Select(group => group.Select(b => new BarterScheme
+                    {
+                        Template = b.Template,
+                        Count = b.Count
+                    }).ToList()).ToList()),
+                LoyalLevelItems = new Dictionary<MongoId, int>(rawTrader.LoyalLevelItems)
+            };
+
+            var trader = (Trader)RuntimeHelpers.GetUninitializedObject(typeof(Trader));
+            typeof(Trader).GetProperty("Assort")!.SetValue(trader, assort);
+            tradersTable[traderId] = trader;
+        }
+
+        var genFlea = (GenerateFleaPrices)RuntimeHelpers.GetUninitializedObject(typeof(GenerateFleaPrices));
+        genFlea.UseHandbookPrice = true;
+
+        var dynamicRagfair = (Dynamic)RuntimeHelpers.GetUninitializedObject(typeof(Dynamic));
+        typeof(Dynamic).GetProperty("GenerateBaseFleaPrices")!.SetValue(dynamicRagfair, genFlea);
+
+        var ragfairConfig = (RagfairConfig)RuntimeHelpers.GetUninitializedObject(typeof(RagfairConfig));
+        typeof(RagfairConfig).GetProperty("Dynamic")!.SetValue(ragfairConfig, dynamicRagfair);
+
         return new InMemorySptEnvironment(
             SourceLabel,
             templateTable,
             locationTable,
+            tradersTable,
             itemConfig,
             traderConfig,
+            locationConfig,
+            ragfairConfig,
             ItemDimensions);
     }
 
@@ -113,6 +185,7 @@ public sealed class SptDatabaseSnapshot
         var props = (TemplateItemProperties)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItemProperties));
         typeof(TemplateItemProperties).GetProperty("RarityPvE")!.SetValue(props, meta.RarityPvE);
         typeof(TemplateItemProperties).GetProperty("QuestItem")!.SetValue(props, meta.QuestItem);
+        props.MaximumNumberOfUsage = meta.MaxUses;
 
         if (meta.CellsH.HasValue && meta.CellsV.HasValue)
         {
@@ -137,9 +210,58 @@ public sealed class SptDatabaseSnapshot
         return hb;
     }
 
+    private static LooseLoot BuildFreshLooseLoot(IReadOnlyList<RawLooseSpawnpoint> rawSpawnpoints)
+    {
+        var spawnpoints = new List<Spawnpoint>(rawSpawnpoints.Count);
+        foreach (var rawSp in rawSpawnpoints)
+        {
+            var items = new List<SptLootItem>(rawSp.Items.Count);
+            foreach (var it in rawSp.Items)
+            {
+                items.Add(new SptLootItem
+                {
+                    Id = string.IsNullOrWhiteSpace(it.Id) ? new MongoId() : new MongoId(it.Id),
+                    Template = it.Template,
+                    ParentId = it.ParentId,
+                    SlotId = it.SlotId,
+                    ComposedKey = it.ComposedKey
+                });
+            }
+
+            var dist = new List<LooseLootItemDistribution>(rawSp.ItemDistribution.Count);
+            foreach (var (key, relProb) in rawSp.ItemDistribution)
+            {
+                dist.Add(new LooseLootItemDistribution
+                {
+                    ComposedKey = new ComposedKey { Key = key },
+                    RelativeProbability = relProb
+                });
+            }
+
+            spawnpoints.Add(new Spawnpoint
+            {
+                LocationId = rawSp.LocationId,
+                Probability = rawSp.Probability,
+                Template = new SpawnpointTemplate
+                {
+                    Id = rawSp.TemplateId,
+                    IsAlwaysSpawn = rawSp.IsAlwaysSpawn,
+                    Items = items
+                },
+                ItemDistribution = dist
+            });
+        }
+
+        return new LooseLoot
+        {
+            Spawnpoints = spawnpoints
+        };
+    }
+
     private static void PopulateLocationTable(
         LocationTable locationTable,
-        IReadOnlyDictionary<string, RawLocationSnapshot> locations)
+        IReadOnlyDictionary<string, RawLocationSnapshot> locations,
+        bool cacheLooseLoot)
     {
         var folderToProperty = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -184,7 +306,6 @@ public sealed class SptDatabaseSnapshot
 
             if (rawLoc.HasStaticLoot)
             {
-                // Mirrors SPT 4.x uncached LazyLoad<T>: builds a fresh dictionary each time .Value is evaluated
                 var lazyLoot = new LazyLoad<Dictionary<MongoId, StaticLootDetails>>(() =>
                 {
                     var dict = new Dictionary<MongoId, StaticLootDetails>(rawLoc.Containers.Count);
@@ -204,6 +325,12 @@ public sealed class SptDatabaseSnapshot
                 }, false);
 
                 typeof(Location).GetProperty("StaticLoot")!.SetValue(loc, lazyLoot);
+
+                LooseLoot? cachedLooseInstance = cacheLooseLoot ? BuildFreshLooseLoot(rawLoc.LooseSpawnpoints) : null;
+                var lazyLoose = new LazyLoad<LooseLoot>(
+                    () => cachedLooseInstance ?? BuildFreshLooseLoot(rawLoc.LooseSpawnpoints),
+                    false);
+                typeof(Location).GetProperty("LooseLoot")!.SetValue(loc, lazyLoose);
             }
 
             prop.SetValue(locationTable, loc);
@@ -215,8 +342,11 @@ public sealed record InMemorySptEnvironment(
     string SourceLabel,
     TemplateTable TemplateTable,
     LocationTable LocationTable,
+    TradersTable TradersTable,
     ItemConfig ItemConfig,
     TraderConfig TraderConfig,
+    LocationConfig LocationConfig,
+    RagfairConfig RagfairConfig,
     IReadOnlyDictionary<MongoId, (int Width, int Height)> ItemDimensions);
 
 public static class SptDatabaseLoader
@@ -272,7 +402,31 @@ public static class SptDatabaseLoader
                     entry.Flea,
                     entry.CellsH,
                     entry.CellsV,
-                    entry.MaxCount));
+                    entry.MaxCount,
+                    entry.MaxUses));
+            }
+
+            var lootLimits = new Dictionary<string, IReadOnlyDictionary<MongoId, int>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (mapKey, mapDict) in dto.LootMaxSpawnLimits)
+            {
+                lootLimits[mapKey] = mapDict.ToDictionary(kvp => new MongoId(kvp.Key), kvp => kvp.Value);
+            }
+
+            var traders = new Dictionary<MongoId, RawTraderAssortSnapshot>(dto.Traders.Count);
+            foreach (var (traderIdStr, tDto) in dto.Traders)
+            {
+                var tItems = tDto.Items
+                    .Select(i => (new MongoId(i.Id), new MongoId(i.Tpl), i.ParentId, i.SlotId))
+                    .ToList();
+                var tBarter = tDto.BarterScheme.ToDictionary(
+                    kvp => new MongoId(kvp.Key),
+                    kvp => (IReadOnlyList<IReadOnlyList<(MongoId Template, double Count)>>)kvp.Value
+                        .Select(grp => (IReadOnlyList<(MongoId Template, double Count)>)grp
+                            .Select(b => (new MongoId(b.Tpl), b.Count))
+                            .ToList())
+                        .ToList());
+                var tLoyal = tDto.LoyalLevelItems.ToDictionary(kvp => new MongoId(kvp.Key), kvp => kvp.Value);
+                traders[new MongoId(traderIdStr)] = new RawTraderAssortSnapshot(tItems, tBarter, tLoyal);
             }
 
             var locations = new Dictionary<string, RawLocationSnapshot>(StringComparer.OrdinalIgnoreCase);
@@ -283,15 +437,38 @@ public static class SptDatabaseLoader
                 {
                     var cid = new MongoId(cidStr);
                     var countDist = cDto.ItemCountDistribution
-                        .Select(pair => (pair[0], (double)pair[1]))
+                        .Select(pair => ((int)Math.Round(pair[0]), pair[1]))
                         .ToList();
                     var itemDist = cDto.ItemDistribution
-                        .Select(pair => (idByIndex[pair[0]], (double)pair[1]))
+                        .Select(pair => (idByIndex[(int)Math.Round(pair[0])], pair[1]))
                         .ToList();
                     containers[cid] = new RawContainerPool(countDist, itemDist);
                 }
 
-                locations[locKey] = new RawLocationSnapshot(locKey, locDto.BaseId, locDto.HasStaticLoot, containers);
+                var looseList = new List<RawLooseSpawnpoint>(locDto.LooseSpawnpoints.Count);
+                foreach (var spDto in locDto.LooseSpawnpoints)
+                {
+                    var spItems = spDto.Items
+                        .Select(it => new RawLooseItemEntry(
+                            it.Id,
+                            new MongoId(it.Tpl),
+                            it.ParentId,
+                            it.SlotId,
+                            it.ComposedKey))
+                        .ToList();
+                    var spDist = spDto.Dist
+                        .Select(d => (d.Key, d.RelProb))
+                        .ToList();
+                    looseList.Add(new RawLooseSpawnpoint(
+                        spDto.LocationId,
+                        spDto.Probability,
+                        spDto.TemplateId,
+                        spDto.IsAlwaysSpawn,
+                        spItems,
+                        spDist));
+                }
+
+                locations[locKey] = new RawLocationSnapshot(locKey, locDto.BaseId, locDto.HasStaticLoot, containers, looseList);
             }
 
             var snapshot = new SptDatabaseSnapshot
@@ -301,6 +478,8 @@ public static class SptDatabaseLoader
                 Blacklist = dto.Blacklist.Select(x => new MongoId(x)).ToHashSet(),
                 LootableItemBlacklist = dto.LootableItemBlacklist.Select(x => new MongoId(x)).ToHashSet(),
                 FenceBlacklist = dto.FenceBlacklist.Select(x => new MongoId(x)).ToHashSet(),
+                LootMaxSpawnLimits = lootLimits,
+                Traders = traders,
                 Locations = locations,
                 ItemDimensions = dims
             };
@@ -350,6 +529,10 @@ public static class SptDatabaseLoader
             var rawTraderConfig = jsonUtil.DeserializeFromFile<TraderConfig>(
                 System.IO.Path.Combine(fullRoot, "configs", "trader.json"))
                 ?? throw new InvalidDataException("Failed to deserialize configs/trader.json via SPT JsonUtil.");
+
+            var rawLocationConfig = jsonUtil.DeserializeFromFile<LocationConfig>(
+                System.IO.Path.Combine(fullRoot, "configs", "location.json"))
+                ?? throw new InvalidDataException("Failed to deserialize configs/location.json via SPT JsonUtil.");
 
             var hbById = new Dictionary<MongoId, double>();
             if (rawHandbook.Items != null)
@@ -412,7 +595,56 @@ public static class SptDatabaseLoader
                     rawPrices.TryGetValue(id, out var fp) ? fp : null,
                     cellsH,
                     cellsV,
-                    maxCount));
+                    maxCount,
+                    tpl.Properties?.MaximumNumberOfUsage));
+            }
+
+            var lootLimits = new Dictionary<string, IReadOnlyDictionary<MongoId, int>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (mapKey, mapDict) in rawLocationConfig.LootMaxSpawnLimits)
+            {
+                lootLimits[mapKey] = new Dictionary<MongoId, int>(mapDict);
+            }
+
+            var traders = new Dictionary<MongoId, RawTraderAssortSnapshot>();
+            string tradersDir = System.IO.Path.Combine(fullRoot, "database", "traders");
+            if (Directory.Exists(tradersDir))
+            {
+                foreach (var tDir in Directory.GetDirectories(tradersDir))
+                {
+                    string assortPath = System.IO.Path.Combine(tDir, "assort.json");
+                    if (!File.Exists(assortPath))
+                    {
+                        continue;
+                    }
+
+                    string folderId = System.IO.Path.GetFileName(tDir);
+                    if (folderId.Length != 24)
+                    {
+                        continue;
+                    }
+
+                    var rawAssort = jsonUtil.DeserializeFromFile<TraderAssort>(assortPath);
+                    if (rawAssort?.Items == null || rawAssort.BarterScheme == null)
+                    {
+                        continue;
+                    }
+
+                    var tItems = rawAssort.Items
+                        .Where(it => string.IsNullOrEmpty(it.ParentId) || it.ParentId == "hideout")
+                        .Select(it => (it.Id, it.Template, it.ParentId ?? "hideout", it.SlotId ?? "hideout"))
+                        .ToList();
+                    var tBarter = rawAssort.BarterScheme.ToDictionary(
+                        kvp => kvp.Key,
+                        kvp => (IReadOnlyList<IReadOnlyList<(MongoId Template, double Count)>>)kvp.Value
+                            .Select(grp => (IReadOnlyList<(MongoId Template, double Count)>)grp
+                                .Select(b => (b.Template, b.Count ?? 0.0))
+                                .ToList())
+                            .ToList());
+                    var tLoyal = rawAssort.LoyalLevelItems != null
+                        ? new Dictionary<MongoId, int>(rawAssort.LoyalLevelItems)
+                        : new Dictionary<MongoId, int>();
+                    traders[new MongoId(folderId)] = new RawTraderAssortSnapshot(tItems, tBarter, tLoyal);
+                }
             }
 
             var locations = new Dictionary<string, RawLocationSnapshot>(StringComparer.OrdinalIgnoreCase);
@@ -422,6 +654,7 @@ public static class SptDatabaseLoader
                 string folderName = System.IO.Path.GetFileName(dir);
                 string basePath = System.IO.Path.Combine(dir, "base.json");
                 string staticLootPath = System.IO.Path.Combine(dir, "staticLoot.json");
+                string looseLootPath = System.IO.Path.Combine(dir, "looseLoot.json");
 
                 string? baseId = folderName;
                 if (File.Exists(basePath))
@@ -435,7 +668,8 @@ public static class SptDatabaseLoader
 
                 if (!File.Exists(staticLootPath))
                 {
-                    locations[folderName] = new RawLocationSnapshot(folderName, baseId, false, new Dictionary<MongoId, RawContainerPool>());
+                    locations[folderName] = new RawLocationSnapshot(
+                        folderName, baseId, false, new Dictionary<MongoId, RawContainerPool>(), []);
                     continue;
                 }
 
@@ -454,7 +688,40 @@ public static class SptDatabaseLoader
                     containers[cid] = new RawContainerPool(countDist, itemDist);
                 }
 
-                locations[folderName] = new RawLocationSnapshot(folderName, baseId, true, containers);
+                var looseList = new List<RawLooseSpawnpoint>();
+                if (File.Exists(looseLootPath))
+                {
+                    var rawLoose = jsonUtil.DeserializeFromFile<LooseLoot>(looseLootPath);
+                    foreach (var sp in rawLoose?.Spawnpoints ?? [])
+                    {
+                        if (sp.Template?.Items == null || sp.ItemDistribution == null)
+                        {
+                            continue;
+                        }
+
+                        var spItems = sp.Template.Items
+                            .Select(it => new RawLooseItemEntry(
+                                it.Id.ToString(),
+                                it.Template,
+                                it.ParentId,
+                                it.SlotId,
+                                it.ComposedKey))
+                            .ToList();
+                        var spDist = sp.ItemDistribution
+                            .Where(d => !string.IsNullOrEmpty(d.ComposedKey?.Key))
+                            .Select(d => (d.ComposedKey!.Key!, d.RelativeProbability ?? 0.0))
+                            .ToList();
+                        looseList.Add(new RawLooseSpawnpoint(
+                            sp.LocationId ?? string.Empty,
+                            sp.Probability ?? 0.0,
+                            sp.Template.Id ?? string.Empty,
+                            sp.Template.IsAlwaysSpawn == true,
+                            spItems,
+                            spDist));
+                    }
+                }
+
+                locations[folderName] = new RawLocationSnapshot(folderName, baseId, true, containers, looseList);
             }
 
             var snapshot = new SptDatabaseSnapshot
@@ -464,6 +731,8 @@ public static class SptDatabaseLoader
                 Blacklist = (rawItemConfig.Blacklist ?? []).ToHashSet(),
                 LootableItemBlacklist = (rawItemConfig.LootableItemBlacklist ?? []).ToHashSet(),
                 FenceBlacklist = (rawTraderConfig.Fence?.Blacklist ?? []).ToHashSet(),
+                LootMaxSpawnLimits = lootLimits,
+                Traders = traders,
                 Locations = locations,
                 ItemDimensions = dims
             };
@@ -471,6 +740,29 @@ public static class SptDatabaseLoader
             _cachedLiveSnapshots[fullRoot] = snapshot;
             return snapshot;
         }
+    }
+
+    public static GlobalTable DeserializeGlobalTableForLoot(JsonUtil jsonUtil, string globalsPath)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(globalsPath));
+        var gt = (GlobalTable)RuntimeHelpers.GetUninitializedObject(typeof(GlobalTable));
+        if (doc.RootElement.TryGetProperty("ItemPresets", out var presetsEl))
+        {
+            var presets = jsonUtil.Deserialize<Dictionary<MongoId, Preset>>(presetsEl.GetRawText()) ?? [];
+            typeof(GlobalTable).GetProperty("ItemPresets")!.SetValue(gt, presets);
+        }
+
+        var cfgProp = typeof(GlobalTable).GetProperty("Configuration")!;
+        var cfgObj = RuntimeHelpers.GetUninitializedObject(cfgProp.PropertyType);
+        var eventTypeProp = cfgProp.PropertyType.GetProperty("EventType");
+        if (eventTypeProp != null)
+        {
+            var emptyEvents = Activator.CreateInstance(eventTypeProp.PropertyType);
+            eventTypeProp.SetValue(cfgObj, emptyEvents);
+        }
+
+        cfgProp.SetValue(gt, cfgObj);
+        return gt;
     }
 
     private static int ReadPositiveDimension(PropertyInfo? prop, TemplateItemProperties? target)
@@ -490,7 +782,7 @@ public static class SptDatabaseLoader
         return Math.Max(1, converted);
     }
 
-    private static JsonUtil CreateSptJsonUtil()
+    public static JsonUtil CreateSptJsonUtil()
     {
         var asm = typeof(JsonUtil).Assembly;
         var registrators = asm.GetTypes()
@@ -516,11 +808,53 @@ public static class SptDatabaseLoader
         [JsonPropertyName("fenceBlacklist")]
         public List<string> FenceBlacklist { get; set; } = [];
 
+        [JsonPropertyName("lootMaxSpawnLimits")]
+        public Dictionary<string, Dictionary<string, int>> LootMaxSpawnLimits { get; set; } = new();
+
+        [JsonPropertyName("traders")]
+        public Dictionary<string, GoldenTraderDto> Traders { get; set; } = new();
+
         [JsonPropertyName("items")]
         public List<GoldenItemDto> Items { get; set; } = [];
 
         [JsonPropertyName("locations")]
         public Dictionary<string, GoldenLocationDto> Locations { get; set; } = new();
+    }
+
+    private sealed class GoldenTraderDto
+    {
+        [JsonPropertyName("items")]
+        public List<GoldenAssortItemDto> Items { get; set; } = [];
+
+        [JsonPropertyName("barterScheme")]
+        public Dictionary<string, List<List<GoldenBarterEntryDto>>> BarterScheme { get; set; } = new();
+
+        [JsonPropertyName("loyalLevelItems")]
+        public Dictionary<string, int> LoyalLevelItems { get; set; } = new();
+    }
+
+    private sealed class GoldenAssortItemDto
+    {
+        [JsonPropertyName("id")]
+        public string Id { get; set; } = string.Empty;
+
+        [JsonPropertyName("tpl")]
+        public string Tpl { get; set; } = string.Empty;
+
+        [JsonPropertyName("parentId")]
+        public string ParentId { get; set; } = "hideout";
+
+        [JsonPropertyName("slotId")]
+        public string SlotId { get; set; } = "hideout";
+    }
+
+    private sealed class GoldenBarterEntryDto
+    {
+        [JsonPropertyName("count")]
+        public double Count { get; set; }
+
+        [JsonPropertyName("_tpl")]
+        public string Tpl { get; set; } = string.Empty;
     }
 
     private sealed class GoldenItemDto
@@ -560,6 +894,9 @@ public static class SptDatabaseLoader
 
         [JsonPropertyName("maxCount")]
         public int? MaxCount { get; set; }
+
+        [JsonPropertyName("maxUses")]
+        public int? MaxUses { get; set; }
     }
 
     private sealed class GoldenLocationDto
@@ -572,14 +909,65 @@ public static class SptDatabaseLoader
 
         [JsonPropertyName("containers")]
         public Dictionary<string, GoldenContainerDto> Containers { get; set; } = new();
+
+        [JsonPropertyName("looseSpawnpoints")]
+        public List<GoldenLooseSpawnpointDto> LooseSpawnpoints { get; set; } = [];
     }
 
     private sealed class GoldenContainerDto
     {
         [JsonPropertyName("itemCountDistribution")]
-        public List<int[]> ItemCountDistribution { get; set; } = [];
+        public List<double[]> ItemCountDistribution { get; set; } = [];
 
         [JsonPropertyName("itemDistribution")]
-        public List<int[]> ItemDistribution { get; set; } = [];
+        public List<double[]> ItemDistribution { get; set; } = [];
+    }
+
+    private sealed class GoldenLooseSpawnpointDto
+    {
+        [JsonPropertyName("locationId")]
+        public string LocationId { get; set; } = string.Empty;
+
+        [JsonPropertyName("probability")]
+        public double Probability { get; set; }
+
+        [JsonPropertyName("templateId")]
+        public string TemplateId { get; set; } = string.Empty;
+
+        [JsonPropertyName("isAlwaysSpawn")]
+        public bool IsAlwaysSpawn { get; set; }
+
+        [JsonPropertyName("items")]
+        public List<GoldenLooseItemDto> Items { get; set; } = [];
+
+        [JsonPropertyName("dist")]
+        public List<GoldenLooseDistDto> Dist { get; set; } = [];
+    }
+
+    private sealed class GoldenLooseItemDto
+    {
+        [JsonPropertyName("id")]
+        public string Id { get; set; } = string.Empty;
+
+        [JsonPropertyName("tpl")]
+        public string Tpl { get; set; } = string.Empty;
+
+        [JsonPropertyName("parentId")]
+        public string? ParentId { get; set; }
+
+        [JsonPropertyName("slotId")]
+        public string? SlotId { get; set; }
+
+        [JsonPropertyName("composedKey")]
+        public string? ComposedKey { get; set; }
+    }
+
+    private sealed class GoldenLooseDistDto
+    {
+        [JsonPropertyName("key")]
+        public string Key { get; set; } = string.Empty;
+
+        [JsonPropertyName("relProb")]
+        public double RelProb { get; set; }
     }
 }

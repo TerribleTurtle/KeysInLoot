@@ -1,11 +1,14 @@
+using System.Collections.Frozen;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
-using SPTarkov.Server.Core.Extensions;
+using DynamicKeyLoot.Core;
+using DynamicKeyLoot.Features;
+using SPTarkov.Common.Models.Logging;
 using SPTarkov.Server.Core.Helpers.Server;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Services.Items;
 using SPTarkov.Server.Core.Services.Server;
 
@@ -27,6 +30,7 @@ public sealed record AnalyticalContainerMetrics(
     double ExpectedCommonPer100,
     double ExpectedRarePer100,
     double ExpectedSuperRarePer100,
+    double ExpectedApexPer100,
     double ExpectedNotExistPer100);
 
 public sealed record MonteCarloContainerMetrics(
@@ -38,29 +42,32 @@ public sealed record MonteCarloContainerMetrics(
     int DroppedByMaxCount,
     int DroppedByGridFit);
 
-public sealed record ProfileSimulationRun(
-    string NormalizedProfile,
+public sealed record ModSimulationContext(
     InMemorySptEnvironment Environment,
-    DynamicKeyLootConfigLoader ConfigLoader,
-    InjectedKeysService InjectedKeysService,
-    IReadOnlySet<MongoId> AllValidKeysAndKeycardsInDatabase,
-    IReadOnlyDictionary<MongoId, string> ResolvedKeyRarities);
+    ConfigProvider ConfigProvider,
+    KeyCatalog KeyCatalog,
+    MutableRaidSnapshotProvider SnapshotProvider,
+    WeightPipeline WeightPipeline,
+    EconomyFeature EconomyFeature,
+    ContainerGridFeature GridFeature,
+    ContainerLootFeature ContainerLootFeature,
+    LooseLootFeature LooseLootFeature,
+    DynamicKeyLootEarlyPlugin EarlyPlugin,
+    DynamicKeyLootLatePlugin LatePlugin);
+
+public sealed class MutableRaidSnapshotProvider : IRaidSnapshotProvider
+{
+    public Func<string, RaidSnapshot> Factory { get; set; } = static mapId =>
+        new RaidSnapshot(mapId, PartyLevel: 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]);
+
+    public RaidSnapshot Capture(string mapId) => Factory(mapId);
+}
 
 public static class ContainerLootSimulator
 {
-    public static readonly MongoId StandardJacketId = new("578f8778245977358849a9b5");
-    public static readonly MongoId LabyrinthJacketId = new("67adf4a95247ac91530fcec7");
-    public static readonly MongoId StandardDuffleId = new("578f87a3245977356274f2cb");
-    public static readonly MongoId StandardDeadScavId = new("5909e4b686f7747f5b744fa4");
-    public static readonly MongoId LabyrinthDeadScavId = new("67adf5752fc5ee84020a9940");
-
-    /// <summary>
-    /// Exact inactive Christmas & Halloween item TPLs excluded by SPT 4.1.6's
-    /// <see cref="SeasonalEventService.GetInactiveSeasonalEventItems"/> outside active holiday events.
-    /// </summary>
     private static readonly HashSet<MongoId> InactiveSeasonalItems = BuildInactiveSeasonalSet();
 
-    public static readonly (string FolderName, string ConfigName)[] PlayableMaps =
+    public static readonly (string FolderName, string ConfigSlug)[] PlayableMaps =
     [
         ("bigmap", "customs"),
         ("factory4_day", "factory_day"),
@@ -72,7 +79,7 @@ public static class ContainerLootSimulator
         ("sandbox", "ground_zero"),
         ("sandbox_high", "ground_zero_high"),
         ("shoreline", "shoreline"),
-        ("tarkovstreets", "streets_of_tarkov"),
+        ("tarkovstreets", "streets"),
         ("woods", "woods"),
         ("labyrinth", "labyrinth")
     ];
@@ -85,322 +92,296 @@ public static class ContainerLootSimulator
         return svc.GetInactiveSeasonalEventItems();
     }
 
-    public static async Task<ProfileSimulationRun> ExecuteModInMemoryAsync(
+    public static async Task<ModSimulationContext> ExecuteModInMemoryAsync(
         SptDatabaseSnapshot snapshot,
-        string rawProfile,
-        Action<DynamicKeyLootCoreConfig>? configureCustom = null)
+        string presetName = "Balanced",
+        Action<DynamicKeyLootConfig>? configure = null,
+        Func<string, RaidSnapshot>? snapshotFactory = null,
+        bool cacheLooseLoot = false)
     {
-        var env = snapshot.CreateFreshEnvironment();
+        InMemorySptEnvironment env = snapshot.CreateFreshEnvironment(cacheLooseLoot);
         var modHelper = (ModHelper)RuntimeHelpers.GetUninitializedObject(typeof(ModHelper));
-        var configLoader = new DynamicKeyLootConfigLoader(NoOpLoggerProxy.Create<DynamicKeyLootConfigLoader>(), modHelper);
+        var configProvider = new ConfigProvider(TestLoggerProxy.Create<ConfigProvider>(), modHelper);
 
-        ApplyProfileToLoader(configLoader, rawProfile, configureCustom);
+        var rawConfig = new DynamicKeyLootConfig
+        {
+            ConfigVersion = BalanceConstants.CurrentConfigVersion,
+            Enabled = !string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase),
+            Preset = string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase) ? "Balanced" : presetName
+        };
+        configure?.Invoke(rawConfig);
+        configProvider.OverrideInMemory(rawConfig);
 
-        var itemFilterService = new ItemFilterService(env.ItemConfig);
-        var injectedKeysService = new InjectedKeysService();
+        var itemFilter = new ItemFilterService(env.ItemConfig);
+        var keyCatalog = new KeyCatalog(configProvider, env.TemplateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
 
-        var lootService = new LootInjectionService(
-            NoOpLoggerProxy.Create<LootInjectionService>(),
+        var snapshotProvider = new MutableRaidSnapshotProvider();
+        if (snapshotFactory != null)
+        {
+            snapshotProvider.Factory = snapshotFactory;
+        }
+
+        IKeyWeightFeature[] weightFeatures =
+        [
+            new LevelProgressionFeature(),
+            new HomeMapAffinityFeature(),
+            new OwnedKeyDampeningFeature(),
+            new ActiveQuestBoostFeature()
+        ];
+        var weightPipeline = new WeightPipeline(weightFeatures);
+
+        var economyFeature = new EconomyFeature(
+            configProvider,
+            keyCatalog,
             env.TemplateTable,
+            env.TradersTable,
+            env.TraderConfig,
+            env.RagfairConfig,
+            TestLoggerProxy.Create<EconomyFeature>());
+
+        var gridFeature = new ContainerGridFeature(
+            configProvider,
+            env.TemplateTable,
+            TestLoggerProxy.Create<ContainerGridFeature>());
+
+        var containerLootFeature = new ContainerLootFeature(
+            configProvider,
+            keyCatalog,
+            snapshotProvider,
+            weightPipeline,
+            gridFeature,
+            itemFilter,
+            env.LocationConfig,
+            TestLoggerProxy.Create<ContainerLootFeature>());
+
+        var looseLootFeature = new LooseLootFeature(
+            configProvider,
+            keyCatalog,
+            snapshotProvider,
+            weightPipeline,
+            TestLoggerProxy.Create<LooseLootFeature>());
+
+        var earlyPlugin = new DynamicKeyLootEarlyPlugin(
+            configProvider,
+            keyCatalog,
+            [economyFeature, gridFeature],
+            TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
+
+        var latePlugin = new DynamicKeyLootLatePlugin(
+            configProvider,
+            keyCatalog,
             env.LocationTable,
-            configLoader,
-            injectedKeysService,
-            itemFilterService);
+            economyFeature,
+            [containerLootFeature, looseLootFeature],
+            TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
 
-        var priceService = new ItemPriceService(
-            NoOpLoggerProxy.Create<ItemPriceService>(),
-            env.TemplateTable,
-            configLoader,
-            injectedKeysService,
-            env.TraderConfig);
+        await earlyPlugin.OnLoadAsync(CancellationToken.None);
+        await latePlugin.OnLoadAsync(CancellationToken.None);
 
-        var gridService = new ContainerGridService(
-            NoOpLoggerProxy.Create<ContainerGridService>(),
-            env.TemplateTable,
-            configLoader);
-
-        var plugin = new DynamicKeyLootPlugin(
-            configLoader,
-            lootService,
-            priceService,
-            gridService,
-            NoOpLoggerProxy.Create<DynamicKeyLootPlugin>());
-
-        await plugin.OnLoadAsync(CancellationToken.None);
-
-        var (allDbKeys, rarityMap) = BuildKeyReferenceCatalog(env, itemFilterService);
-
-        return new ProfileSimulationRun(
-            configLoader.Config.Enabled ? configLoader.Config.Preset : "disabled",
+        return new ModSimulationContext(
             env,
-            configLoader,
-            injectedKeysService,
-            allDbKeys,
-            rarityMap);
+            configProvider,
+            keyCatalog,
+            snapshotProvider,
+            weightPipeline,
+            economyFeature,
+            gridFeature,
+            containerLootFeature,
+            looseLootFeature,
+            earlyPlugin,
+            latePlugin);
     }
 
     public static AnalyticalContainerMetrics ComputeAnalyticalMetrics(
-        ProfileSimulationRun run,
+        ModSimulationContext ctx,
         string mapFolder,
-        string mapConfigName,
-        string containerKind,
-        MongoId preferredContainerId)
+        string containerLabel,
+        MongoId containerId)
     {
-        var locDict = run.Environment.LocationTable.GetDictionary();
-        var location = locDict.Values.FirstOrDefault(l =>
-            string.Equals(l?.Base?.Id, mapFolder, StringComparison.OrdinalIgnoreCase));
-
-        var resolvedLoot = location?.StaticLoot?.Value;
-        var gridProps = run.Environment.TemplateTable.Items.TryGetValue(preferredContainerId, out var cTpl)
-            ? cTpl.Properties?.Grids?.FirstOrDefault()?.Properties
-            : null;
-        int cellsH = gridProps?.CellsH ?? 0;
-        int cellsV = gridProps?.CellsV ?? 0;
-        int maxCount = (int)(gridProps?.MaxCount ?? 0);
-
-        if (resolvedLoot == null || !resolvedLoot.TryGetValue(preferredContainerId, out var container))
+        Location? loc = GetLocationByFolder(ctx.Environment.LocationTable, mapFolder);
+        var staticLoot = loc?.StaticLoot?.Value;
+        if (staticLoot == null || !staticLoot.TryGetValue(containerId, out StaticLootDetails? details) || details == null)
         {
             return new AnalyticalContainerMetrics(
-                mapConfigName, containerKind, preferredContainerId,
-                ExistsOnMap: false, cellsH, cellsV, maxCount,
-                UniquePoolItems: 0, TotalPoolWeight: 0, TotalKeyAndKeycardWeight: 0,
-                ExpectedTotalItemsPerContainer: 0, ExpectedKeysPer100Containers: 0,
-                ExpectedCommonPer100: 0, ExpectedRarePer100: 0, ExpectedSuperRarePer100: 0, ExpectedNotExistPer100: 0);
+                mapFolder, containerLabel, containerId, false,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
-        var itemFilterService = new ItemFilterService(run.Environment.ItemConfig);
+        var (cellsH, cellsV, maxCount) = ReadContainerGridLimits(ctx.Environment.TemplateTable, containerId);
+        double expectedItems = ContainerLootFeature.ComputeExpectedItemCount(details.ItemCountDistribution, maxCount);
 
-        // Apply exact SPT LocationLootGenerator.GetPossibleLootItemsForContainer seasonal & lootable blacklist filters
-        var itemDist = (container.ItemDistribution ?? [])
-            .Where(i => !InactiveSeasonalItems.Contains(i.Tpl) && !itemFilterService.IsLootableItemBlacklisted(i.Tpl))
-            .ToArray();
-        var countDist = (container.ItemCountDistribution ?? []).ToArray();
-
-        double totalCountProb = countDist.Sum(c => (double)(c.RelativeProbability ?? 0f));
-        double expectedItems = totalCountProb > 0
-            ? countDist.Sum(c => (c.Count ?? 0.0) * (c.RelativeProbability ?? 0f)) / totalCountProb
-            : 0.0;
-
-        double totalWeight = 0.0;
+        var itemFilter = new ItemFilterService(ctx.Environment.ItemConfig);
+        double totalW = 0.0;
+        double keyW = 0.0;
         double commonW = 0.0;
         double rareW = 0.0;
         double superRareW = 0.0;
+        double apexW = 0.0;
         double notExistW = 0.0;
+        int uniqueActive = 0;
 
-        var keySet = run.InjectedKeysService.InjectedKeyIds.Count > 0
-            ? (IReadOnlySet<MongoId>)run.InjectedKeysService.InjectedKeyIds
-            : run.AllValidKeysAndKeycardsInDatabase;
-
-        foreach (var entry in itemDist)
+        foreach (ItemDistribution entry in details.ItemDistribution ?? [])
         {
-            double w = entry.RelativeProbability ?? 0.0;
-            totalWeight += w;
-            if (w > 0 && keySet.Contains(entry.Tpl))
-            {
-                string r = run.ResolvedKeyRarities.TryGetValue(entry.Tpl, out var rVal) ? rVal : "not_exist";
-                switch (r)
-                {
-                    case "common": commonW += w; break;
-                    case "rare": rareW += w; break;
-                    case "superrare": superRareW += w; break;
-                    default: notExistW += w; break;
-                }
-            }
-        }
-
-        double totalKeyW = commonW + rareW + superRareW + notExistW;
-        double scale100 = totalWeight > 0 ? (100.0 * expectedItems / totalWeight) : 0.0;
-
-        return new AnalyticalContainerMetrics(
-            mapConfigName,
-            containerKind,
-            preferredContainerId,
-            ExistsOnMap: true,
-            cellsH,
-            cellsV,
-            maxCount,
-            UniquePoolItems: itemDist.Length,
-            TotalPoolWeight: totalWeight,
-            TotalKeyAndKeycardWeight: totalKeyW,
-            ExpectedTotalItemsPerContainer: expectedItems,
-            ExpectedKeysPer100Containers: totalKeyW * scale100,
-            ExpectedCommonPer100: commonW * scale100,
-            ExpectedRarePer100: rareW * scale100,
-            ExpectedSuperRarePer100: superRareW * scale100,
-            ExpectedNotExistPer100: notExistW * scale100);
-    }
-
-    /// <summary>
-    /// Runs a deterministic seeded Monte Carlo simulation of N physical container openings,
-    /// matching SPT 4.1.6's LocationLootGenerator rules:
-    /// - Seasonal & lootable-blacklist item filtering
-    /// - Configurable duplicate toggle (SPT 4.1.6 defaults allowDuplicates = true in configs/location.json)
-    /// - SPT's exact <see cref="ContainerExtensions.FindSlotForItem"/> and <see cref="ContainerExtensions.TryFillContainerMapWithItem"/>
-    /// - SPT's FitLootIntoContainerAttempts = 3 break threshold + EFT client GridProperties.MaxCount cap
-    /// </summary>
-    public static MonteCarloContainerMetrics RunMonteCarlo(
-        ProfileSimulationRun run,
-        string mapFolder,
-        MongoId containerId,
-        int trials = 10_000,
-        int seed = 1337,
-        bool allowDuplicates = true,
-        int fitLootIntoContainerAttempts = 3)
-    {
-        var locDict = run.Environment.LocationTable.GetDictionary();
-        var location = locDict.Values.FirstOrDefault(l =>
-            string.Equals(l?.Base?.Id, mapFolder, StringComparison.OrdinalIgnoreCase));
-
-        var resolvedLoot = location?.StaticLoot?.Value;
-        if (resolvedLoot == null || !resolvedLoot.TryGetValue(containerId, out var container))
-        {
-            return new MonteCarloContainerMetrics(trials, 0, 0, 0, 0, 0, 0);
-        }
-
-        var gridProps = run.Environment.TemplateTable.Items[containerId].Properties!.Grids!.First().Properties!;
-        int cellsH = Math.Max(1, gridProps.CellsH ?? 1);
-        int cellsV = Math.Max(1, gridProps.CellsV ?? 1);
-        int maxCount = Math.Max(0, (int)(gridProps.MaxCount ?? (cellsH * cellsV)));
-
-        var countEntries = (container.ItemCountDistribution ?? [])
-            .Where(c => (c.RelativeProbability ?? 0f) > 0)
-            .Select(c => (Count: (int)(c.Count ?? 0), Prob: (double)(c.RelativeProbability ?? 0f)))
-            .ToArray();
-        double totalCountProb = countEntries.Sum(c => c.Prob);
-
-        var itemFilterService = new ItemFilterService(run.Environment.ItemConfig);
-        var basePool = (container.ItemDistribution ?? [])
-            .Where(i => (i.RelativeProbability ?? 0f) > 0
-                        && !InactiveSeasonalItems.Contains(i.Tpl)
-                        && !itemFilterService.IsLootableItemBlacklisted(i.Tpl))
-            .GroupBy(i => i.Tpl)
-            .Select(g => (Tpl: g.Key, Weight: g.Sum(x => (double)(x.RelativeProbability ?? 0f))))
-            .ToArray();
-        double baseTotalWeight = basePool.Sum(x => x.Weight);
-
-        if (totalCountProb <= 0 || basePool.Length == 0 || baseTotalWeight <= 0)
-        {
-            return new MonteCarloContainerMetrics(trials, 0, 0, 0, 0, 0, 0);
-        }
-
-        var keySet = run.InjectedKeysService.InjectedKeyIds.Count > 0
-            ? (IReadOnlySet<MongoId>)run.InjectedKeysService.InjectedKeyIds
-            : run.AllValidKeysAndKeycardsInDatabase;
-
-        var rng = new Random(seed);
-        var drawnIndices = new HashSet<int>();
-        var containerMap = new int[cellsV, cellsH];
-
-        long totalPlacedItems = 0;
-        long totalPlacedKeys = 0;
-        int containersWithKey = 0;
-        int droppedNoDups = 0;
-        int droppedMaxCount = 0;
-        int droppedGridFit = 0;
-
-        var cumCounts = new double[countEntries.Length];
-        double runningC = 0;
-        for (int i = 0; i < countEntries.Length; i++)
-        {
-            runningC += countEntries[i].Prob;
-            cumCounts[i] = runningC;
-        }
-
-        var cumWeights = new double[basePool.Length];
-        double runningW = 0;
-        for (int i = 0; i < basePool.Length; i++)
-        {
-            runningW += basePool[i].Weight;
-            cumWeights[i] = runningW;
-        }
-
-        for (int t = 0; t < trials; t++)
-        {
-            double countRoll = rng.NextDouble() * totalCountProb;
-            int targetCount = 0;
-            for (int i = 0; i < cumCounts.Length; i++)
-            {
-                if (countRoll < cumCounts[i])
-                {
-                    targetCount = countEntries[i].Count;
-                    break;
-                }
-            }
-
-            if (targetCount <= 0)
+            double w = entry.RelativeProbability ?? 0f;
+            if (w <= 0.0 || InactiveSeasonalItems.Contains(entry.Tpl) || itemFilter.IsLootableItemBlacklisted(entry.Tpl))
             {
                 continue;
             }
 
-            Array.Clear(containerMap);
-            drawnIndices.Clear();
-            double remainingWeight = baseTotalWeight;
-            int placedInContainer = 0;
-            int failedFitAttempts = 0;
-            bool foundKeyInContainer = false;
+            uniqueActive++;
+            totalW += w;
 
-            for (int slot = 0; slot < targetCount; slot++)
+            if (ctx.KeyCatalog.ById.TryGetValue(entry.Tpl, out KeyDescriptor? kd))
             {
-                int chosenIdx;
-                if (allowDuplicates)
+                keyW += w;
+                switch (kd.Rarity)
                 {
-                    double r = rng.NextDouble() * baseTotalWeight;
-                    int idx = Array.BinarySearch(cumWeights, r);
-                    if (idx < 0) idx = ~idx;
-                    chosenIdx = Math.Clamp(idx, 0, basePool.Length - 1);
-                }
-                else
-                {
-                    if (drawnIndices.Count >= basePool.Length || remainingWeight <= 0)
-                    {
-                        droppedNoDups += (targetCount - slot);
+                    case KeyRarity.Common:
+                        commonW += w;
                         break;
-                    }
-                    chosenIdx = DrawWithoutReplacement(rng, basePool, cumWeights, drawnIndices, remainingWeight);
-                    drawnIndices.Add(chosenIdx);
-                    remainingWeight -= basePool[chosenIdx].Weight;
-                }
-
-                if (placedInContainer >= maxCount)
-                {
-                    droppedMaxCount++;
-                    continue;
-                }
-
-                var tpl = basePool[chosenIdx].Tpl;
-                var (itemW, itemH) = run.Environment.ItemDimensions.TryGetValue(tpl, out var dim) ? dim : (1, 1);
-
-                // Invoke SPT 4.1.6's actual compiled ContainerExtensions.FindSlotForItem & TryFillContainerMapWithItem
-                var findSlot = containerMap.FindSlotForItem(itemW, itemH);
-                if (!(findSlot.Success ?? false))
-                {
-                    droppedGridFit++;
-                    if (failedFitAttempts > fitLootIntoContainerAttempts)
-                    {
+                    case KeyRarity.Rare:
+                        rareW += w;
                         break;
-                    }
-                    failedFitAttempts++;
-                    continue;
+                    case KeyRarity.SuperRare:
+                        superRareW += w;
+                        break;
+                    case KeyRarity.Apex:
+                        apexW += w;
+                        break;
+                    default:
+                        notExistW += w;
+                        break;
                 }
+            }
+        }
 
-                containerMap.TryFillContainerMapWithItem(
-                    findSlot.X!.Value,
-                    findSlot.Y!.Value,
-                    itemW,
-                    itemH,
-                    findSlot.Rotation ?? false,
-                    out _);
+        double factor = totalW > 0.0 ? (100.0 * expectedItems / totalW) : 0.0;
+        return new AnalyticalContainerMetrics(
+            MapName: mapFolder,
+            ContainerKind: containerLabel,
+            ContainerId: containerId,
+            ExistsOnMap: true,
+            GridCellsH: cellsH,
+            GridCellsV: cellsV,
+            GridMaxCount: maxCount,
+            UniquePoolItems: uniqueActive,
+            TotalPoolWeight: totalW,
+            TotalKeyAndKeycardWeight: keyW,
+            ExpectedTotalItemsPerContainer: expectedItems,
+            ExpectedKeysPer100Containers: keyW * factor,
+            ExpectedCommonPer100: commonW * factor,
+            ExpectedRarePer100: rareW * factor,
+            ExpectedSuperRarePer100: superRareW * factor,
+            ExpectedApexPer100: apexW * factor,
+            ExpectedNotExistPer100: notExistW * factor);
+    }
 
-                placedInContainer++;
-                totalPlacedItems++;
-                if (keySet.Contains(tpl))
+    public static MonteCarloContainerMetrics RunMonteCarlo(
+        ModSimulationContext ctx,
+        string mapFolder,
+        MongoId containerId,
+        int trials,
+        int seed)
+    {
+        Location loc = GetLocationByFolder(ctx.Environment.LocationTable, mapFolder)
+                       ?? throw new InvalidOperationException($"Map '{mapFolder}' not found.");
+        StaticLootDetails details = loc.StaticLoot!.Value![containerId];
+        var (cellsH, cellsV, maxCount) = ReadContainerGridLimits(ctx.Environment.TemplateTable, containerId);
+        var itemFilter = new ItemFilterService(ctx.Environment.ItemConfig);
+
+        var countEntries = (details.ItemCountDistribution ?? [])
+            .Where(static c => (c.RelativeProbability ?? 0f) > 0f)
+            .Select(static c => (Count: Math.Max(0, c.Count ?? 0), Prob: (double)(c.RelativeProbability ?? 0f)))
+            .ToArray();
+        double totalCountProb = countEntries.Sum(static c => c.Prob);
+
+        var poolEntries = (details.ItemDistribution ?? [])
+            .Where(i => (i.RelativeProbability ?? 0f) > 0f
+                        && !InactiveSeasonalItems.Contains(i.Tpl)
+                        && !itemFilter.IsLootableItemBlacklisted(i.Tpl))
+            .Select(static i => (i.Tpl, Prob: (double)(i.RelativeProbability ?? 0f)))
+            .ToArray();
+        double totalItemProb = poolEntries.Sum(static i => i.Prob);
+
+        var cdf = new double[poolEntries.Length];
+        double running = 0.0;
+        for (int i = 0; i < poolEntries.Length; i++)
+        {
+            running += poolEntries[i].Prob;
+            cdf[i] = running;
+        }
+
+        var rng = new Random(seed);
+        int totalPlaced = 0;
+        int totalKeys = 0;
+        int containersWithKey = 0;
+        int droppedDup = 0;
+        int droppedMaxCount = 0;
+        int droppedFit = 0;
+
+        var grid = new bool[cellsV, cellsH];
+        var seenInContainer = new HashSet<MongoId>();
+
+        for (int t = 0; t < trials; t++)
+        {
+            Array.Clear(grid);
+            seenInContainer.Clear();
+
+            double cr = rng.NextDouble() * totalCountProb;
+            int desiredCount = 0;
+            double acc = 0.0;
+            foreach (var ce in countEntries)
+            {
+                acc += ce.Prob;
+                if (cr <= acc)
                 {
-                    totalPlacedKeys++;
-                    foundKeyInContainer = true;
+                    desiredCount = ce.Count;
+                    break;
                 }
             }
 
-            if (foundKeyInContainer)
+            int placed = 0;
+            bool hasKey = false;
+
+            for (int slot = 0; slot < desiredCount; slot++)
+            {
+                if (maxCount > 0 && placed >= maxCount)
+                {
+                    droppedMaxCount += (desiredCount - slot);
+                    break;
+                }
+
+                double ir = rng.NextDouble() * totalItemProb;
+                int idx = Array.BinarySearch(cdf, ir);
+                if (idx < 0)
+                {
+                    idx = Math.Min(~idx, poolEntries.Length - 1);
+                }
+
+                MongoId tpl = poolEntries[idx].Tpl;
+                if (!seenInContainer.Add(tpl))
+                {
+                    droppedDup++;
+                    continue;
+                }
+
+                var (w, h) = ctx.Environment.ItemDimensions.TryGetValue(tpl, out var dim) ? dim : (1, 1);
+                if (!TryPlace2D(grid, cellsH, cellsV, w, h))
+                {
+                    droppedFit++;
+                    continue;
+                }
+
+                placed++;
+                totalPlaced++;
+                if (ctx.KeyCatalog.ById.ContainsKey(tpl))
+                {
+                    totalKeys++;
+                    hasKey = true;
+                }
+            }
+
+            if (hasKey)
             {
                 containersWithKey++;
             }
@@ -408,149 +389,122 @@ public static class ContainerLootSimulator
 
         return new MonteCarloContainerMetrics(
             Trials: trials,
-            SimulatedItemsPerContainer: (double)totalPlacedItems / trials,
-            SimulatedKeysPer100Containers: 100.0 * totalPlacedKeys / trials,
+            SimulatedItemsPerContainer: (double)totalPlaced / trials,
+            SimulatedKeysPer100Containers: 100.0 * totalKeys / trials,
             ContainersWithAtLeastOneKeyPercent: 100.0 * containersWithKey / trials,
-            DroppedByNoDuplicates: droppedNoDups,
+            DroppedByNoDuplicates: droppedDup,
             DroppedByMaxCount: droppedMaxCount,
-            DroppedByGridFit: droppedGridFit);
+            DroppedByGridFit: droppedFit);
     }
 
-    private static int DrawWithoutReplacement(
-        Random rng,
-        (MongoId Tpl, double Weight)[] basePool,
-        double[] cumWeights,
-        HashSet<int> drawnIndices,
-        double remainingWeight)
+    public static Location? GetLocationByFolder(LocationTable table, string folder)
     {
-        if (drawnIndices.Count == 0)
+        var map = new Dictionary<string, Func<Location?>>(StringComparer.OrdinalIgnoreCase)
         {
-            double r0 = rng.NextDouble() * remainingWeight;
-            int idx = Array.BinarySearch(cumWeights, r0);
-            if (idx < 0) idx = ~idx;
-            return Math.Clamp(idx, 0, basePool.Length - 1);
-        }
+            ["bigmap"] = () => table.Bigmap,
+            ["factory4_day"] = () => table.Factory4Day,
+            ["factory4_night"] = () => table.Factory4Night,
+            ["interchange"] = () => table.Interchange,
+            ["laboratory"] = () => table.Laboratory,
+            ["lighthouse"] = () => table.Lighthouse,
+            ["rezervbase"] = () => table.RezervBase,
+            ["sandbox"] = () => table.Sandbox,
+            ["sandbox_high"] = () => table.SandboxHigh,
+            ["shoreline"] = () => table.Shoreline,
+            ["tarkovstreets"] = () => table.TarkovStreets,
+            ["woods"] = () => table.Woods,
+            ["labyrinth"] = () => table.Labyrinth,
+        };
 
-        double roll = rng.NextDouble() * remainingWeight;
-        double acc = 0;
-        for (int i = 0; i < basePool.Length; i++)
-        {
-            if (drawnIndices.Contains(i))
-            {
-                continue;
-            }
-            acc += basePool[i].Weight;
-            if (roll < acc)
-            {
-                return i;
-            }
-        }
-
-        for (int i = basePool.Length - 1; i >= 0; i--)
-        {
-            if (!drawnIndices.Contains(i))
-            {
-                return i;
-            }
-        }
-        return 0;
+        return map.TryGetValue(folder, out var getter) ? getter() : null;
     }
 
-    internal static void ApplyProfileToLoader(
-        DynamicKeyLootConfigLoader configLoader,
-        string rawProfile,
-        Action<DynamicKeyLootCoreConfig>? configureCustom = null)
+    public static (int CellsH, int CellsV, int MaxCount) ReadContainerGridLimits(
+        TemplateTable templateTable,
+        MongoId containerId)
     {
-        string configPath = System.IO.Path.Combine(AppContext.BaseDirectory, "config.jsonc");
-        var freshConfig = JsonSerializer.Deserialize<DynamicKeyLootCoreConfig>(
-                File.ReadAllText(configPath),
-                DynamicKeyLootConfigLoader.JsonSettings)
-            ?? throw new InvalidDataException("Failed to deserialize config.jsonc in test simulator.");
-
-        if (string.Equals(rawProfile?.Trim(), "disabled", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(rawProfile?.Trim(), "off", StringComparison.OrdinalIgnoreCase))
-        {
-            freshConfig.Enabled = false;
-        }
-        else
-        {
-            freshConfig.Enabled = true;
-            freshConfig.Preset = rawProfile ?? "Balanced";
-        }
-
-        configureCustom?.Invoke(freshConfig);
-        DynamicKeyLootConfigLoader.ApplyResolvedSettings(freshConfig);
-
-        typeof(DynamicKeyLootConfigLoader)
-            .GetProperty(nameof(DynamicKeyLootConfigLoader.Config))!
-            .SetValue(configLoader, freshConfig);
+        GridProperties? gp = templateTable.Items[containerId].Properties?.Grids?.FirstOrDefault()?.Properties;
+        int h = gp?.CellsH ?? 1;
+        int v = gp?.CellsV ?? 1;
+        int area = h * v;
+        int maxCount = gp?.MaxCount is > 0 ? Math.Min(area, (int)gp.MaxCount.Value) : area;
+        return (h, v, maxCount);
     }
 
-    private static (HashSet<MongoId> AllKeys, Dictionary<MongoId, string> RarityByKey) BuildKeyReferenceCatalog(
-        InMemorySptEnvironment env,
-        ItemFilterService itemFilterService)
+    private static bool TryPlace2D(bool[,] grid, int gridW, int gridH, int itemW, int itemH)
     {
-        const string keyBase = "543be5e94bdc2df1348b4568";
-        const string keycardBase = "5c164d2286f774194c5e69fa";
+        return TryFitOrientation(grid, gridW, gridH, itemW, itemH)
+               || (itemW != itemH && TryFitOrientation(grid, gridW, gridH, itemH, itemW));
+    }
 
-        var explicitMapField = typeof(LootInjectionService).GetField(
-            "ExplicitRarityMap",
-            BindingFlags.NonPublic | BindingFlags.Static)!;
-        var explicitMap = (Dictionary<string, string>)explicitMapField.GetValue(null)!;
-
-        var allKeys = new HashSet<MongoId>();
-        var rarities = new Dictionary<MongoId, string>();
-        var validHandbookIds = env.TemplateTable.Handbook?.Items?
-            .Where(h => h.Price is > 1.0)
-            .Select(h => h.Id)
-            .ToHashSet() ?? [];
-        bool hasHandbook = validHandbookIds.Count > 0;
-
-        bool IsBase(string itemId, string targetBase)
+    private static bool TryFitOrientation(bool[,] grid, int gridW, int gridH, int w, int h)
+    {
+        if (w > gridW || h > gridH)
         {
-            if (itemId == targetBase) return false;
-            string cur = itemId;
-            var vis = new HashSet<string>();
-            while (!string.IsNullOrEmpty(cur) && vis.Add(cur))
-            {
-                if (cur == targetBase) return true;
-                if (!env.TemplateTable.Items.TryGetValue(cur, out var t)) break;
-                cur = t.Parent;
-            }
             return false;
         }
 
-        foreach (var item in env.TemplateTable.Items.Values)
+        for (int y = 0; y <= gridH - h; y++)
         {
-            if (item.Properties?.QuestItem == true) continue;
-            if (string.Equals(item.Type, "Node", StringComparison.OrdinalIgnoreCase)) continue;
-
-            MongoId id;
-            try
+            for (int x = 0; x <= gridW - w; x++)
             {
-                id = new MongoId(item.Id);
-                if (itemFilterService.IsItemBlacklisted(id) || itemFilterService.IsLootableItemBlacklisted(id))
-                    continue;
-                if (hasHandbook && !validHandbookIds.Contains(id))
-                    continue;
-            }
-            catch (Exception ex) when (ex is FormatException or ArgumentException)
-            {
-                continue;
-            }
-
-            if (IsBase(item.Id, keycardBase) || IsBase(item.Id, keyBase))
-            {
-                string rarity = item.Properties?.RarityPvE?.ToString() ?? "Not_exist";
-                if (explicitMap.TryGetValue(item.Id, out var mapped))
+                bool fits = true;
+                for (int dy = 0; dy < h && fits; dy++)
                 {
-                    rarity = mapped;
+                    for (int dx = 0; dx < w; dx++)
+                    {
+                        if (grid[y + dy, x + dx])
+                        {
+                            fits = false;
+                            break;
+                        }
+                    }
                 }
-                allKeys.Add(id);
-                rarities[id] = rarity.ToLowerInvariant();
+
+                if (fits)
+                {
+                    for (int dy = 0; dy < h; dy++)
+                    {
+                        for (int dx = 0; dx < w; dx++)
+                        {
+                            grid[y + dy, x + dx] = true;
+                        }
+                    }
+
+                    return true;
+                }
             }
         }
 
-        return (allKeys, rarities);
+        return false;
+    }
+}
+
+public class TestLoggerProxy : DispatchProxy
+{
+    public List<(string Level, string Message)> Entries { get; } = [];
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod != null && args is { Length: > 0 } && args[0] is string msg)
+        {
+            Entries.Add((targetMethod.Name, msg));
+        }
+
+        Type? ret = targetMethod?.ReturnType;
+        if (ret == null || ret == typeof(void))
+        {
+            return null;
+        }
+
+        return ret.IsValueType ? Activator.CreateInstance(ret) : null;
+    }
+
+    public static ISptLogger<T> Create<T>() => Create<ISptLogger<T>, TestLoggerProxy>();
+
+    public static (ISptLogger<T> Logger, TestLoggerProxy Recorder) CreateRecording<T>()
+    {
+        ISptLogger<T> proxy = Create<ISptLogger<T>, TestLoggerProxy>();
+        return (proxy, (TestLoggerProxy)(object)proxy);
     }
 }

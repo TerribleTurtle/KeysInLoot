@@ -1,108 +1,161 @@
 # Dynamic Key Loot
 
-> **For SP-Tushonka / SPT 4.1.x** (on SPT 4.0.x? Legacy [v2.1.4](https://github.com/TerribleTurtle/DynamicKeyLoot/releases/tag/2.1.4) is still available)
+> **For SP-Tushonka / SPT 4.1.x (`.NET 10`)** — *(Running SPT 4.0.x? Legacy [v2.1.4](https://github.com/TerribleTurtle/DynamicKeyLoot/releases/tag/2.1.4) remains available).*
 
 ## Why Use This Mod?
 
-In vanilla Tarkov, nearly a third of all keys and keycards (including every Labs/Labrys keycard and several boss and quest keys) have a **0% chance** to ever spawn inside containers, and the rest are tuned around thousands of live players feeding the Flea Market.
+In vanilla Tarkov, nearly a third of all keys and keycards have a **0% chance** to spawn inside containers, Safes hold zero keys, dozens of loose world key hooks sit at broken `0.05%–0.3%` rates, and progression assumes thousands of live players feeding the Flea Market.
 
-**Dynamic Key Loot** puts every real key and keycard into **Jackets, Duffle Bags, and Dead Scavs** across all 13 maps (including Labyrinth), tuned around solo SPT playtimes—while scaling down key sell prices so finding keys unlocks doors instead of printing free millions.
+**Dynamic Key Loot** turns containers (**Jackets, Filing Cabinets, Duffle Bags, Safes, and Dead Scavs**) and **world loose key spawns** across all 13 maps (including Labyrinth) into a self-calibrating, profile-aware loot system that adapts to your PMC level, map, stash, active quests, and FIKA co-op squad—while keeping `2x2` Jacket grids, Hideout Cultist Circle values, and non-key loot intact.
 
 ## Install
 
 1. Download `DynamicKeyLoot-<Version>.zip` from [Releases](https://github.com/TerribleTurtle/DynamicKeyLoot/releases).
-2. Extract it straight into your SPT root folder (`<SPT_Root>/user/mods/DynamicKeyLoot/`).
+2. Extract it directly into your SPT root folder (`<SPT_Root>/user/mods/DynamicKeyLoot/`).
 
-*Upgrading from 2.x (`KeysInLootExtended`)?* Delete your old `user/mods/KeysInLootExtended` folder first so both mods don't run side by side. If you copy over an old `config.jsonc`, the mod backs it up to `config.backup.jsonc` and starts fresh on **Balanced** (set `"enabled": false` in the new file if you previously had the mod disabled).
+*Upgrading from 2.x (`KeysInLootExtended`) or an older 3.x build?* Delete any old `user/mods/KeysInLootExtended` folder first. If an older `config.jsonc` is present, the mod automatically backs it up to `config.v<N>.backup.jsonc` without overwriting previous backups and writes a fresh v4 config on **Balanced**.
 
 ## Pick a Preset
 
-Open `config.jsonc` and set `"preset"` right at the top:
+Open `config.jsonc` and set `"preset"` at the top:
 
-| Mode | Who It's For | Typical 2-Hour Session (~3–4 Raids) | Key Sell Value |
-| :--- | :--- | :--- | :---: |
-| *Vanilla (Mod Off)* | Base Tarkov reference (`"enabled": false`) | ~1–2 common keys (67 keys/keycards never spawn) | 100% |
-| **Hardcore** | Zero-to-hero, No-Flea, long wipes | ~2 keys (all 217 unlocked; ~1 SuperRare a week) | 100% |
-| **Balanced** *(Default)* | Normal solo SPT playthrough | ~6–7 keys (~1 SuperRare room per session) | 40% |
-| **Casual** | Busy schedule / a couple hours after work | ~16 keys (~3 SuperRare rooms per session) | 25% |
-| **Custom** | Full manual control | Uses the `"custom"` block at the bottom of `config.jsonc` | Custom |
+| Preset | Personality | Keys per 100 Containers *(Jackets / Drawers / Duffles / Safes / Dead Scavs)* | Smart Rules *(Map / Anti-Dupe / Quest / Loose World)* | Grids & Key Prices |
+| :--- | :--- | :--- | :--- | :---: |
+| *Vanilla (Off)* | Base EFT (`"enabled": false`) | `~5.8` Jackets (`16.0` Customs) · `5.35` Drawers · `0` Safes (`67` keys = `0%`) | None (`0.05%–0.3%` broken loose hooks) | `2x2` · `100%` |
+| **Hardcore** | No-Flea Grounded | `10.0` / `4.8` / `2.5` / `2.5` / `2.0` (`2x` rarer `Apex`, `L32` curve) | `2.2x` map · Anti-dupe **Off** · `2.0x` quest · `3.0x` loose (`15%` cap) | `2x2` · `100%` |
+| **Balanced** *(Default)* | *"Vanilla, But Better"* | `15.0` (`17.5` Customs) / `5.5` / `3.5` / `3.5` / `2.5` (`L22` curve) | `1.6x` subtle map · `-35%` anti-dupe · `3.0x` quest · `4.0x` loose (`15%` cap) | `2x2` · `100%` |
+| **Casual** | Short-Session Friendly | `28.0` / `9.5` / `8.0` / `8.0` / `6.0` (`L16` curve; Colored cards everywhere) | `3.0x` map · `-55%` anti-dupe · `4.0x` quest · `8.0x` loose (`25%` cap) | `2x2` (`28%` 2-item) · `100%` |
+| **Custom** | Full Manual Sandbox | Uses the `"custom"` block in `config.jsonc` (plus optional `customContainerTargets`) | Fully configurable | Configurable |
 
-- **Normal container loot stays intact:** Checking Jackets and Duffles still gives normal meds, food, and hideout barter parts instead of starving or flooding containers.
-- **Getting spammed with duplicate Dorms keys mid-wipe?** Flip `"reduceCommonKeys": true` in `config.jsonc` to cut common filler keys by 85% on *any* preset, so ~90% of keys you pull are Rare or SuperRare rooms.
+- **Untouched `2x2` grids & Cultist Circle safety:** Every built-in preset keeps vanilla `2x2` Jacket grids and `1.0x` Handbook/Flea prices out of the box—zero modded UI grid tells, zero empty-Jacket rolls, and zero interference with Hideout Cultist Circle `350k`/`400k RUB` sacrifice thresholds or `ShowMeTheMoney`.
+- **Hardcore keeps duplicate fodder flowing:** Anti-duplicate dampening defaults to **Off** on `Hardcore` so No-Flea players still pull duplicate keys to sell to Therapist or sacrifice in the Cultist Circle.
 
 ## Quick Tweaks (`config.jsonc`)
 
-All everyday options sit at the top of `config.jsonc` and work on **any** preset (no need to switch to `Custom`):
+All everyday dials sit at the top of `config.jsonc` and work on **any** preset (`null` uses your active preset's built-in default; setting a value overrides just that setting):
 
 | Setting | Default | What It Does |
 | :--- | :---: | :--- |
-| `enabled` | `true` | Turns the mod on or off without uninstalling. |
+| `enabled` | `true` | Master on/off switch without uninstalling. |
 | `preset` | `"Balanced"` | `"Hardcore"`, `"Balanced"`, `"Casual"`, or `"Custom"`. |
-| `reduceCommonKeys` | `false` | Cuts common filler key drops by 85% once you already own early quest/Dorms keys. |
-| `spawnWeightMultiplier` | `1.0` | Master drop-rate dial (`1.5` = 50% more keys, `0.5` = half as many). |
-| `fleaPriceMultiplier` | `null` | Leave `null` for preset default, or set e.g. `1.0` for full vanilla Flea key prices. |
-| `traderPriceMultiplier` | `null` | Leave `null` for preset default, or set e.g. `1.0` for full vanilla Trader key prices. |
-| `banKeysFromFence` | `false` | Set `true` to stop simulated PMCs from selling found keys to Fence's shop. |
+| `spawnWeightMultiplier` | `1.0` | Global container key-rate multiplier (`1.5` = +50% keys, `0.5` = half). |
+| `maxCombinedKeyMultiplier` | `15.0` | Safety ceiling on stacked smart multipliers (`Level * AntiDupe * Quest <= 15.0x`). |
+| `fleaPriceMultiplier` | `null` | `null` = preset (`1.0`). Set e.g. `0.5` to scale Flea Market key prices (syncs `LiveFleaPrices`). |
+| `traderPriceMultiplier` | `null` | `null` = preset (`1.0`). Set e.g. `0.5` to scale Handbook & pure-cash trader key offers (Therapist LL4 Labs card). |
+| `banKeysFromFence` | `false` | Opt-in toggle to blacklist all 217 keys from Fence's shop (`false` on all presets). |
+| `enableLevelScaling` | `null` | Smoothly shifts internal tier quality by PMC/party level without lowering Level-1 total key counts. |
+| `enableHomeMapBoost` / `homeMapBoostMultiplier` | `null` | Skews container drops toward keys for the map you are raiding (`1.6x` Balanced, `2.2x` Hardcore, `3.0x` Casual). |
+| `enableOwnedKeyDampening` / `ownedKeyMultiplier` | `null` | Trims standard keys already owned in usable condition (`0.65` Balanced, `0.45` Casual, `1.0` Hardcore, `0.0` removes). |
+| `exemptJackpotKeysFromDampening` | `null` | Spares all 13 Keycards, 29 `1..10`-use keys, Chekannaya 15, and `<=10`-use modded keys from anti-dupe. |
+| `enableQuestKeyBoost` / `questKeyBoostMultiplier` | `null` | Boosts unowned door keys needed for active (`Started`) quests (`3.0x` Balanced, `2.0x` Hardcore, `4.0x` Casual). |
+| `enableLooseKeyBoost` / `looseKeyMultiplier` / `maxLooseKeyProbability` | `null` | Revives ultra-low world key hooks smoothly up to `maxLooseKeyProbability` (`0.15` Balanced/Hardcore, `0.25` Casual). |
+| `protectCappedWorldKeySpawns` | `true` | Keeps `LootMaxSpawnLimits == 1` world keys (*Relaxation*, *Skybridge*, *Labs residential*) out of containers globally. |
+| `mapMultipliers` | `{ customs: 1.20, laboratory: 1.25, labyrinth: 1.25 }` | Case-insensitive per-map container multipliers (`bigmap`/`customs`, `tarkovstreets`/`streets`, etc.). |
+| `containerMultipliers` | `{}` | Optional per-family multipliers (`jacket`, `duffleBag`, `deadScav`, `filingCabinetDrawer`, `safe`). |
+| `debugLogs` | `false` | Logs resolved party level, active players, and evaluated container pool stats on raid load. |
 
 ---
 
 ## Credits
 
-Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot) — their original *Keys In Loot* mod sparked the idea for this project and showed how much better SPT feels when keys actually turn up in containers.
+Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot) — their original *Keys In Loot* mod sparked the idea for this project and showed how much better SPT feels when keys turn up naturally through gameplay.
 
-## Reference & Developer Details
+---
 
-<details>
-<summary><strong>Advanced & Custom Settings (per-map files, debug logs, and the "custom" block)</strong></summary>
-
-- `enableLocationsConfig` (`true`): Scales per-map baselines in `locations/*.jsonc` by your active preset so small pools (Labyrinth, Ground Zero) and large pools (Customs, Streets) drop keys at the same rate (~25 keys per 100 Jackets on Balanced).
-- `debugLogs` (`false`): Logs evaluated per-map container key pool percentages to the server console when raids load.
-- `"custom"` block (used only when `"preset": "Custom"`):
-  - `keyWeight` / `keycardWeight`: Integer pool weights (`notExist`, `common`, `rare`, `superRare`). Set any tier to `0` to block that tier completely.
-  - `fleaPriceMultiplier` / `traderPriceMultiplier`: Sell-price multipliers (`0.0` = 0 RUB; positive values clamp to at least 1 RUB).
-  - `overrideLootDistribution` & `jacketsItemCounts` / `duffleBagsItemCounts` / `deadScavsItemCounts`: Custom integer item-count curves (`null` keeps vanilla counts on that container).
-  - `minCellsH` / `minCellsV`: Minimum container grid size from 1 to 14 (expands 2x2 Jackets without shrinking 4x3 Duffles or 4x4 Dead Scavs).
-
-</details>
+## Reference, Math & Developer Details
 
 <details>
-<summary><strong>Exact Drop Rates, Pool Breakdown & Boss Key Mappings</strong></summary>
+<summary><strong>How All the Numbers & Smart Rules Work Together (Centralized Math Reference)</strong></summary>
 
-The mod filters Tarkov's item database down to **217 tradable keys and keycards** (47 Common keys, 75 Rare keys, 82 SuperRare keys, and 13 SuperRare keycards), automatically excluding quest-only items, blacklisted developer items, 7 unfinished Streets placeholder keys, and 2 1-rouble Labyrinth puzzle items.
+Every non-arbitrary constant, threshold, container template ID, currency ID, and preset tuning table is centralized and documented in [`DynamicKeyLoot/Core/BalanceConstants.cs`](DynamicKeyLoot/Core/BalanceConstants.cs) (zero magic numbers in feature classes).
 
-| Mode | Keys per 100 Jackets (Common / Rare / SuperRare) | Avg Time: Rare+ / SuperRare / Keycard | Unique Keys Found (12h / 40h) |
+### 1. Curated 4-Tier Key Catalog (`data/key_catalog.jsonc`)
+At load priority **`499,900`** (`OnLoadOrder.HandbookCallbacks - 100`), `KeyCatalog` filters `TemplateTable.Items` down to **217 tradable keys and keycards** (`Handbook.Price > 1.0 RUB`, non-`QuestItem`, `Type != "Node"`, non-blacklisted), reading live `MaximumNumberOfUsage ?? 1` so durability mods (such as SVM) are respected automatically:
+- **`Common` (`51` items):** Starter, cabin, closet, and early utility keys (including *Saving the Mole*'s `TerraGroup science office key` mapped to `Sandbox` / `Sandbox_high`). Always `1.0x` from Level 1; **`0.0` weight in Safes**.
+- **`Rare` (`85` items):** Mid-tier loot rooms and standard progression quest keys.
+- **`SuperRare` (`59` items):** High-value loot rooms, 6 entry/utility keycards, and limited-use boss/Labyrinth keys.
+- **`Apex` (`22` items):** Chase trophies — 7 Colored/Storage Keycards, 7 Marked Room keys, 4 Arena Ref Hideout keys, Chekannaya 15, Old house room, Car dealership closed section, and Rusted bloody key. Colored Keycards (`Apex` Keycards) have **`0.0` weight outside Safes** on `Hardcore`/`Balanced` (Safes + Loose world spawns only) and unlock across all containers (`0.025`) on `Casual`.
+- **Third-party modded keys:** Discovered automatically (`RarityPvE`, or promoted to `Apex` when Handbook base price `>= 600,000 RUB`).
+
+### 2. The 9 Target Container Templates
+Keys are calibrated across **9 vanilla container templates** in 5 families:
+- **Jackets (`2`):** Standard `578f8778245977358849a9b5`, Labyrinth `67adf4a95247ac91530fcec7`
+- **Duffle Bags (`2`):** `SportBag` `578f87a3245977356274f2cb`, `SportBag_adv` `61aa1e9a32a4743c3453d2cf`
+- **Dead Scavs (`2`):** Standard `5909e4b686f7747f5b744fa4`, Labyrinth `67adf5752fc5ee84020a9940`
+- **Filing Cabinet Drawers (`1`):** `578f87b7245977356274f2cd`
+- **Safes (`2`):** Standard `578f8782245977354405a1e3`, TerraGroup `66acff0a1d8e1083b303f5af`
+- *(Streets bank teller cash drawer `SafeBank` `64d11702dd0cd96ab82c3280` is intentionally excluded because it spawns exclusively `[Rubles, Euro, Dollars]` cash).*
+
+### 3. The 3-Stage Weight Pipeline & `M1` Container Calibration
+When a raid generates loot on map `m`:
+1. **Global `cap=1` Pre-Filter:** If `protectCappedWorldKeySpawns` is `true` and any map in `key.CappedLooseSpawnMaps` currently has `LocationConfig.LootMaxSpawnLimits == 1`, that key's container weight is set to `0` across all maps (unlocking automatically if a mod raises spawn limits).
+2. **Stage 1 — `BaseScale` & Post-Level Mass `M1`:** Each key's container tier weight `u_i` is multiplied by its smooth party-level curve multiplier `LevelMult_i`, giving `w1_i = u_i * LevelMult_i` and total post-level mass `M1 = sum(w1_i)`.
+   - Below `fullLevel`, `Rare`, `SuperRare`, `Apex`, and `Keycards` interpolate linearly from `atMin -> 1.0`. Above `fullLevel`, `Rare` caps at `1.0` while `SuperRare`, `Apex`, and `Keycards` scale to `highTierAtMax` at `maxLevel`.
+   - Because container scale `alpha` divides by **`M1`** (never unscaled `u_i`), **total keys per 100 containers stays 100% constant from Level 1 to Level 79**—preventing Level-1 container starvation while shifting internal drop quality upward as you level.
+3. **Stage 2 — `MassPreservingSkew` (`HomeMapAffinity`):** Keys whose `homeMaps` match the current map (`!isMapEntryKey`, case-insensitive) are multiplied by `homeMapBoostMultiplier` (`ws_i`) and re-normalized strictly back to `M1`: `w2_i = ws_i * (M1 / sum(ws_i))`. Total keys per 100 containers remains unchanged.
+4. **Stage 3 — `PerKeyFilter` (`OwnedKeyDampening` & `ActiveQuestBoost`):**
+   - A key copy in stash counts as **usable** when `maxUses <= 0`, `used < 1` (for `1/1` single-use keys), or `(maxUses - used) > min(2, maxUses - 1)` (giving multi-use keys a 2-use worn buffer so replacements can drop before breaking).
+   - **Owned Dampening:** Multiplies `w2_i` by `ownedKeyMultiplier` iff **every** active human squadmate owns a usable copy AND the key is not exempt (`maxUses == 1`, or—when `exemptJackpotKeysFromDampening` is `true`—Keycards, `43` curated consumable/jackpot items, and `<=10`-use modded keys).
+   - **Active Quest Boost:** Multiplies `w2_i` by `questKeyBoostMultiplier` iff at least one active human squadmate has a linked quest `Started` AND lacks a usable copy (evaluated per player so owned siblings on multi-key quests are not over-boosted).
+   - **Stack Ceiling (No Re-Normalization):** `stackedMult_i = clamp(LevelMult_i * ownedMult_i * questMult_i, 0, maxCombinedKeyMultiplier)` (`15.0` default), giving `w3_i = w2_i * (stackedMult_i / LevelMult_i)`. Pool mass is intentionally *not* re-normalized after Stage 3 so owning most standard keys genuinely reduces duplicate clutter.
+5. **Live Container Self-Calibration & Native Quest Floor:**
+   - Measures active `W_nonKey` (excluding inactive seasonal items and `LootableItemBlacklist`) and expected item draws `E_cal[N]` (`E_post[N]` on built-in presets; `E_vanilla[N]` on `custom.*ItemCounts` and `customContainerTargets`).
+   - Computes per-slot key share `s0 = clamp((targetKeysPer100 * containerMult) / (100 * E_cal[N]), 0, 0.50)`, odds `rho0 = s0 / (1 - s0)`, and `alpha = (W_nonKey * rho0 * spawnWeightMultiplier * mapMultiplier) / M1`, emitting `W_i = clamp(alpha * w3_i, 0, 1e30)` when `W_i > 1e-9`.
+   - **Focused Native Quest Floor:** When an incoming vanilla container pool contains `<= 2` cataloged keys and a native quest key holds `>= 1%` share (specifically Customs `Dead Scav`, where `Unknown key` is the sole key at `5.193%`), its native share floor is preserved while unowned and released once an unused copy is owned.
+
+### 4. Monotone Odds-Saturated World Loose Key Spawns (`LooseLootFeature`)
+Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.ComposedKey` (tracking pristine baselines via `ConditionalWeakTable<Spawnpoint, SpawnpointBaseline>` so cached `Spawnpoint` instances never compound across raids):
+- **Guaranteed Spawns (`IsAlwaysSpawn == true` or `baseProb >= 1.0`):** Outer `Probability` stays untouched; relative key weights scale by smart rules (restoring baseline weights if `0.0` dampening zeroes all entries).
+- **Non-Guaranteed Pure Key Spots:** Let `m = looseKeyMultiplier * avgMod` and `cap = clamp(maxLooseKeyProbability, 0.01, 0.95)`:
+  - If `baseProb >= cap` (such as `36.1%` Customs Dorms Machinery or `48.1%` Shoreline hooks) and `m > 1`: **left `100%` untouched**.
+  - If `baseProb < cap` and `m > 1`: mapped via smooth odds-saturation `odds = baseProb / (cap - baseProb)`, `newProb = (cap * m * odds) / (1 + m * odds)`—lifting `0.06%` dead hooks into findable `~0.24%–0.5%` territory while strictly preserving Shoreline's `6% < 13%` room hierarchy without flattening hooks into identical cap clones.
+- **Mixed Valuable Spots (Giving Tree, Marked Rooms):** Outer `Probability` and non-key weights stay `100%` untouched, clamping total cataloged key weight `<= W_catKey_orig` (**`0.00%` GPU, LedX, or QuestItem loss**).
+
+### 5. Solo vs. FIKA Co-op Raid Snapshot (`SessionRouteTracker` + `RaidSnapshotProvider`)
+- Passive `Singleton` `SessionRouteTracker` (`TypePriority = 0`) observes only `/client/match/local/start`, `/fika/raid/create`, and `/client/game/logout` alongside SPT's `ProfileActivityService.GetActiveProfileIdsWithinMinutes(20)`.
+- Solo non-Headless `/client/match/local/start` (within `30s`) isolates that single profile immediately; `/fika/raid/create` or Headless `/client/match/local/start` aggregates active human squadmates (`PartyLevel = round(average)`), excluding logged-out profiles, uninitialized PMCs, and FIKA Headless hosts (`MemberCategory == 128` or `headless_` username prefix).
+
+### 6. Built-In Preset Parameter Matrix
+
+| Parameter | `Hardcore` | `Balanced` *(Default)* | `Casual` |
 | :--- | :---: | :---: | :---: |
-| **Vanilla** (`enabled: false`) | 13.2 Customs / 5.8 map avg (67 keys = 0%) | ~8–12h / ~35h+ / Never (0%) | Caps below 150 / 217 |
-| **Hardcore** | 7.1 (3.6 / 2.5 / 1.0) | ~2.2h / ~7.2h / ~83h | 11 / 33 of 217 |
-| **Balanced** | 25.4 (11.7 / 9.3 / 4.4) | ~35m / ~1.8h / ~24h | 35 / 90 of 217 |
-| **Casual** | 67.0 (26.4 / 26.6 / 14.1) | ~12m / ~36m / ~7.8h | 74 / 152 of 217 |
-
-*(With `reduceCommonKeys: true`, Jackets average 4.2 keys/100 on Hardcore, 16.7 on Balanced, and 49.5 on Casual, with 86%–91% Rare and SuperRare drops.)*
-
-**21 Uncategorized (`Not_exist`) Keys Mapped to Proper Tiers:**
-- **Common (5):** Pumping station front door key, Pumping station back door key, Unknown key, Backup hideout key, Horse restaurant toilet key.
-- **Rare (7):** Cold storage room key, Aspect company office key, Unity Credit Bank archive room key, USEC cottage room key, Observation room key, Torture room key, Labyrinth key.
-- **Superrare (9):** Shturman's stash key, Keycard with a blue marking, Car dealership closed section key, TerraGroup storage room keycard, Labrys access keycard, Shatun's hideout key, Grumpy's hideout key, Voron's hideout key, Leon's hideout key.
+| **Container Targets / 100** *(Jacket / Drawer / Duffle / Safe / DeadScav)* | `10.0 / 4.8 / 2.5 / 2.5 / 2.0` | `15.0 / 5.5 / 3.5 / 3.5 / 2.5` | `28.0 / 9.5 / 8.0 / 8.0 / 6.0` |
+| **Non-Safe Key Ratios** *(NotExist / Common / Rare / SuperRare / Apex)* | `1.0 / 1.0 / 0.50 / 0.18 / 0.025` | `1.0 / 1.0 / 0.55 / 0.22 / 0.05` | `1.0 / 1.0 / 0.60 / 0.28 / 0.07` |
+| **Non-Safe Keycard Ratios** *(NotExist / Common / Rare / SuperRare / Apex)* | `0.12 / 0.12 / 0.10 / 0.06 / 0.0` | `0.15 / 0.15 / 0.12 / 0.08 / 0.0` | `0.20 / 0.20 / 0.15 / 0.10 / 0.025` |
+| **Safe Key Ratios** *(NotExist / Common / Rare / SuperRare / Apex)* | `0 / 0 / 0.50 / 0.22 / 0.05` | `0 / 0 / 0.50 / 0.28 / 0.10` | `0 / 0 / 0.50 / 0.30 / 0.14` |
+| **Safe Keycard Ratios** *(NotExist / Common / Rare / SuperRare / Apex)* | `0 / 0 / 0.12 / 0.08 / 0.025` | `0 / 0 / 0.15 / 0.12 / 0.05` | `0 / 0 / 0.15 / 0.14 / 0.07` |
+| **Level Curve** *(min / full / max · rare / super / apex / card -> max)* | `1/32/48 · 0.40/0.15/0.05/0.10 -> 1.15` | `1/22/42 · 0.60/0.30/0.12/0.20 -> 1.25` | `1/16/34 · 0.75/0.50/0.30/0.40 -> 1.35` |
+| **Jacket Item Counts** (`2x2` grid on all presets) | Vanilla (`override: false`) | Vanilla (`override: false`) | `[1: 72%, 2: 28%]` (`MaxCount = 2`) |
 
 </details>
 
 <details>
-<summary><strong>Architecture, Building & Testing (.NET 10)</strong></summary>
+<summary><strong>Custom Mode, Economy Reconciliation & JSON Schemas</strong></summary>
 
-- **SPT 4.1 Pipeline:** Loads at `OnLoadOrder.Routers + 2` (`400002`) before startup handbook/Flea/Fence caches initialize, registers `Location.StaticLoot.AddTransformer(...)` callbacks across all discovered maps (including Labyrinth's dedicated Jacket and Dead Scav templates), normalizes pools exceeding `int.MaxValue / 2`, and clamps grids to EFT's 14x14 UI limit.
+- **IDE Autocomplete & Validation:** Both `config.jsonc` and `data/key_catalog.jsonc` ship with Draft 2020-12 JSON Schemas (`schemas/config.schema.json`, `schemas/key_catalog.schema.json`), and unrecognized keys trigger explicit startup console warnings via `[JsonExtensionData]`.
+- **Two-Phase Custom Price Reconciliation (`EconomyFeature`):**
+  - When `fleaPriceMultiplier` and `traderPriceMultiplier` are `1.0` (all built-in presets), `EconomyFeature` performs **zero** database mutations.
+  - When overridden (`!= 1.0`), `EarlyPlugin` (`499,900`) scales `Handbook.Items`, `TemplateTable.Prices`, and pure-currency (`RUB`/`USD`/`EUR`) root `TradersTable` key offers (such as Therapist LL4's `166,500 RUB` Labs access keycard, leaving item barters untouched), and `LatePlugin` (`1,000,000`) reconciles `UseHandbookPrice` vs. `DrakiaXYZ-LiveFleaPrices` (`999,998`) and active simulated NPC Flea offers without double-scaling.
+- **`customContainerTargets`:** Add extra 24-hex container template IDs (such as Shturman's Stash or modded crates) mapped to target `keys/100` inside `"custom"` without modifying their grid dimensions.
+
+</details>
+
+<details>
+<summary><strong>Building, Testing & Packaging (.NET 10)</strong></summary>
+
 - **Build (`Release`):**
   ```powershell
   dotnet build .\DynamicKeyLoot\DynamicKeyLoot.csproj -c Release
   ```
-- **Run Unit & Golden-Fixture Simulation Tests (`< 1s`, no SPT install required):**
+- **Run Unit, Schema & Golden-Fixture Simulation Tests (`~1s`, no SPT install required):**
   ```powershell
   dotnet test .\DynamicKeyLoot.Tests\DynamicKeyLoot.Tests.csproj -c Release
   ```
-- **Run Optional Live-Database & 590-Raid `LocationLootGenerator` Parity Check (Read-Only):**
+- **Run Optional Live `SPT_Data` & Whole-Raid `LocationLootGenerator` Parity Check (Read-Only):**
   ```powershell
-  $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Runtime\SPT_Data"
-  dotnet test .\DynamicKeyLoot.Tests\DynamicKeyLoot.Tests.csproj -c Release --logger "console;verbosity=detailed"
+  $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Data"
+  dotnet test .\DynamicKeyLoot.Tests\DynamicKeyLoot.Tests.csproj -c Release
   ```
-- **Release Packaging:** `.\release.ps1 -PackageOnly` tests, builds, and verifies `DynamicKeyLoot-<Version>.zip` locally; pushing a matching version tag (`3.0.0` / `v3.0.0`) or running `workflow_dispatch` on `main` publishes via `.github/workflows/ci-release.yml`.
+- **Deterministic Release Packaging:** `.\release.ps1 -PackageOnly` validates `config.jsonc` and `data/key_catalog.jsonc` against their Draft 2020-12 JSON Schemas, runs the Release test suite, builds cleanly, enforces the 5-file staging allowlist, and verifies `DynamicKeyLoot-<Version>.zip`.
 
 </details>

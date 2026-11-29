@@ -2,15 +2,22 @@
 
 ## [3.0.0]
 
-> Compatibility: For SP-Tushonka / SPT `4.1.x` (if you are still on SPT `4.0.x`, stick with `v2.1.4`).
+> **Compatibility:** For SP-Tushonka / SPT `4.1.x` on `.NET 10` (`~4.1.0`). *(Users on SPT `4.0.x` should continue using `v2.1.4`).*
 >
-> Rebrand & Upgrading from `2.x`: **KeysInLootExtended** is now **Dynamic Key Loot** (`user/mods/DynamicKeyLoot/`). Delete your old `user/mods/KeysInLootExtended` folder before extracting so both mods do not run together. If you copy over an older `config.jsonc`, the mod backs it up to `config.backup.jsonc` and starts fresh on `Balanced` (set `"enabled": false` in the new file if you previously had the mod disabled).
+> **Rebrand & Upgrading:** **KeysInLootExtended** is now **Dynamic Key Loot** (`ModGuid`: `com.terribleturtle.dynamickeyloot`, folder: `user/mods/DynamicKeyLoot/`). Delete any old `user/mods/KeysInLootExtended` folder before extracting. Older `config.jsonc` files are backed up automatically without clobbering (`config.v<N>.backup.jsonc`) and upgraded to `configVersion: 4` on `Balanced`.
 
-### What's New in 3.0.0
-* Three clear presets tuned around real playtime: Replaced the old 9-profile list with `Hardcore` (~2 keys per 2-hour session), `Balanced` (~6 to 7 keys and ~1 SuperRare room per session, default), `Casual` (~16 keys per session for limited playtime), and `Custom`, while keeping normal meds, food, and barter items in containers intact.
-* Mid-wipe common key filter (`reduceCommonKeys`): Flip this on once your keytool already has early Dorms and utility keys to cut common filler drops by 85% on any preset, so ~90% of keys you pull are Rare or SuperRare rooms.
-* Quick dials right at the top of `config.jsonc`: Nudge overall drop rates or key sell prices up or down on top of any preset without having to switch into `Custom` mode.
-* Labyrinth and map fixes: Keys now spawn properly in Labyrinth Jackets and Dead Scavs, drop rates are evened out across all 13 maps (fixing low rates on Night Factory and Ground Zero 20+), and unfinished Streets placeholder keys and 1-rouble Labyrinth puzzle items no longer pollute container pools.
+### Clean-Core v3.0.0 Overhaul
+* **Self-Calibrating 9-Container Engine (Retires Static `locations/*.jsonc`):** Dynamically calibrates finite `float?` key weights per live `(mapId, containerId)` across **Jackets** (including Labyrinth), **Filing Cabinet Drawers**, **Duffle Bags**, **Safes** (excluding Streets' cash-only teller drawer `SafeBank`), and **Dead Scavs** (including Labyrinth), keeping target `keys/100` containers steady even alongside loot-multiplier mods.
+* **Curated 4-Tier Key & Keycard Catalog (`data/key_catalog.jsonc`):** Hand-curates all **217 tradable EFT keys and keycards** into `Common (51)`, `Rare (85)`, `SuperRare (59)`, and `Apex (22)` chase trophies, reading live `MaximumNumberOfUsage` at `499,900` for SVM durability compatibility, excluding `Common` keys from Safes, gating Colored Keycards to Safes + Loose spawns on `Hardcore`/`Balanced` (unlocked everywhere on `Casual`), fixing *Saving the Mole* (`TerraGroup science office key`) to Ground Zero, and auto-classifying third-party modded keys.
+* **Three Distinct, Vanilla-Respectful Presets (`Balanced`, `Hardcore`, `Casual`) + `Custom`:**
+  * **Untouched `2x2` grids & `1.0x` default prices across all presets:** Performs zero startup mutations to `Handbook.Items`, `TemplateTable.Prices`, `TradersTable`, or `Fence` by default—100% preserving Hideout Cultist Circle `350k`/`400k RUB` thresholds, `ShowMeTheMoney`, `LiveFleaPrices`, and vanilla `2x2` Jacket grids (`Casual` uses `[1: 72%, 2: 28%]` with `MaxCount = 2` so extra keys are purely additive).
+  * **Smart Raid-Time Adaptation (Solo & FIKA Co-op):**
+    * **`M1`-Normalized Level Progression:** Smoothly scales `Rare`, `SuperRare`, `Apex`, and `Keycard` quality by PMC/party level while keeping Level-1 total `keys/100` containers 100% unstarved.
+    * **Mass-Preserving Home-Map Affinity:** Subtly tilts container drops toward keys belonging to the current map (`1.6x` Balanced, `2.2x` Hardcore, `3.0x` Casual) without altering total container drop rates.
+    * **Stash-Aware Anti-Duplicate Dampening:** Dampens already-owned standard keys (`-35%` Balanced, `-55%` Casual, **Off** on Hardcore to preserve Therapist & Cultist Circle fodder) while sparing `1`-use keys, worn keys (`<= 2` uses left), all 13 Keycards, and 43 consumable/jackpot items.
+    * **Per-Player Active Quest Boost:** Boosts unowned door keys required by `Started` quests (`3.0x` Balanced, `2.0x` Hardcore, `4.0x` Casual) without over-boosting already-owned siblings on multi-key quests.
+    * **Monotone Odds-Saturated World Loose Spawns:** Revives broken ultra-low world key hooks smoothly up to `maxLooseKeyProbability` (`15%` Balanced/Hardcore, `25%` Casual) while preserving generous vanilla hooks (`>= cap`), Shoreline's room hierarchy, guaranteed spawns, Mixed GPU/LedX pools (`0.00%` loss), Customs `Dead Scav`'s native `5.19%` `Unknown key` floor while unowned, and `LootMaxSpawnLimits == 1` world-capped keys globally.
+* **Centralized Constants, Schemas & Diagnostics:** Centralizes every mathematical constant and preset table in `BalanceConstants.cs`, ships Draft 2020-12 JSON Schemas (`schemas/config.schema.json`, `schemas/key_catalog.schema.json`), logs `[JsonExtensionData]` warnings on config typos, and reconciles custom price multipliers across `UseHandbookPrice`, `LiveFleaPrices`, and pure-cash trader key offers.
 
 ## [2.2.0]
 
@@ -59,14 +66,15 @@
 * **Unknown Profile Fallback Leak**: Re-ordered the custom null-safety checks in `ConfigLoaderService`. Previously, a typo in the config file (e.g., `"balaced"`) would correctly trigger the fallback to `"Custom"`, but incorrectly bypass the null array initializations, causing a silent internal failure.
 * **Custom Profile Null Safety**: Added fallback safety (`??=`) for the `Custom` profile to prevent a server crash (`NullReferenceException`) when a user explicitly set properties like `keyWeight` to `null` in `config.jsonc`.
 * **Zero-Division & Truncation Safety**: Added robust math clamping to the new Dynamic Ratio engine to prevent integer division truncation and fatal zero-division errors.
+
 ## [2.0.1]
 * **Hotfix:** Restored the missing `banKeysFromFence` setting to the default `config.jsonc` file.
 
 ## [2.0.0]
 
-Welcome to the 2.0.0 release of **KeysInLootExtended**! 
+Welcome to the 2.0.0 release of **KeysInLootExtended**!
 
-🟢 **[FULLY SPT 4.x COMPATIBLE]** This mod has been completely rebuilt from the ground up to support the modern SPT 4.x ecosystem. 
+🟢 **[FULLY SPT 4.x COMPATIBLE]** This mod has been completely rebuilt from the ground up to support the modern SPT 4.x ecosystem.
 
 In standard Escape from Tarkov, many keys and keycards are locked exclusively behind specific bosses or rare map spawns. This mod changes that by allowing *every single key* in the game to spawn naturally inside standard loot containers (Jackets, Duffle Bags, and Dead Scavs).
 

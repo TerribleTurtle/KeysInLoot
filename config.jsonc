@@ -1,83 +1,175 @@
 {
-    // Internal config schema version. Older v2 configs missing this field are automatically
-    // backed up to config.backup.jsonc and replaced with a fresh v3 config on server startup.
-    "configVersion": 3,
+  "$schema": "./schemas/config.schema.json",
+  "configVersion": 4,
 
-    // =========================================================================
-    // 1. GENERAL SETTINGS (Apply to all presets)
-    // =========================================================================
-    // Master on/off switch. Set false to leave Tarkov's vanilla container pools, prices, and grids untouched.
-    "enabled": true,
+  // ==========================================================================
+  // 1. MASTER SWITCH & PRESET PERSONALITY
+  // ==========================================================================
+  // Set "enabled" to false to turn the mod off completely without deleting it.
+  "enabled": true,
 
-    // Pick a preset below (not case-sensitive).
-    // Playtime estimates assume ~3.5 raids in a 2-hour session (~5 Jackets, 4 Duffles, 1 Dead Scav per raid):
-    //   "Hardcore" - ~2 keys per 2-hr night (~7.2 hrs per SuperRare)   | Vanilla container counts | 1.00x sell value
-    //   "Balanced" - ~6.6 keys per 2-hr night (~1 SuperRare/night)     | Gentle Jacket curve      | 0.40x sell value (Default)
-    //   "Casual"   - ~16 keys per 2-hr night (~3 SuperRares/night)     | Boosted Jacket & Duffle  | 0.25x sell value
-    //   "Custom"   - Uses the manual weight and item-count tables in Section 2 ("custom") below
-    "preset": "Balanced",
+  // Pick a preset personality ("Balanced" is default):
+  //   - "Balanced" ("Vanilla, But Better"):
+  //       15.0 keys/100 Jackets (17.5 on Customs Dorms), 5.5 Drawers, 3.5 Duffles & Safes,
+  //       2.5 Dead Scavs; 100% vanilla 2x2 Jacket grids & 1.0x prices; subtle 1.6x map hand;
+  //       -35% anti-dupe on standard keys; 3.0x active quest boost; 4.0x smooth loose boost (15% cap).
+  //   - "Hardcore" ("No-Flea Grounded"):
+  //       10.0 Jackets, 4.8 Drawers, 2.5 Duffles & Safes, 2.0 Dead Scavs; 100% vanilla 2x2 grids
+  //       & 1.0x prices; 2x rarer Apex jackpots; slower L32 curve; anti-dupe OFF (keeps duplicate
+  //       keys flowing for Therapist roubles & 400k Cultist Circle sacrifices); 2.0x quest & 2.2x map nudges.
+  //   - "Casual" ("Short-Session Friendly"):
+  //       28.0 Jackets (28% 2-item rolls on untouched 2x2 grid so keys are additive), 9.5 Drawers,
+  //       8.0 Duffles & Safes, 6.0 Dead Scavs; 1.0x prices; fast L16 curve; Colored Keycards unlocked
+  //       in all containers; -55% anti-dupe; 4.0x quest boost; 3.0x map lift; 8.0x loose boost (25% cap).
+  //   - "Custom":
+  //       Uses the full manual "custom" block at the bottom of this file.
+  "preset": "Balanced",
 
-    // Mid/late-wipe filter: cuts Common (and uncategorized NotExist) weights by 85% on any preset so ~90% of drops are Rare or SuperRare.
-    "reduceCommonKeys": false,
+  // ==========================================================================
+  // 2. QUICK GLOBAL DIALS (WORK ON EVERY PRESET)
+  // ==========================================================================
+  // Master container drop-rate dial (1.0 = preset default, 1.5 = +50% more keys, 0.5 = half).
+  "spawnWeightMultiplier": 1.0,
 
-    // Master drop-rate dial applied on top of your chosen preset (1.0 = default, 1.5 = +50% weight, 0.5 = half weight).
-    "spawnWeightMultiplier": 1.0,
+  // Safety ceiling on stacked per-key smart rules (Level * AntiDupe * ActiveQuest <= 15.0x)
+  // so no single key can ever monopolize a container or world hook.
+  "maxCombinedKeyMultiplier": 15.0,
 
-    // Optional sell-price overrides. Leave null to use your preset's default sell value,
-    // or set a number (e.g. 1.0 for full vanilla prices, 0.0 for worthless 0-rouble keys) on any preset.
-    "fleaPriceMultiplier": null,
-    "traderPriceMultiplier": null,
+  // Key price multipliers: leave null to use your preset (1.0 across all built-in presets,
+  // performing ZERO startup price edits so Hideout Cultist Circle 350k/400k RUB thresholds,
+  // ShowMeTheMoney color tiers, and LiveFleaPrices stay 100% vanilla).
+  // Set e.g. 0.5 to halve Flea or Trader/Handbook key prices (syncs Therapist LL4's cash Labs card too).
+  "fleaPriceMultiplier": null,
+  "traderPriceMultiplier": null,
 
-    // Simulated PMCs loot map containers and sell items to Fence. Set true to block injected keys from Fence.
-    "banKeysFromFence": false,
+  // Opt-in toggle to block all 217 keys from Fence's shop. Defaults to false on all presets
+  // because SPT 4.1.x already blocks Keycards and caps Fence mechanical keys at <= 15,000 RUB.
+  "banKeysFromFence": false,
 
-    // Scales the per-map baseline files in locations/*.jsonc by your preset so small maps
-    // (Labyrinth, Ground Zero) and large maps (Customs, Streets) give consistent drop rates.
-    "enableLocationsConfig": true,
+  // ==========================================================================
+  // 3. SMART DYNAMIC RULES (null = USE PRESET DEFAULT, OR SET true/false/NUMBER)
+  // ==========================================================================
+  // How the pipeline stages interact each raid:
+  //   Stage 1 (Level Progression): Shifts internal quality between Common/Rare/SuperRare/Apex
+  //           while calibrating total container mass (M1) so overall keys/100 NEVER drops at Level 1.
+  //   Stage 2 (Home-Map Affinity): Skews container odds toward keys for the map you are raiding,
+  //           then re-normalizes back to M1 so total keys/100 stays unchanged.
+  //   Stage 3 (Anti-Dupe & Quest): Dampens already-owned standard keys and boosts unowned active
+  //           quest keys WITHOUT re-normalizing, so owning half the catalog genuinely trims clutter.
 
-    // Set true to log evaluated per-map container key pool % when raids load.
-    "debugLogs": false,
+  "enableLevelScaling": null,
 
-    // =========================================================================
-    // 2. CUSTOM PRESET SETTINGS (Only used when preset is "Custom")
-    // =========================================================================
-    "custom": {
-        // Spawn weights act like tickets added to a container's loot pool (Customs Jacket pool is ~200,000).
-        // Set any tier to 0 to block that rarity from spawning. Whole integers only.
-        "keyWeight": {
-            "notExist": 200,
-            "common": 200,
-            "rare": 100,
-            "superRare": 40
-        },
-        "keycardWeight": {
-            "notExist": 60,
-            "common": 60,
-            "rare": 30,
-            "superRare": 20
-        },
+  "enableHomeMapBoost": null,
+  "homeMapBoostMultiplier": null,
 
-        // Key sell-price multipliers used by "Custom" (1.0 = vanilla value; positive prices clamp >= 1 RUB).
-        "fleaPriceMultiplier": 0.4,
-        "traderPriceMultiplier": 0.4,
+  "enableOwnedKeyDampening": null,
+  "ownedKeyMultiplier": null,
+  "exemptJackpotKeysFromDampening": null,
 
-        // Container item-count overrides used by "Custom". Set false to keep vanilla item counts and grid sizes.
-        // Set an individual container's array to null to leave that specific container on vanilla item counts.
-        // Whole integers only (decimals in count/relativeProbability will fail config.jsonc loading at startup).
-        "overrideLootDistribution": true,
+  "enableQuestKeyBoost": null,
+  "questKeyBoostMultiplier": null,
 
-        "jacketsItemCounts": [
-            { "count": 3, "relativeProbability": 500 },
-            { "count": 2, "relativeProbability": 2500 },
-            { "count": 1, "relativeProbability": 6700 },
-            { "count": 0, "relativeProbability": 300 }
-        ],
-        "duffleBagsItemCounts": null,
-        "deadScavsItemCounts": null,
+  // Revives ultra-low (0.05%-0.3%) static world key hooks via smooth odds-saturation up to
+  // maxLooseKeyProbability while leaving generous hooks (>= cap, or 100% guaranteed) untouched
+  // and keeping Mixed valuable spawns (Giving Tree, Marked Rooms) 100% GPU/LedX mass-neutral.
+  "enableLooseKeyBoost": null,
+  "looseKeyMultiplier": null,
+  "maxLooseKeyProbability": null,
 
-        // Minimum container grid dimensions (1 to 14) when overrideLootDistribution is true.
-        // Expands smaller containers (2x2 Jackets -> 3x3) without shrinking larger ones (4x3 Duffles, 4x4 Dead Scavs).
-        "minCellsH": 3,
-        "minCellsV": 3
-    }
+  // Keeps world-capped keys (LootMaxSpawnLimits == 1: Relaxation, Skybridge, Labs residential)
+  // out of containers globally across all maps so a container roll cannot consume their map cap.
+  // Automatically unlocks if you use a mod that raises or removes LootMaxSpawnLimits.
+  "protectCappedWorldKeySpawns": true,
+
+  // Logs resolved raid party level, active smart multipliers, and per-map container shares.
+  "debugLogs": false,
+
+  // ==========================================================================
+  // 4. PER-MAP & PER-CONTAINER MULTIPLIERS (OPTIONAL FINE-TUNING)
+  // ==========================================================================
+  // Case-insensitive map multipliers merged over built-in defaults:
+  // Customs gets 1.20x (preserving Dorms' iconic vanilla Jacket status at 17.5/100 on Balanced)
+  // and paid entry-card maps (Laboratory, Labyrinth) get 1.25x. Set 1.0 to flatten any of them.
+  "mapMultipliers": {
+    "customs": 1.20,
+    "laboratory": 1.25,
+    "labyrinth": 1.25
+  },
+
+  // Optional multipliers by container family:
+  // Valid keys: "jacket", "duffleBag", "deadScav", "filingCabinetDrawer", "safe"
+  "containerMultipliers": {},
+
+  // ==========================================================================
+  // 5. FULL SANDBOX OVERRIDES (USED ONLY WHEN "preset": "Custom")
+  // ==========================================================================
+  "custom": {
+    "fleaPriceMultiplier": 1.0,
+    "traderPriceMultiplier": 1.0,
+    "enableLevelScaling": true,
+    "levelCurve": {
+      "minLevel": 1,
+      "fullLevel": 22,
+      "maxLevel": 42,
+      "rareAtMin": 0.60,
+      "superRareAtMin": 0.30,
+      "apexAtMin": 0.12,
+      "keycardAtMin": 0.20,
+      "highTierAtMax": 1.25
+    },
+    "enableHomeMapBoost": true,
+    "homeMapBoostMultiplier": 1.6,
+    "enableOwnedKeyDampening": true,
+    "ownedKeyMultiplier": 0.65,
+    "exemptJackpotKeysFromDampening": true,
+    "enableQuestKeyBoost": true,
+    "questKeyBoostMultiplier": 3.0,
+    "enableLooseKeyBoost": true,
+    "looseKeyMultiplier": 4.0,
+    "maxLooseKeyProbability": 0.15,
+    "overrideLootDistribution": false,
+    "minCellsH": 2,
+    "minCellsV": 2,
+    "jacketsItemCounts": null,
+    "duffleBagsItemCounts": null,
+    "deadScavsItemCounts": null,
+    "targetKeysPer100Containers": {
+      "jacket": 15.0,
+      "duffleBag": 3.5,
+      "deadScav": 2.5,
+      "filingCabinetDrawer": 5.5,
+      "safe": 3.5
+    },
+    "tierRatios": {
+      "key": {
+        "notExist": 1.0,
+        "common": 1.0,
+        "rare": 0.55,
+        "superRare": 0.22,
+        "apex": 0.05
+      },
+      "keycard": {
+        "notExist": 0.15,
+        "common": 0.15,
+        "rare": 0.12,
+        "superRare": 0.08,
+        "apex": 0.0
+      },
+      "safeKey": {
+        "notExist": 0.0,
+        "common": 0.0,
+        "rare": 0.50,
+        "superRare": 0.28,
+        "apex": 0.10
+      },
+      "safeKeycard": {
+        "notExist": 0.0,
+        "common": 0.0,
+        "rare": 0.15,
+        "superRare": 0.12,
+        "apex": 0.05
+      }
+    },
+    "customContainerTargets": {}
+  }
 }
