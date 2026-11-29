@@ -81,7 +81,7 @@
   // Automatically unlocks if you use a mod that raises or removes LootMaxSpawnLimits.
   "protectCappedWorldKeySpawns": true,
 
-  // Logs resolved raid party level, active smart multipliers, and per-map container shares.
+  // Logs startup container grid-cap snapshots and per-raid map, party level, and active player count.
   "debugLogs": false,
 
   // ==========================================================================
@@ -97,7 +97,7 @@
   },
 
   // Optional multipliers by container family:
-  // Valid keys: "jacket", "duffleBag", "deadScav", "filingCabinetDrawer", "safe"
+  // Valid keys: "jacket", "duffleBag", "deadScav", "filingCabinetDrawer", "safe" (plus "drawer", "duffle", "safes", etc.)
   "containerMultipliers": {},
 
   // ==========================================================================

@@ -14,7 +14,7 @@ In vanilla Tarkov, nearly a third of all keys and keycards have a **0% chance** 
 2. Extract it directly into your SPT root folder (`<SPT_Root>/user/mods/DynamicKeyLoot/`).
    - **Playing on Fika?** Install on the **server host only**—clients and Headless machines do not need this mod installed.
 
-*Upgrading from 2.x (`KeysInLootExtended`) or an older 3.x build?* Delete any old `user/mods/KeysInLootExtended` folder first. If an older `config.jsonc` is present, the mod automatically backs it up to `config.v<N>.backup.jsonc` without overwriting previous backups and writes a fresh v4 config on **Balanced**.
+*Upgrading from 2.x (`KeysInLootExtended`) or an older 3.x build?* Delete any old `user/mods/KeysInLootExtended` folder first. If an older `config.jsonc` is present, the mod automatically backs it up without overwriting previous backups (`config.vlegacy.backup.jsonc` for 2.x configs or `config.v<N>.backup.jsonc` for versioned configs) and writes a fresh v4 config on **Balanced**.
 
 ## Pick a Preset
 
@@ -52,8 +52,8 @@ All everyday dials sit at the top of `config.jsonc` and work on **any** preset (
 | `enableLooseKeyBoost` / `looseKeyMultiplier` / `maxLooseKeyProbability` | `null` | Revives ultra-low world key hooks smoothly up to `maxLooseKeyProbability` (`0.15` Balanced/Hardcore, `0.25` Casual). |
 | `protectCappedWorldKeySpawns` | `true` | Keeps `LootMaxSpawnLimits == 1` world keys (*Relaxation*, *Skybridge*, *Labs residential*) out of containers globally. |
 | `mapMultipliers` | `{ customs: 1.20, laboratory: 1.25, labyrinth: 1.25 }` | Case-insensitive per-map container multipliers (`bigmap`/`customs`, `tarkovstreets`/`streets`, etc.). |
-| `containerMultipliers` | `{}` | Optional per-family multipliers (`jacket`, `duffleBag`, `deadScav`, `filingCabinetDrawer`, `safe`). |
-| `debugLogs` | `false` | Logs resolved party level, active players, and evaluated container pool stats on raid load. |
+| `containerMultipliers` | `{}` | Optional per-family multipliers (`jacket`, `duffleBag`, `deadScav`, `filingCabinetDrawer`, `safe`, plus `drawer`/`duffle`/`safes`). |
+| `debugLogs` | `false` | Logs startup container grid-cap snapshots and per-raid map, party level, and active player count. |
 
 ---
 
@@ -114,7 +114,7 @@ When a raid generates loot on map `m`:
 3. **Stage 2 — `MassPreservingSkew` (`HomeMapAffinity`):** Keys whose `homeMaps` match the current map (`!isMapEntryKey`, case-insensitive) are multiplied by `homeMapBoostMultiplier` (`ws_i`) and re-normalized strictly back to `M1`: `w2_i = ws_i * (M1 / sum(ws_i))`. Total keys per 100 containers remains unchanged.
 4. **Stage 3 — `PerKeyFilter` (`OwnedKeyDampening` & `ActiveQuestBoost`):**
    - A key copy in stash counts as **usable** when `maxUses <= 0`, `used < 1` (for `1/1` single-use keys), or `(maxUses - used) > min(2, maxUses - 1)` (giving multi-use keys a 2-use worn buffer so replacements can drop before breaking).
-   - **Owned Dampening:** Multiplies `w2_i` by `ownedKeyMultiplier` iff **every** active human squadmate owns a usable copy AND the key is not exempt (`maxUses == 1`, or—when `exemptJackpotKeysFromDampening` is `true`—Keycards, `43` curated consumable/jackpot items, and `<=10`-use modded keys).
+   - **Owned Dampening:** Multiplies `w2_i` by `ownedKeyMultiplier` iff **every** active human squadmate owns a usable copy AND the key is not exempt (`maxUses == 1`, or—when `exemptJackpotKeysFromDampening` is `true`—all `43` curated jackpot/consumable items [all `13` Keycards, `29` `1..10`-use keys, and `Chekannaya 15`], uncurated Keycards, and `<=10`-use modded keys).
    - **Active Quest Boost:** Multiplies `w2_i` by `questKeyBoostMultiplier` iff at least one active human squadmate has a linked quest `Started` AND lacks a usable copy (evaluated per player so owned siblings on multi-key quests are not over-boosted).
    - **Stack Ceiling (No Re-Normalization):** `stackedMult_i = clamp(LevelMult_i * ownedMult_i * questMult_i, 0, maxCombinedKeyMultiplier)` (`15.0` default), giving `w3_i = w2_i * (stackedMult_i / LevelMult_i)`. Pool mass is intentionally *not* re-normalized after Stage 3 so owning most standard keys genuinely reduces duplicate clutter.
 5. **Live Container Self-Calibration & Native Quest Floor:**

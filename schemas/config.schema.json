@@ -118,7 +118,7 @@
         "null"
       ],
       "default": null,
-      "description": "Spares all Keycards, curated 1..10-use consumable/jackpot keys (43 items), and <=10-use modded keys from anti-duplicate dampening."
+      "description": "Spares all 43 curated jackpot/consumable items (all 13 Keycards, 29 1..10-use keys, and Chekannaya 15), uncurated Keycards, and <=10-use modded keys from anti-duplicate dampening."
     },
     "enableQuestKeyBoost": {
       "type": [
@@ -172,7 +172,7 @@
     "debugLogs": {
       "type": "boolean",
       "default": false,
-      "description": "Logs per-map raid snapshot, container key rates, and loose spawn statistics to the server console."
+      "description": "Logs startup container grid-cap snapshots and per-raid map, party level, and active player count to the server console."
     },
     "mapMultipliers": {
       "type": "object",
@@ -184,9 +184,9 @@
     },
     "containerMultipliers": {
       "type": "object",
-      "description": "Case-insensitive per-container-family multipliers (jacket, duffleBag, deadScav, filingCabinetDrawer, safe).",
+      "description": "Case-insensitive per-container-family multipliers (jacket/jackets, duffle/duffleBag/duffleBags, deadScav/deadScavs, filingCabinet/filingCabinetDrawer/drawer/drawers, safe/safes).",
       "propertyNames": {
-        "pattern": "^([jJ][aA][cC][kK][eE][tT][sS]?|[dD][uU][fF][fF][lL][eE]([bB][aA][gG][sS]?)?|[dD][eE][aA][dD][sS][cC][aA][vV][sS]?|[fF][iI][lL][iI][nN][gG][cC][aA][bB][iI][nN][eE][tT]([dD][rR][aA][wW][eE][rR][sS]?)?|[dD][rR][aA][wW][eE][rR][sS]?|[sS][aA][fF][eE][sS]?)$"
+        "pattern": "^([jJ][aA][cC][kK][eE][tT][sS]?|[dD][uU][fF][fF][lL][eE]([bB][aA][gG][sS]?)?|[dD][eE][aA][dD][sS][cC][aA][vV][sS]?|[fF][iI][lL][iI][nN][gG][cC][aA][bB][iI][nN][eE][tT]([dD][rR][aA][wW][eE][rR])?|[dD][rR][aA][wW][eE][rR][sS]?|[sS][aA][fF][eE][sS]?)$"
       },
       "additionalProperties": {
         "type": "number",
