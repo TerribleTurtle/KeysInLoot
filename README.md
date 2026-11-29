@@ -12,6 +12,7 @@ In vanilla Tarkov, nearly a third of all keys and keycards have a **0% chance** 
 
 1. Download `DynamicKeyLoot-<Version>.zip` from [Releases](https://github.com/TerribleTurtle/DynamicKeyLoot/releases).
 2. Extract it directly into your SPT root folder (`<SPT_Root>/user/mods/DynamicKeyLoot/`).
+   - **Playing on Fika?** Install on the **server host only**—clients and Headless machines do not need this mod installed.
 
 *Upgrading from 2.x (`KeysInLootExtended`) or an older 3.x build?* Delete any old `user/mods/KeysInLootExtended` folder first. If an older `config.jsonc` is present, the mod automatically backs it up to `config.v<N>.backup.jsonc` without overwriting previous backups and writes a fresh v4 config on **Balanced**.
 
@@ -56,18 +57,21 @@ All everyday dials sit at the top of `config.jsonc` and work on **any** preset (
 
 ---
 
-## SPT 4.1 Mod Compatibility
+## Compatibility
 
-Every mod below has a verified **SPT `4.1.x`** release and has been checked against `DynamicKeyLoot`'s load-order priorities (`499,900` & `1,000,000`) and table touchpoints for zero conflicts:
+**Fika / Co-op:**
+- **Project Fika:** Fully supported (**server host install only**). Automatically averages active squadmates' levels, only dampens duplicates once everyone in the squad owns a usable copy, boosts active quest keys needed by any squadmate, and ignores Headless host profiles.
 
-| Category | Verified SPT `4.1.x` Mods | How They Work Together (`0` Conflicts) |
-| :--- | :--- | :--- |
-| **Co-op** | **Project Fika** (`v2.4+`) | Built-in co-op support: averages active human squadmates' levels, requires all active squadmates to own a key before anti-dupe applies, boosts quest keys needed by any squadmate, and ignores FIKA Headless host profiles. |
-| **Server, Loot & Economy** | **SVM — Server Value Modifier** (`2.2+`), **Live Flea Prices** (`2.1+`), **Item Limits Begone** (`1.1+`), **Cultist Circle Improvements** (`1.1+`) | Runs at `499,900` *after* SVM (`100,010`), inheriting SVM key durability (`MaximumNumberOfUsage`), loot multipliers, and custom container sizes (`Math.Max` never shrinks SVM grids); checks `LootMaxSpawnLimits` live per raid so **Item Limits Begone** unlocks capped world keys in containers automatically; and leaves `1.0x` Handbook/Flea prices untouched by default (reconciling **Live Flea Prices** at `PostLoad` if custom price multipliers are set). |
-| **Key Cases, UI & QoL** | **Gilded Key Storage** (`2.1+`), **UI Fixes** (`v6.0+`), **MoreCheckmarks** (`v2.3+`), **Item Valuation** (`2.1+`), **AutoDeposit** (`v6.0+`), **Hideout In Progress** (`v3.0+`), **Dynamic Maps** (`1.3+`), **Search Open Containers** (`1.5+`), **Task List Fixes** (`1.8+`), **Skipper** (`1.1+`) | Stash scans read your full profile inventory regardless of parent container, so keys stored inside **Gilded Key Storage** cases, Keytools, Docs Cases, and SICC Cases count toward ownership automatically; untouched `2x2` grids and `1.0x` prices keep UI and value tooltips vanilla-accurate. |
-| **AI & Bot Spawning** | **SAIN** (`v4.5+`), **BigBrain** (`1.5+`), **Waypoints** (`1.9+`), **Questing Bots** (`1.2+`), **Acid's Bot Placement** (`2.1+`) & **Progressive Bot System** (`2.4+`), **MoreBotsAPI** (`2.1+`) | Zero overlap—`DynamicKeyLoot` never modifies `BotTable` loadouts, AI brains, or wave spawners. |
-| **Custom Content** | **WTT-CommonLib** (`v3.0+`) & `4.1` custom trader/map packs | Automatically discovers and tiers third-party modded keys (`Handbook.Price > 1 RUB`) registered at `Preload` and attaches raid transformers to custom maps in `LocationTable`. |
-| **Incompatible** *(Auto-Blocked)* | Overlapping container-key mods (`KeysInLootExtended`, `MusicManiac-KeysInLoot`, `KeyHunter`) | Declared in `ModMetadata.Incompatibilities` so two mods never overwrite the same container key pools. |
+**Compatible With (SPT 4.1):**
+- **SVM (Server Value Modifier):** Respects SVM key durability changes, loot multipliers, and custom container grid sizes without overwriting or shrinking them.
+- **Live Flea Prices & Cultist Circle Improvements:** Default `1.0x` key pricing leaves live Flea prices and `350k`/`400k` Cultist Circle sacrifice values untouched (and syncs cleanly if you set custom price multipliers).
+- **Item Limits Begone:** Automatically unlocks single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*) inside containers when SPT's world spawn limits are raised or removed.
+- **Gilded Key Storage:** Keys stored inside Gilded Key Storage cases (as well as Keytools, Docs Cases, and SICC Cases) are detected normally for anti-dupe and active quest checks.
+- **WTT-CommonLib & Custom Content/Map Mods:** Automatically picks up custom keys added by `4.1` trader/content packs and applies loot rules to custom maps.
+- **AI, Spawning & UI Mods:** Zero overlap with **SAIN**, **BigBrain**, **Waypoints**, **Questing Bots**, **Acid's Bot Placement / Progressive Bot System**, **UI Fixes**, **MoreCheckmarks**, **Item Valuation**, or **Dynamic Maps** (never touches bot loadouts, AI, or client UI).
+
+**Not Compatible With:**
+- Other mods that directly overwrite container key tables (**KeysInLootExtended**, **Keys In Loot**, **KeyHunter**).
 
 ---
 
