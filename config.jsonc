@@ -37,7 +37,7 @@
 
   // Key price multipliers: leave null to use your preset (1.0 across all built-in presets,
   // performing ZERO startup price edits so Hideout Cultist Circle 350k/400k RUB thresholds,
-  // ShowMeTheMoney color tiers, and LiveFleaPrices stay 100% vanilla).
+  // Item Valuation tooltips, and Live Flea Prices stay 100% vanilla).
   // Set e.g. 0.5 to halve Flea or Trader/Handbook key prices (syncs Therapist LL4's cash Labs card too).
   "fleaPriceMultiplier": null,
   "traderPriceMultiplier": null,

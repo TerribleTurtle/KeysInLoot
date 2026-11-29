@@ -27,7 +27,7 @@ Open `config.jsonc` and set `"preset"` at the top:
 | **Casual** | Short-Session Friendly | `28.0` / `9.5` / `8.0` / `8.0` / `6.0` (`L16` curve; Colored cards everywhere) | `3.0x` map · `-55%` anti-dupe · `4.0x` quest · `8.0x` loose (`25%` cap) | `2x2` (`28%` 2-item) · `100%` |
 | **Custom** | Full Manual Sandbox | Uses the `"custom"` block in `config.jsonc` (plus optional `customContainerTargets`) | Fully configurable | Configurable |
 
-- **Untouched `2x2` grids & Cultist Circle safety:** Every built-in preset keeps vanilla `2x2` Jacket grids and `1.0x` Handbook/Flea prices out of the box—zero modded UI grid tells, zero empty-Jacket rolls, and zero interference with Hideout Cultist Circle `350k`/`400k RUB` sacrifice thresholds or `ShowMeTheMoney`.
+- **Untouched `2x2` grids & Cultist Circle safety:** Every built-in preset keeps vanilla `2x2` Jacket grids and `1.0x` Handbook/Flea prices out of the box—zero modded UI grid tells, zero empty-Jacket rolls, and zero interference with Hideout Cultist Circle `350k`/`400k RUB` sacrifice thresholds or item-valuation tooltip mods.
 - **Hardcore keeps duplicate fodder flowing:** Anti-duplicate dampening defaults to **Off** on `Hardcore` so No-Flea players still pull duplicate keys to sell to Therapist or sacrifice in the Cultist Circle.
 
 ## Quick Tweaks (`config.jsonc`)
@@ -53,6 +53,21 @@ All everyday dials sit at the top of `config.jsonc` and work on **any** preset (
 | `mapMultipliers` | `{ customs: 1.20, laboratory: 1.25, labyrinth: 1.25 }` | Case-insensitive per-map container multipliers (`bigmap`/`customs`, `tarkovstreets`/`streets`, etc.). |
 | `containerMultipliers` | `{}` | Optional per-family multipliers (`jacket`, `duffleBag`, `deadScav`, `filingCabinetDrawer`, `safe`). |
 | `debugLogs` | `false` | Logs resolved party level, active players, and evaluated container pool stats on raid load. |
+
+---
+
+## SPT 4.1 Mod Compatibility
+
+Every mod below has a verified **SPT `4.1.x`** release and has been checked against `DynamicKeyLoot`'s load-order priorities (`499,900` & `1,000,000`) and table touchpoints for zero conflicts:
+
+| Category | Verified SPT `4.1.x` Mods | How They Work Together (`0` Conflicts) |
+| :--- | :--- | :--- |
+| **Co-op** | **Project Fika** (`v2.4+`) | Built-in co-op support: averages active human squadmates' levels, requires all active squadmates to own a key before anti-dupe applies, boosts quest keys needed by any squadmate, and ignores FIKA Headless host profiles. |
+| **Server, Loot & Economy** | **SVM — Server Value Modifier** (`2.2+`), **Live Flea Prices** (`2.1+`), **Item Limits Begone** (`1.1+`), **Cultist Circle Improvements** (`1.1+`) | Runs at `499,900` *after* SVM (`100,010`), inheriting SVM key durability (`MaximumNumberOfUsage`), loot multipliers, and custom container sizes (`Math.Max` never shrinks SVM grids); checks `LootMaxSpawnLimits` live per raid so **Item Limits Begone** unlocks capped world keys in containers automatically; and leaves `1.0x` Handbook/Flea prices untouched by default (reconciling **Live Flea Prices** at `PostLoad` if custom price multipliers are set). |
+| **Key Cases, UI & QoL** | **Gilded Key Storage** (`2.1+`), **UI Fixes** (`v6.0+`), **MoreCheckmarks** (`v2.3+`), **Item Valuation** (`2.1+`), **AutoDeposit** (`v6.0+`), **Hideout In Progress** (`v3.0+`), **Dynamic Maps** (`1.3+`), **Search Open Containers** (`1.5+`), **Task List Fixes** (`1.8+`), **Skipper** (`1.1+`) | Stash scans read your full profile inventory regardless of parent container, so keys stored inside **Gilded Key Storage** cases, Keytools, Docs Cases, and SICC Cases count toward ownership automatically; untouched `2x2` grids and `1.0x` prices keep UI and value tooltips vanilla-accurate. |
+| **AI & Bot Spawning** | **SAIN** (`v4.5+`), **BigBrain** (`1.5+`), **Waypoints** (`1.9+`), **Questing Bots** (`1.2+`), **Acid's Bot Placement** (`2.1+`) & **Progressive Bot System** (`2.4+`), **MoreBotsAPI** (`2.1+`) | Zero overlap—`DynamicKeyLoot` never modifies `BotTable` loadouts, AI brains, or wave spawners. |
+| **Custom Content** | **WTT-CommonLib** (`v3.0+`) & `4.1` custom trader/map packs | Automatically discovers and tiers third-party modded keys (`Handbook.Price > 1 RUB`) registered at `Preload` and attaches raid transformers to custom maps in `LocationTable`. |
+| **Incompatible** *(Auto-Blocked)* | Overlapping container-key mods (`KeysInLootExtended`, `MusicManiac-KeysInLoot`, `KeyHunter`) | Declared in `ModMetadata.Incompatibilities` so two mods never overwrite the same container key pools. |
 
 ---
 
@@ -135,7 +150,7 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
 - **IDE Autocomplete & Validation:** Both `config.jsonc` and `data/key_catalog.jsonc` ship with Draft 2020-12 JSON Schemas (`schemas/config.schema.json`, `schemas/key_catalog.schema.json`), and unrecognized keys trigger explicit startup console warnings via `[JsonExtensionData]`.
 - **Two-Phase Custom Price Reconciliation (`EconomyFeature`):**
   - When `fleaPriceMultiplier` and `traderPriceMultiplier` are `1.0` (all built-in presets), `EconomyFeature` performs **zero** database mutations.
-  - When overridden (`!= 1.0`), `EarlyPlugin` (`499,900`) scales `Handbook.Items`, `TemplateTable.Prices`, and pure-currency (`RUB`/`USD`/`EUR`) root `TradersTable` key offers (such as Therapist LL4's `166,500 RUB` Labs access keycard, leaving item barters untouched), and `LatePlugin` (`1,000,000`) reconciles `UseHandbookPrice` vs. `DrakiaXYZ-LiveFleaPrices` (`999,998`) and active simulated NPC Flea offers without double-scaling.
+  - When overridden (`!= 1.0`), `EarlyPlugin` (`499,900`) scales `Handbook.Items`, `TemplateTable.Prices`, and pure-currency (`RUB`/`USD`/`EUR`) root `TradersTable` key offers (such as Therapist LL4's `166,500 RUB` Labs access keycard, leaving item barters untouched), and `LatePlugin` (`1,000,000`) reconciles `UseHandbookPrice` vs. `DrakiaXYZ-LiveFleaPrices` (`RagfairCallbacks - 2`) and active simulated NPC Flea offers without double-scaling.
 - **`customContainerTargets`:** Add extra 24-hex container template IDs (such as Shturman's Stash or modded crates) mapped to target `keys/100` inside `"custom"` without modifying their grid dimensions.
 
 </details>

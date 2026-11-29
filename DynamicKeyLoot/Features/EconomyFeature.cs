@@ -16,7 +16,7 @@ namespace DynamicKeyLoot.Features;
 /// <para>
 /// Out of the box (<c>fleaPriceMultiplier == 1.0</c>, <c>traderPriceMultiplier == 1.0</c>,
 /// <c>banKeysFromFence == false</c>), this feature performs <b>zero</b> mutations to Handbook, Flea,
-/// Traders, or Fence—preserving Hideout Cultist Circle <c>350k/400k RUB</c> thresholds, <c>ShowMeTheMoney</c>,
+/// Traders, or Fence—preserving Hideout Cultist Circle <c>350k/400k RUB</c> thresholds, item-valuation tooltips,
 /// and <c>LiveFleaPrices</c>.
 /// </para>
 /// </summary>
