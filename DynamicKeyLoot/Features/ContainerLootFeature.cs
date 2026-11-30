@@ -380,7 +380,7 @@ public sealed class ContainerLootFeature : ILocationFeature
         return null;
     }
 
-    public static double ComputeExpectedItemCount(IEnumerable<ItemCountDistribution>? countDist, int effectiveMaxCount)
+    public static double ComputeExpectedItemCount(IEnumerable<ItemCountDistribution>? countDist, int maxSlotCapacity)
     {
         if (countDist == null)
         {
@@ -398,7 +398,7 @@ public sealed class ContainerLootFeature : ILocationFeature
                 continue;
             }
 
-            int capped = effectiveMaxCount > 0 ? Math.Min(count, effectiveMaxCount) : count;
+            int capped = maxSlotCapacity > 0 ? Math.Min(count, maxSlotCapacity) : count;
             weightedSum += capped * prob;
             probSum += prob;
         }

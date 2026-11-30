@@ -326,14 +326,14 @@ public sealed class ContainerAndLooseSimulationTests
                             / dsOwned.Sum(d => (double)(d.RelativeProbability ?? 0f));
         Assert.True(ownedShare < 0.003, $"Expected Unknown key floor to release once owned, got {ownedShare:P3}");
 
-        // 4. Global cap=1 world-key guard (Relaxation, Skybridge, Labs residential) across ALL maps + dynamic itemlimitsbegone unlock
+        // 4. Global cap=1 world-key guard (Relaxation, Skybridge, Labs residential) across ALL maps + dynamic LootMaxSpawnLimits unlock
         var cappedKeys = balanced.KeyCatalog.Keys.Where(k => k.CappedLooseSpawnMaps.Count > 0).Select(k => k.Id).ToHashSet();
         Assert.True(cappedKeys.Count >= 3);
 
         var woodsJacketPool = balanced.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
         Assert.DoesNotContain(woodsJacketPool, d => cappedKeys.Contains(d.Tpl));
 
-        // Simulate itemlimitsbegone raising LootMaxSpawnLimits from 1 to 5 dynamically -> unlocks immediately!
+        // Simulate raising LocationConfig.LootMaxSpawnLimits from 1 to 5 dynamically -> unlocks immediately!
         foreach (var mapLimits in balanced.Environment.LocationConfig.LootMaxSpawnLimits.Values)
         {
             foreach (MongoId ck in cappedKeys)
