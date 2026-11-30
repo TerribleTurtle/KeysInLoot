@@ -40,6 +40,9 @@
     <None Include="..\config.jsonc">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="..\LICENSE">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="..\data\key_catalog.jsonc">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>data\key_catalog.jsonc</Link>

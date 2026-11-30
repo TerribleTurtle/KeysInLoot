@@ -3,6 +3,12 @@ name: VirusTotal Release Scan
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to scan (e.g. 3.0.0)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -10,7 +16,7 @@ permissions:
 jobs:
   scan:
     name: Scan Release Assets
-    if: github.actor != 'github-actions[bot]' && !contains(github.event.release.body, 'virustotal.com')
+    if: github.event_name == 'workflow_dispatch' || (github.actor != 'github-actions[bot]' && !contains(github.event.release.body, 'virustotal.com'))
     runs-on: ubuntu-latest
     permissions:
       contents: write # Required to update the release body with scan results
@@ -21,17 +27,59 @@ jobs:
         if: env.VT_API_KEY != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
         run: |
           mkdir -p release-assets
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "*.zip" --dir release-assets
 
       - name: VirusTotal Scan
+        id: vt
         if: env.VT_API_KEY != ''
-        uses: crazy-max/ghaction-virustotal@v4
+        uses: crazy-max/ghaction-virustotal@d34968c958ae283fe976efed637081b9f9dcf74f # v4.2.0
         with:
           vt_api_key: ${{ secrets.VT_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          update_release_body: true
+          update_release_body: ${{ github.event_name == 'release' }}
           files: |
             release-assets/*.zip
+
+      - name: Update Release Body on Manual Dispatch
+        if: github.event_name == 'workflow_dispatch' && steps.vt.outputs.analysis != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          VT_ANALYSIS: ${{ steps.vt.outputs.analysis }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $currentBody = & gh @("release", "view", $env:RELEASE_TAG, "--repo", $env:GITHUB_REPOSITORY, "--json", "body", "--jq", ".body")
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to read release body for '$($env:RELEASE_TAG)'"
+          }
+          $bodyText = ((@($currentBody) -join "`n") -replace "`r`n", "`n")
+          $links = @()
+          foreach ($entry in ($env:VT_ANALYSIS -split ",")) {
+              $parts = $entry -split "=", 2
+              if ($parts.Count -eq 2 -and -not [string]::IsNullOrWhiteSpace($parts[1])) {
+                  $fileName = [System.IO.Path]::GetFileName($parts[0].Trim())
+                  $links += "  * [``$fileName``]($($parts[1].Trim()))"
+              }
+          }
+          if ($links.Count -eq 0) {
+              exit 0
+          }
+          $cleanBody = [regex]::Replace($bodyText, '(?s)\r?\n*🛡\uFE0F? \[VirusTotal GitHub Action\].*$', '').TrimEnd()
+          $vtSection = "`n`n🛡 [VirusTotal GitHub Action](https://github.com/crazy-max/ghaction-virustotal) analysis:`n" + ($links -join "`n")
+          $updatedBody = $cleanBody + $vtSection + "`n"
+          $tempBody = Join-Path ([System.IO.Path]::GetTempPath()) "dkl_vt_dispatch_$([Guid]::NewGuid().ToString('N')).md"
+          try {
+              [System.IO.File]::WriteAllText($tempBody, $updatedBody, [System.Text.UTF8Encoding]::new($false))
+              & gh @("release", "edit", $env:RELEASE_TAG, "--repo", $env:GITHUB_REPOSITORY, "--notes-file", $tempBody)
+              if ($LASTEXITCODE -ne 0) {
+                  throw "Failed to update release body for '$($env:RELEASE_TAG)'"
+              }
+          } finally {
+              if (Test-Path -LiteralPath $tempBody) {
+                  Remove-Item -LiteralPath $tempBody -Force -ErrorAction SilentlyContinue
+              }
+          }

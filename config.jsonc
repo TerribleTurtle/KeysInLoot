@@ -3,24 +3,29 @@
   "configVersion": 4,
 
   // ==========================================================================
-  // 1. MASTER SWITCH & PRESET PERSONALITY
+  // 1. MASTER SWITCH & PRESET
   // ==========================================================================
+  // Editing notes:
+  //   - Lines starting with // are comments and are ignored by the server.
+  //   - Leaving an option as null uses your active preset's built-in default.
+  //   - Save the file and restart the SPT server for changes to take effect.
+  //
   // Set "enabled" to false to turn the mod off completely without deleting it.
   "enabled": true,
 
-  // Pick a preset personality ("Balanced" is default):
-  //   - "Balanced" ("Vanilla, But Better"):
+  // Pick a preset ("Balanced" is default and needs no edits for most players):
+  //   - "Balanced" (Default):
   //       15.0 keys/100 Jackets (17.5 on Customs Dorms), 5.5 Drawers, 3.5 Duffles & Safes,
-  //       2.5 Dead Scavs; 100% vanilla 2x2 Jacket grids & 1.0x prices; subtle 1.6x map hand;
-  //       -35% anti-dupe on standard keys; 3.0x active quest boost; 4.0x smooth loose boost (15% cap).
-  //   - "Hardcore" ("No-Flea Grounded"):
-  //       10.0 Jackets, 4.8 Drawers, 2.5 Duffles & Safes, 2.0 Dead Scavs; 100% vanilla 2x2 grids
-  //       & 1.0x prices; 2x rarer Apex jackpots; slower L32 curve; anti-dupe OFF (keeps duplicate
-  //       keys flowing for Therapist roubles & 400k Cultist Circle sacrifices); 2.0x quest & 2.2x map nudges.
-  //   - "Casual" ("Short-Session Friendly"):
-  //       28.0 Jackets (28% 2-item rolls on untouched 2x2 grid so keys are additive), 9.5 Drawers,
-  //       8.0 Duffles & Safes, 6.0 Dead Scavs; 1.0x prices; fast L16 curve; Colored Keycards unlocked
-  //       in all containers; -55% anti-dupe; 4.0x quest boost; 3.0x map lift; 8.0x loose boost (25% cap).
+  //       2.5 Dead Scavs; vanilla 2x2 Jacket grids & 1.0x prices; 1.6x map tilt;
+  //       -35% anti-dupe on standard keys; 3.0x active quest boost; 4.0x world loose boost (15% cap).
+  //   - "Hardcore" (No-Flea Grounded):
+  //       10.0 Jackets, 4.8 Drawers, 2.5 Duffles & Safes, 2.0 Dead Scavs; vanilla 2x2 grids
+  //       & 1.0x prices; 2x rarer top keys; slower L32 curve; anti-dupe OFF (keeps duplicate
+  //       keys flowing for Therapist roubles & 400k Cultist Circle sacrifices); 2.0x quest & 2.2x map tilt.
+  //   - "Casual" (Short-Session Friendly):
+  //       28.0 Jackets (28% 2-item rolls on untouched 2x2 grid so extra keys do not displace barter loot),
+  //       9.5 Drawers, 8.0 Duffles & Safes, 6.0 Dead Scavs; 1.0x prices; fast L16 curve; Colored Keycards
+  //       unlocked in all containers; -55% anti-dupe; 4.0x quest boost; 3.0x map tilt; 8.0x loose boost (25% cap).
   //   - "Custom":
   //       Uses the full manual "custom" block at the bottom of this file.
   //   - "Disabled":
@@ -51,13 +56,13 @@
   // ==========================================================================
   // 3. SMART DYNAMIC RULES (null = USE PRESET DEFAULT, OR SET true/false/NUMBER)
   // ==========================================================================
-  // How the pipeline stages interact each raid:
-  //   Stage 1 (Level Progression): Shifts internal quality between Common/Rare/SuperRare/Apex
-  //           while calibrating total container mass (M1) so overall keys/100 NEVER drops at Level 1.
-  //   Stage 2 (Home-Map Affinity): Skews container odds toward keys for the map you are raiding,
-  //           then re-normalizes back to M1 so total keys/100 stays unchanged.
-  //   Stage 3 (Anti-Dupe & Quest): Dampens already-owned standard keys and boosts unowned active
-  //           quest keys WITHOUT re-normalizing, so owning half the catalog genuinely trims clutter.
+  // How the smart rules work together each raid:
+  //   1. Level Progression: Shifts key quality upward as you level without reducing
+  //      overall keys per 100 containers at Level 1.
+  //   2. Home-Map Affinity: Tilts container drops toward keys that unlock doors on the
+  //      map you are raiding while keeping total container key rates unchanged.
+  //   3. Anti-Dupe & Active Quest: Reduces already-owned standard keys and boosts unowned
+  //      active quest keys so owning most keys naturally cuts down duplicate clutter.
 
   "enableLevelScaling": null,
 
@@ -71,9 +76,9 @@
   "enableQuestKeyBoost": null,
   "questKeyBoostMultiplier": null,
 
-  // Revives ultra-low (0.05%-0.3%) static world key hooks via smooth odds-saturation up to
-  // maxLooseKeyProbability while leaving generous hooks (>= cap, or 100% guaranteed) untouched
-  // and keeping Mixed valuable spawns (Giving Tree, Marked Rooms) 100% GPU/LedX mass-neutral.
+  // Lifts ultra-low (0.05%-0.3%) static world key spawns smoothly up to maxLooseKeyProbability
+  // while leaving generous hooks (>= cap, or 100% guaranteed) untouched and keeping Mixed
+  // valuable spawns (Giving Tree, Marked Rooms) at 100% vanilla GPU/LedX drop rates.
   "enableLooseKeyBoost": null,
   "looseKeyMultiplier": null,
   "maxLooseKeyProbability": null,

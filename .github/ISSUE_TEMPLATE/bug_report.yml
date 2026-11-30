@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a bug, unexpected drop behavior, or mod conflict in Dynamic Key Loot.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: spt-version
+    attributes:
+      label: SPT Version
+      placeholder: "e.g. 4.1.6"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Play Mode
+      options:
+        - Solo SPT
+        - FIKA Co-op (Host)
+        - FIKA Co-op (Dedicated Headless)
+    validations:
+      required: true
+
+  - type: input
+    id: mod-version
+    attributes:
+      label: Dynamic Key Loot Version & Preset
+      placeholder: "e.g. 3.0.0 — Balanced"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened & Steps to Reproduce
+      description: Describe the issue, map/container involved, and any other loot/economy mods installed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server Log & Config Snippet (Optional)
+      description: Paste any `[DynamicKeyLoot]` warnings/errors from the server console and non-default `config.jsonc` settings.
+      render: text
+    validations:
+      required: false

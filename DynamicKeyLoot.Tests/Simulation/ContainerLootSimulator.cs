@@ -39,7 +39,6 @@ public sealed record MonteCarloContainerMetrics(
     double SimulatedKeysPer100Containers,
     double ContainersWithAtLeastOneKeyPercent,
     int DroppedByNoDuplicates,
-    int DroppedByMaxCount,
     int DroppedByGridFit);
 
 public sealed record ModSimulationContext(
@@ -334,7 +333,6 @@ public static class ContainerLootSimulator
         int totalKeys = 0;
         int containersWithKey = 0;
         int droppedDup = 0;
-        int droppedMaxCount = 0;
         int droppedFit = 0;
 
         var grid = new bool[cellsV, cellsH];
@@ -405,7 +403,6 @@ public static class ContainerLootSimulator
             SimulatedKeysPer100Containers: 100.0 * totalKeys / trials,
             ContainersWithAtLeastOneKeyPercent: 100.0 * containersWithKey / trials,
             DroppedByNoDuplicates: droppedDup,
-            DroppedByMaxCount: droppedMaxCount,
             DroppedByGridFit: droppedFit);
     }
 

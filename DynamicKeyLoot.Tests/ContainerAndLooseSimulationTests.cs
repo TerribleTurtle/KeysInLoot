@@ -8,6 +8,19 @@ using SPTarkov.Server.Core.Models.Spt.Tables;
 
 namespace DynamicKeyLoot.Tests;
 
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+public sealed class SptDataFactAttribute : FactAttribute
+{
+    public SptDataFactAttribute()
+    {
+        string? sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH");
+        if (string.IsNullOrWhiteSpace(sptDataPath) || !Directory.Exists(sptDataPath))
+        {
+            Skip = "SPT_DATA_PATH is not set or directory does not exist (set SPT_DATA_PATH to live SPT_Data to run whole-raid parity tests).";
+        }
+    }
+}
+
 public sealed class ContainerAndLooseSimulationTests
 {
     [Fact]
@@ -70,17 +83,15 @@ public sealed class ContainerAndLooseSimulationTests
         Assert.True(jacketL1.ExpectedApexPer100 < jacketL22.ExpectedApexPer100);
         Assert.True(jacketL22.ExpectedApexPer100 < jacketL60.ExpectedApexPer100);
 
-        // Verify analytical vs Monte Carlo agreement on Customs Balanced Jacket (gp.MaxCount = 1, CellsH * CellsV = 4)
-        // and 2x2 Casual Jacket (MaxCount = 2, [1: 72%, 2: 28%]), both with DroppedByMaxCount == 0
+        // Verify analytical vs Monte Carlo agreement on Customs Balanced Jacket (CellsH * CellsV = 4)
+        // and 2x2 Casual Jacket ([1: 72%, 2: 28%])
         var customsMc = ContainerLootSimulator.RunMonteCarlo(ctx, "bigmap", BalanceConstants.StandardJacketTemplateId, trials: 20_000, seed: 2026);
-        Assert.Equal(0, customsMc.DroppedByMaxCount);
         Assert.InRange(Math.Abs(jacketL60.ExpectedKeysPer100Containers - customsMc.SimulatedKeysPer100Containers), 0.0, 1.5);
 
         var casualCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Casual");
         var casualAnalytical = ContainerLootSimulator.ComputeAnalyticalMetrics(casualCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
         var casualMc = ContainerLootSimulator.RunMonteCarlo(casualCtx, "woods", BalanceConstants.StandardJacketTemplateId, trials: 20_000, seed: 1337);
         Assert.Equal(28.0, casualAnalytical.ExpectedKeysPer100Containers, precision: 2);
-        Assert.Equal(0, casualMc.DroppedByMaxCount);
         Assert.InRange(Math.Abs(casualAnalytical.ExpectedKeysPer100Containers - casualMc.SimulatedKeysPer100Containers), 0.0, 1.5);
     }
 
@@ -421,14 +432,12 @@ public sealed class ContainerAndLooseSimulationTests
         Assert.True(mixedChecked > 0);
     }
 
-    [Fact]
+    [SptDataFact]
     public async Task LiveSptData_WholeRaidLocationLootGenerator_ShouldMatchParityWhenEnvVarProvided()
     {
-        string? sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH");
-        if (string.IsNullOrWhiteSpace(sptDataPath) || !Directory.Exists(sptDataPath))
-        {
-            return;
-        }
+        string sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH")!;
+        Assert.False(string.IsNullOrWhiteSpace(sptDataPath));
+        Assert.True(Directory.Exists(sptDataPath));
 
         // Verify live SPT_Data catalog parity with Golden Fixture
         var liveSnap = SptDatabaseLoader.LoadLiveSptData(sptDataPath);
@@ -869,14 +878,12 @@ public sealed class ContainerAndLooseSimulationTests
         }
     }
 
-    [Fact]
+    [SptDataFact]
     public async Task LiveSptData_OwnedKeyMultiplierZero_WholeRaidLocationLootGenerator_ShouldProduceZeroWarningsAndRestoreOnNextRaid()
     {
-        string? sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH");
-        if (string.IsNullOrWhiteSpace(sptDataPath) || !Directory.Exists(sptDataPath))
-        {
-            return;
-        }
+        string sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH")!;
+        Assert.False(string.IsNullOrWhiteSpace(sptDataPath));
+        Assert.True(Directory.Exists(sptDataPath));
 
         bool ownAllKeys = true;
         FrozenSet<MongoId> allCatalogIds = FrozenSet<MongoId>.Empty;

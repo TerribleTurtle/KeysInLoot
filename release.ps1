@@ -139,6 +139,7 @@ if ($forbiddenFiles.Count -gt 0) {
 $expectedEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 @(
     "user/mods/DynamicKeyLoot/DynamicKeyLoot.dll",
+    "user/mods/DynamicKeyLoot/LICENSE",
     "user/mods/DynamicKeyLoot/config.jsonc",
     "user/mods/DynamicKeyLoot/data/key_catalog.jsonc",
     "user/mods/DynamicKeyLoot/schemas/config.schema.json",
@@ -216,7 +217,7 @@ if ($PackageOnly) {
     exit 0
 }
 
-Write-Host "Verifying clean git working tree and pushed HEAD against origin/main..."
+Write-Host "Verifying clean git working tree and pushed HEAD against origin/main or tag '$releaseTag'..."
 $dirtyStatus = @(& git @("-C", $repoRoot, "status", "--porcelain"))
 if ($LASTEXITCODE -ne 0) {
     throw "git status failed with exit code $LASTEXITCODE"
@@ -226,20 +227,42 @@ if ($dirtyStatus.Count -gt 0) {
     throw "Refusing to publish GitHub Release from a dirty working tree: $preview"
 }
 
-& git @("-C", $repoRoot, "fetch", "origin", "main", "--quiet")
-if ($LASTEXITCODE -ne 0) {
-    throw "git fetch origin main failed with exit code $LASTEXITCODE"
-}
 $localHead = (& git @("-C", $repoRoot, "rev-parse", "HEAD")).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($localHead)) {
     throw "Failed to resolve local HEAD commit SHA."
+}
+
+& git @("-C", $repoRoot, "fetch", "origin", "main", "--quiet")
+if ($LASTEXITCODE -ne 0) {
+    throw "git fetch origin main failed with exit code $LASTEXITCODE"
 }
 $originMain = (& git @("-C", $repoRoot, "rev-parse", "FETCH_HEAD")).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($originMain)) {
     throw "Failed to resolve fetched origin/main commit SHA."
 }
-if ($localHead -ne $originMain) {
-    throw "Refusing to publish GitHub Release: local HEAD ($localHead) does not match origin/main ($originMain). Push main first."
+
+$headMatchesRemote = ($localHead -eq $originMain)
+if (-not $headMatchesRemote) {
+    $prevFetchEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & git @("-C", $repoRoot, "fetch", "origin", "refs/tags/$releaseTag", "--quiet") *> $null
+        $tagFetchExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevFetchEap
+    }
+
+    if ($tagFetchExit -eq 0) {
+        $originTagCommit = (& git @("-C", $repoRoot, "rev-parse", "FETCH_HEAD^{commit}")).Trim()
+        if ($LASTEXITCODE -eq 0 -and $originTagCommit -eq $localHead) {
+            Write-Host "Verified local HEAD ($localHead) matches pushed remote tag 'refs/tags/$releaseTag'."
+            $headMatchesRemote = $true
+        }
+    }
+}
+
+if (-not $headMatchesRemote) {
+    throw "Refusing to publish GitHub Release: local HEAD ($localHead) does not match origin/main ($originMain) or pushed remote tag 'refs/tags/$releaseTag'. Push main or the release tag first."
 }
 
 $tempDir = if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
@@ -300,6 +323,13 @@ try {
         if (-not $Overwrite) {
             throw "Release '$releaseTag' already exists. Pass -Overwrite to clobber existing release assets."
         }
+        $existingAssets = @(& gh @("release", "view", $releaseTag, "--json", "assets", "--jq", ".assets[].name"))
+        if ($LASTEXITCODE -eq 0) {
+            $staleAssets = @($existingAssets | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne $zipName })
+            if ($staleAssets.Count -gt 0) {
+                Write-Warning "Release '$releaseTag' contains differently-named existing asset(s) that --clobber will NOT remove: $($staleAssets -join ', '). Delete them manually (gh release delete-asset) or recreate the release if they are obsolete."
+            }
+        }
         Write-Host "Release '$releaseTag' already exists and -Overwrite is set. Uploading asset..."
         & gh @("release", "upload", $releaseTag, $zipPath, "--clobber")
         if ($LASTEXITCODE -ne 0) {
@@ -310,6 +340,20 @@ try {
             & gh @("release", "edit", $releaseTag, "--notes-file", $notesFile)
             if ($LASTEXITCODE -ne 0) {
                 throw "gh release edit failed with exit code $LASTEXITCODE"
+            }
+        }
+        if ($env:GITHUB_ACTIONS -ne "true") {
+            Write-Host "Triggering VirusTotal Release Scan workflow for overwritten release '$releaseTag'..."
+            $prevVtEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                & gh @("workflow", "run", "virustotal-scan.yml", "-f", "tag=$releaseTag")
+                $vtDispatchExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevVtEap
+            }
+            if ($vtDispatchExit -ne 0) {
+                Write-Warning "Could not automatically dispatch virustotal-scan.yml for '$releaseTag' (exit $vtDispatchExit). Trigger 'VirusTotal Release Scan' manually in GitHub Actions so the release body receives a fresh VirusTotal link."
             }
         }
     } else {

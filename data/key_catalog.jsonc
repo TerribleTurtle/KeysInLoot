@@ -15,8 +15,8 @@
 //
 // Notes on live server behavior:
 //   1. Key durability (MaximumNumberOfUsage) is intentionally NOT stored here;
-//      KeyCatalog reads it live from TemplateTable at load priority 499900 so
-//      durability mods (SVM, Configurable Keys) are respected automatically.
+//      KeyCatalog reads it live from TemplateTable at 499900 and PostLoad (1000000)
+//      so early and late durability mods (SVM, Configurable Keys) are respected automatically.
 //   2. Any uncurated key added by a third-party map or content mod is still
 //      discovered automatically from TemplateTable (inheriting RarityPvE, or
 //      'apex' when Handbook base price >= 600,000 RUB).
