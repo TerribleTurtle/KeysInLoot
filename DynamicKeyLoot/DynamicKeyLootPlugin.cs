@@ -76,7 +76,7 @@ public sealed class DynamicKeyLootEarlyPlugin(
 /// <c>RagfairCallbacks</c> (<c>900,000</c>) generates base Flea prices (including Hideout craft multipliers
 /// and trader buyback floors) and initial NPC offers, before <c>LiveFleaPrices</c> (<c>999,998</c>) runs.
 /// </summary>
-[Injectable(TypePriority = OnLoadOrder.RagfairCallbacks + 100)]
+[Injectable(TypePriority = BalanceConstants.PostRagfairLoadPriority)]
 public sealed class DynamicKeyLootPostRagfairPlugin(
     IConfigProvider configProvider,
     EconomyFeature economyFeature,

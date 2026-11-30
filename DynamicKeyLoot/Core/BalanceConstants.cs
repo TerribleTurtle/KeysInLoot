@@ -122,6 +122,16 @@ public static class BalanceConstants
     public const int EarlyLoadPriority = OnLoadOrder.HandbookCallbacks - EarlyLoadOffsetBeforeHandbook;
 
     /// <summary>
+    /// Priority offset added to <see cref="OnLoadOrder.RagfairCallbacks"/> (<c>900,000</c>) so
+    /// <c>DynamicKeyLootPostRagfairPlugin</c> snapshots SPT's base Flea prices at <c>900,100</c>
+    /// before <c>DrakiaXYZ-LiveFleaPrices</c> (<c>999,998</c>) runs.
+    /// </summary>
+    public const int PostRagfairOffsetAfterCallbacks = 100;
+
+    /// <summary>Exact DI <c>TypePriority</c> (<c>900,100</c>) for <c>DynamicKeyLootPostRagfairPlugin</c>.</summary>
+    public const int PostRagfairLoadPriority = OnLoadOrder.RagfairCallbacks + PostRagfairOffsetAfterCallbacks;
+
+    /// <summary>
     /// Exact DI <c>TypePriority</c> (<c>1,000,000</c>) for <c>DynamicKeyLootLatePlugin</c>, running
     /// after <c>DrakiaXYZ-LiveFleaPrices</c> (<c>OnLoadOrder.PostLoad - 2</c> = <c>999,998</c>) and late custom map/trader mods.
     /// </summary>

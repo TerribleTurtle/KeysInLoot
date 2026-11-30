@@ -234,9 +234,9 @@ $localHead = (& git @("-C", $repoRoot, "rev-parse", "HEAD")).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($localHead)) {
     throw "Failed to resolve local HEAD commit SHA."
 }
-$originMain = (& git @("-C", $repoRoot, "rev-parse", "origin/main")).Trim()
+$originMain = (& git @("-C", $repoRoot, "rev-parse", "FETCH_HEAD")).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($originMain)) {
-    throw "Failed to resolve origin/main commit SHA."
+    throw "Failed to resolve fetched origin/main commit SHA."
 }
 if ($localHead -ne $originMain) {
     throw "Refusing to publish GitHub Release: local HEAD ($localHead) does not match origin/main ($originMain). Push main first."

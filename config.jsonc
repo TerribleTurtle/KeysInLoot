@@ -23,6 +23,8 @@
   //       in all containers; -55% anti-dupe; 4.0x quest boost; 3.0x map lift; 8.0x loose boost (25% cap).
   //   - "Custom":
   //       Uses the full manual "custom" block at the bottom of this file.
+  //   - "Disabled":
+  //       Turns all Dynamic Key Loot features off (equivalent to "enabled": false).
   "preset": "Balanced",
 
   // ==========================================================================

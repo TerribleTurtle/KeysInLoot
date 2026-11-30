@@ -38,7 +38,7 @@ All everyday dials sit at the top of `config.jsonc` and work on **any** preset (
 | Setting | Default | What It Does |
 | :--- | :---: | :--- |
 | `enabled` | `true` | Master on/off switch without uninstalling. |
-| `preset` | `"Balanced"` | `"Hardcore"`, `"Balanced"`, `"Casual"`, or `"Custom"`. |
+| `preset` | `"Balanced"` | `"Hardcore"`, `"Balanced"`, `"Casual"`, `"Custom"`, or `"Disabled"`. |
 | `spawnWeightMultiplier` | `1.0` | Global container key-rate multiplier (`1.5` = +50% keys, `0.5` = half). |
 | `maxCombinedKeyMultiplier` | `15.0` | Safety ceiling on stacked smart multipliers (`Level * AntiDupe * Quest <= 15.0x`). |
 | `fleaPriceMultiplier` | `null` | `null` = preset (`1.0`). Set e.g. `0.5` to scale Flea Market key prices (syncs `LiveFleaPrices`). |
