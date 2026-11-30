@@ -21,34 +21,13 @@ public sealed class HomeMapAffinityFeature : IKeyWeightFeature
 
     public double Evaluate(KeyDescriptor key, LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings)
     {
-        if (key.IsMapEntryKey || key.HomeMaps.Count == 0)
+        if (!IsActive(target, snapshot, settings) || key.IsMapEntryKey || key.HomeMaps.Count == 0)
         {
             return BalanceConstants.NeutralMultiplier;
         }
 
-        if (MatchesMap(key.HomeMaps, snapshot.MapId))
-        {
-            return settings.HomeMapBoostMultiplier;
-        }
-
-        return BalanceConstants.NeutralMultiplier;
-    }
-
-    public static bool MatchesMap(IReadOnlySet<string> homeMaps, string mapId)
-    {
-        if (homeMaps.Contains(mapId))
-        {
-            return true;
-        }
-
-        foreach (string candidate in homeMaps)
-        {
-            if (string.Equals(candidate, mapId, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return key.HomeMaps.Contains(snapshot.MapId)
+            ? settings.HomeMapBoostMultiplier
+            : BalanceConstants.NeutralMultiplier;
     }
 }

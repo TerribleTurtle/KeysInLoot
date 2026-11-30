@@ -70,13 +70,13 @@ public sealed class SessionRouteTracker : StaticRouter
     public DateTimeOffset? GetLastLogoutUtc(MongoId sessionId) =>
         _state.GetLastLogoutUtc(sessionId);
 
-    public void RecordRouteObservation(string url, MongoId sessionId, DateTimeOffset? timestampUtc = null) =>
+    internal void RecordRouteObservation(string url, MongoId sessionId, DateTimeOffset? timestampUtc = null) =>
         _state.Record(url, sessionId, timestampUtc);
 
-    public void SetClockForTest(Func<DateTimeOffset> utcNow) =>
+    internal void SetClockForTest(Func<DateTimeOffset> utcNow) =>
         _state.SetClock(utcNow);
 
-    public void ResetForTest() =>
+    internal void ResetForTest() =>
         _state.Reset();
 
     private static IReadOnlyList<RouteAction> BuildRoutes(
@@ -196,7 +196,14 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
     private readonly SessionRouteTracker _routeTracker;
     private readonly TemplateTable _templateTable;
     private readonly ISptLogger<RaidSnapshotProvider> _logger;
+    private readonly Lock _keyCacheLock = new();
+    private CachedKeyTemplates? _cachedKeyTemplates;
     private Func<DateTimeOffset> _utcNow = static () => DateTimeOffset.UtcNow;
+
+    private sealed record CachedKeyTemplates(
+        Dictionary<MongoId, TemplateItem> Source,
+        int SourceCount,
+        MongoId[] KeyTemplateIds);
 
     public RaidSnapshotProvider(
         SaveServer saveServer,
@@ -212,7 +219,7 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         _logger = logger;
     }
 
-    public void SetClockForTest(Func<DateTimeOffset> utcNow) => _utcNow = utcNow;
+    internal void SetClockForTest(Func<DateTimeOffset> utcNow) => _utcNow = utcNow;
 
     public RaidSnapshot Capture(string mapId)
     {
@@ -225,39 +232,73 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
             }
 
             DateTimeOffset nowUtc = _utcNow();
-            var activeIds = new HashSet<MongoId>();
-            foreach (string rawId in _profileActivityService.GetActiveProfileIdsWithinMinutes(BalanceConstants.FikaActiveProfileWindowMinutes))
+            var (lastRoute, lastSessionId, lastRouteUtc) = _routeTracker.GetLastRaidTrigger();
+
+            bool routeFresh = lastRouteUtc.HasValue
+                              && (nowUtc - lastRouteUtc.Value) <= TimeSpan.FromSeconds(BalanceConstants.SoloRouteFreshnessWindowSeconds);
+
+            SptProfile? soloTriggerProfile = null;
+            bool isSoloCandidate = routeFresh
+                                   && string.Equals(lastRoute, BalanceConstants.LocalRaidStartRoute, StringComparison.OrdinalIgnoreCase)
+                                   && lastSessionId.HasValue
+                                   && profiles.TryGetValue(lastSessionId.Value, out soloTriggerProfile)
+                                   && soloTriggerProfile != null
+                                   && soloTriggerProfile.ProfileInfo?.InvalidOrUnloadableProfile != true
+                                   && !IsFikaHeadless(
+                                       soloTriggerProfile.CharacterData?.PmcData?.Info?.MemberCategory != null
+                                           ? (int)soloTriggerProfile.CharacterData.PmcData.Info.MemberCategory
+                                           : null,
+                                       soloTriggerProfile.ProfileInfo?.Username);
+
+            var targetSessions = new List<(MongoId SessionId, SptProfile Profile, bool IsActiveWithinWindow)>();
+            if (isSoloCandidate && lastSessionId.HasValue && soloTriggerProfile != null)
             {
-                if (!string.IsNullOrWhiteSpace(rawId) && rawId.Length == BalanceConstants.MongoIdHexLength)
+                targetSessions.Add((lastSessionId.Value, soloTriggerProfile, IsActiveWithinWindow: true));
+            }
+            else
+            {
+                List<string>? rawActiveIds = _profileActivityService.GetActiveProfileIdsWithinMinutes(BalanceConstants.FikaActiveProfileWindowMinutes);
+                if (rawActiveIds == null || rawActiveIds.Count == 0)
                 {
-                    try
+                    return RaidSnapshot.Empty(mapId);
+                }
+
+                var seenIds = new HashSet<MongoId>(rawActiveIds.Count);
+                foreach (string rawId in rawActiveIds)
+                {
+                    if (TemplateTraversal.TryParseMongoId(rawId, out MongoId parsedId)
+                        && seenIds.Add(parsedId)
+                        && profiles.TryGetValue(parsedId, out SptProfile? activeProfile)
+                        && activeProfile != null
+                        && activeProfile.ProfileInfo?.InvalidOrUnloadableProfile != true)
                     {
-                        activeIds.Add(new MongoId(rawId));
-                    }
-                    catch
-                    {
-                        // Ignore malformed session ID
+                        targetSessions.Add((parsedId, activeProfile, IsActiveWithinWindow: true));
                     }
                 }
             }
 
-            var activityMap = TryReadActivityDictionary(_profileActivityService);
-            var keyMaxUsesByTpl = BuildKeyMaxUsesLookup(_templateTable.Items);
-            var candidates = new List<CandidateProfileSnapshot>(profiles.Count);
-
-            foreach (var (sessionId, profile) in profiles)
+            if (targetSessions.Count == 0)
             {
-                if (profile?.ProfileInfo?.InvalidOrUnloadableProfile == true)
+                return RaidSnapshot.Empty(mapId);
+            }
+
+            var activityMap = TryReadActivityDictionary(_profileActivityService);
+            MongoId[] keyTemplateIds = GetOrBuildKeyTemplateIds(_templateTable.Items);
+            Dictionary<MongoId, int?> keyMaxUsesByTpl = BuildKeyMaxUsesLookup(_templateTable.Items, keyTemplateIds);
+            var candidates = new List<CandidateProfileSnapshot>(targetSessions.Count);
+
+            foreach (var (sessionId, profile, isActiveWithinWindow) in targetSessions)
+            {
+                PmcData? pmc = profile.CharacterData?.PmcData;
+                SPTarkov.Server.Core.Models.Eft.Common.Tables.Info? pmcInfo = pmc?.Info;
+                bool hasPmc = pmc != null && pmcInfo != null;
+                int? memberCat = pmcInfo?.MemberCategory != null ? (int)pmcInfo.MemberCategory : null;
+                string? username = profile.ProfileInfo?.Username;
+
+                if (!hasPmc || IsFikaHeadless(memberCat, username))
                 {
                     continue;
                 }
-
-                PmcData? pmc = profile?.CharacterData?.PmcData;
-                SPTarkov.Server.Core.Models.Eft.Common.Tables.Info? pmcInfo = pmc?.Info;
-                bool hasPmc = pmc != null && pmcInfo != null;
-                int level = Math.Max(BalanceConstants.MinPlayerLevel, pmcInfo?.Level ?? BalanceConstants.MinPlayerLevel);
-                int? memberCat = pmcInfo?.MemberCategory != null ? (int)pmcInfo.MemberCategory : null;
-                string? username = profile?.ProfileInfo?.Username;
 
                 DateTimeOffset? lastActiveUtc = null;
                 if (activityMap != null && activityMap.TryGetValue(sessionId, out var actData) && actData.LastActive > 0)
@@ -266,45 +307,59 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                 }
 
                 DateTimeOffset? logoutUtc = _routeTracker.GetLastLogoutUtc(sessionId);
-
-                var startedQuests = new HashSet<MongoId>();
-                if (pmc?.Quests != null)
+                if (logoutUtc.HasValue && (!lastActiveUtc.HasValue || logoutUtc.Value >= lastActiveUtc.Value))
                 {
-                    foreach (QuestStatus q in pmc.Quests)
-                    {
-                        if (q.Status == QuestStatusEnum.Started)
-                        {
-                            startedQuests.Add(q.QId);
-                        }
-                    }
+                    continue;
                 }
 
-                var invItems = new List<(MongoId TemplateId, int? NumberOfUsages)>();
-                if (pmc?.Inventory?.Items != null)
+                int level = Math.Max(BalanceConstants.MinPlayerLevel, pmcInfo!.Level ?? BalanceConstants.MinPlayerLevel);
+
+                try
                 {
-                    foreach (Item it in pmc.Inventory.Items)
+                    var startedQuests = new HashSet<MongoId>();
+                    List<QuestStatus>? quests = pmc!.Quests;
+                    if (quests != null)
                     {
-                        if (keyMaxUsesByTpl.ContainsKey(it.Template))
+                        foreach (QuestStatus q in quests)
                         {
-                            invItems.Add((it.Template, it.Upd?.Key?.NumberOfUsages));
+                            if (q != null && q.Status == QuestStatusEnum.Started)
+                            {
+                                startedQuests.Add(q.QId);
+                            }
                         }
                     }
-                }
 
-                candidates.Add(new CandidateProfileSnapshot(
-                    SessionId: sessionId,
-                    Username: username,
-                    MemberCategory: memberCat,
-                    IsInitializedHumanPmc: hasPmc,
-                    Level: level,
-                    IsActiveWithinWindow: activeIds.Contains(sessionId),
-                    LastActiveUtc: lastActiveUtc,
-                    LastLogoutUtc: logoutUtc,
-                    InventoryItems: invItems,
-                    StartedQuestIds: startedQuests.ToFrozenSet()));
+                    var invItems = new List<(MongoId TemplateId, int? NumberOfUsages)>();
+                    List<Item>? invList = pmc.Inventory?.Items;
+                    if (invList != null)
+                    {
+                        foreach (Item it in invList)
+                        {
+                            if (it != null && keyMaxUsesByTpl.ContainsKey(it.Template))
+                            {
+                                invItems.Add((it.Template, it.Upd?.Key?.NumberOfUsages));
+                            }
+                        }
+                    }
+
+                    candidates.Add(new CandidateProfileSnapshot(
+                        SessionId: sessionId,
+                        Username: username,
+                        MemberCategory: memberCat,
+                        IsInitializedHumanPmc: true,
+                        Level: level,
+                        IsActiveWithinWindow: isActiveWithinWindow,
+                        LastActiveUtc: lastActiveUtc,
+                        LastLogoutUtc: logoutUtc,
+                        InventoryItems: invItems,
+                        StartedQuestIds: startedQuests.ToFrozenSet()));
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"[DynamicKeyLoot] Failed reading profile '{sessionId}' during RaidSnapshot capture for '{mapId}' ({ex.Message}); skipping profile.");
+                }
             }
 
-            var (lastRoute, lastSessionId, lastRouteUtc) = _routeTracker.GetLastRaidTrigger();
             return ResolveFromCandidates(
                 mapId,
                 lastRoute,
@@ -443,26 +498,85 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
 
     public static Dictionary<MongoId, int?> BuildKeyMaxUsesLookup(Dictionary<MongoId, TemplateItem>? items)
     {
-        var result = new Dictionary<MongoId, int?>();
         if (items == null || items.Count == 0)
         {
-            return result;
+            return new Dictionary<MongoId, int?>();
         }
 
+        MongoId[] keyTemplateIds = DiscoverKeyTemplateIds(items);
+        return BuildKeyMaxUsesLookup(items, keyTemplateIds);
+    }
+
+    internal static MongoId[] DiscoverKeyTemplateIds(IReadOnlyDictionary<MongoId, TemplateItem>? items)
+    {
+        if (items == null || items.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = new List<MongoId>();
         foreach (var (id, tpl) in items)
         {
-            if (string.Equals(tpl.Type, "Node", StringComparison.OrdinalIgnoreCase))
+            if (tpl == null || TemplateTraversal.IsAbstractKeyNode(id, tpl))
             {
                 continue;
             }
 
-            if (InheritsKeyBaseclass(id, items))
+            if (TemplateTraversal.TryResolveKeyKind(id, items, out _))
+            {
+                ids.Add(id);
+            }
+        }
+
+        return [.. ids];
+    }
+
+    internal static Dictionary<MongoId, int?> BuildKeyMaxUsesLookup(
+        IReadOnlyDictionary<MongoId, TemplateItem>? items,
+        ReadOnlySpan<MongoId> keyTemplateIds)
+    {
+        var result = new Dictionary<MongoId, int?>(keyTemplateIds.Length);
+        if (items == null || keyTemplateIds.Length == 0)
+        {
+            return result;
+        }
+
+        foreach (MongoId id in keyTemplateIds)
+        {
+            if (items.TryGetValue(id, out TemplateItem? tpl) && tpl != null)
             {
                 result[id] = tpl.Properties?.MaximumNumberOfUsage;
             }
         }
 
         return result;
+    }
+
+    private MongoId[] GetOrBuildKeyTemplateIds(Dictionary<MongoId, TemplateItem>? items)
+    {
+        if (items == null || items.Count == 0)
+        {
+            return [];
+        }
+
+        CachedKeyTemplates? cached = Volatile.Read(ref _cachedKeyTemplates);
+        if (cached != null && ReferenceEquals(cached.Source, items) && cached.SourceCount == items.Count)
+        {
+            return cached.KeyTemplateIds;
+        }
+
+        lock (_keyCacheLock)
+        {
+            cached = _cachedKeyTemplates;
+            if (cached != null && ReferenceEquals(cached.Source, items) && cached.SourceCount == items.Count)
+            {
+                return cached.KeyTemplateIds;
+            }
+
+            MongoId[] ids = DiscoverKeyTemplateIds(items);
+            Volatile.Write(ref _cachedKeyTemplates, new CachedKeyTemplates(items, items.Count, ids));
+            return ids;
+        }
     }
 
     private static PlayerRaidState BuildPlayerState(
@@ -483,44 +597,6 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
             Level: Math.Max(BalanceConstants.MinPlayerLevel, candidate.Level),
             StartedQuestIds: candidate.StartedQuestIds,
             EligibleOwnedKeyIds: owned.ToFrozenSet());
-    }
-
-    private static bool InheritsKeyBaseclass(MongoId itemId, Dictionary<MongoId, TemplateItem> items)
-    {
-        var visited = new HashSet<MongoId> { itemId };
-        MongoId current = itemId;
-
-        for (int depth = 0; depth < BalanceConstants.MaxTemplateParentTraversalDepth; depth++)
-        {
-            if (!items.TryGetValue(current, out var tpl) || string.IsNullOrWhiteSpace(tpl.Parent))
-            {
-                return false;
-            }
-
-            MongoId parent;
-            try
-            {
-                parent = new MongoId(tpl.Parent);
-            }
-            catch
-            {
-                return false;
-            }
-
-            if (parent == BalanceConstants.KeyRootBaseclassId)
-            {
-                return true;
-            }
-
-            if (!visited.Add(parent))
-            {
-                return false;
-            }
-
-            current = parent;
-        }
-
-        return false;
     }
 
     private static ConcurrentDictionary<MongoId, ProfileActivityData>? TryReadActivityDictionary(

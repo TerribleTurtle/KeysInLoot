@@ -1,8 +1,22 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using DynamicKeyLoot.Core;
 using DynamicKeyLoot.Features;
 using DynamicKeyLoot.Tests.Simulation;
 using SPTarkov.Server.Core.Models.Common;
+using SPTarkov.Server.Core.Models.Eft.Common;
+using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Eft.Profile;
+using SPTarkov.Server.Core.Models.Enums;
+using SPTarkov.Server.Core.Models.Spt.Services;
+using SPTarkov.Server.Core.Models.Spt.Tables;
+using SPTarkov.Server.Core.Servers;
+using SPTarkov.Server.Core.Services.Profile;
+using SPTarkov.Server.Core.Utils;
+using PmcInfo = SPTarkov.Server.Core.Models.Eft.Common.Tables.Info;
+using ProfileInfoModel = SPTarkov.Server.Core.Models.Eft.Profile.Info;
 
 namespace DynamicKeyLoot.Tests;
 
@@ -206,5 +220,725 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             new RaidSnapshot("shoreline", 42, [new PlayerRaidState(42, FrozenSet.Create(questId), FrozenSet<MongoId>.Empty)]),
             highBoostSettings);
         Assert.Equal(15.0, clampedLoose, precision: 6);
+    }
+
+    [Fact]
+    public async Task RealRaidSnapshotCapture_ShouldHandleNonEmptyRouteBodies_SoloIsolation_FikaHeadlessFallthrough_Logout_AndLiveMaxUses()
+    {
+        var key40 = new MongoId("5780cf7f2459777de4559322");
+        var key1 = new MongoId("593962ca86f774068014d9af");
+        var cyclicItem = new MongoId("aaaaaaaaaaaaaaaaaaaaaaaa");
+        var questA = new MongoId("59674cd986f7744ab26e32f2");
+
+        var templateTable = CreateKeyTemplateTable(
+            (key40, BalanceConstants.KeyMechanicalBaseclassId, 40),
+            (key1, BalanceConstants.KeyMechanicalBaseclassId, 1));
+        // Add a cyclic non-key node and abstract baseclass entries to prove TemplateTraversal guards them
+        templateTable.Items[cyclicItem] = new TemplateItem
+        {
+            Id = cyclicItem,
+            Parent = cyclicItem,
+            Type = "Item",
+            Properties = new TemplateItemProperties { MaximumNumberOfUsage = 10 }
+        };
+
+        var soloId = new MongoId("111111111111111111111111");
+        var hostId = new MongoId("222222222222222222222222");
+        var guestId = new MongoId("333333333333333333333333");
+        var headlessByCatId = new MongoId("444444444444444444444444");
+        var headlessByNameId = new MongoId("555555555555555555555555");
+        var loggedOutId = new MongoId("666666666666666666666666");
+        var inactiveId = new MongoId("777777777777777777777777");
+        var invalidProfileId = new MongoId("888888888888888888888888");
+
+        DateTimeOffset nowUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        DateTimeOffset clockUtc = nowUtc;
+
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile>
+        {
+            [soloId] = CreateProfile(soloId, "solo_player", MemberCategory.Default, level: 18,
+                items: [CreateKeyItem(key40, used: 35)], // 5/40 remaining -> eligible while maxUses == 40
+                quests: [CreateQuestStatus(questA, QuestStatusEnum.Started)]),
+            [hostId] = CreateProfile(hostId, "fika_host", MemberCategory.Default, level: 24,
+                items: [CreateKeyItem(key40, used: 10), CreateKeyItem(key1, used: 0)],
+                quests: [CreateQuestStatus(questA, QuestStatusEnum.Started)]),
+            [guestId] = CreateProfile(guestId, "fika_guest", MemberCategory.Default, level: 35,
+                items: [CreateKeyItem(key1, used: 1)], // exhausted 1/1
+                quests: []),
+            [headlessByCatId] = CreateProfile(headlessByCatId, "dedicated_worker", (MemberCategory)BalanceConstants.FikaHeadlessMemberCategory, level: 1,
+                items: [], quests: []),
+            [headlessByNameId] = CreateProfile(headlessByNameId, "headless_dedicated", MemberCategory.Default, level: 1,
+                items: [], quests: []),
+            [loggedOutId] = CreateProfile(loggedOutId, "logged_out_friend", MemberCategory.Default, level: 50,
+                items: [], quests: []),
+            [inactiveId] = CreateProfile(inactiveId, "old_session", MemberCategory.Default, level: 60,
+                items: [], quests: []),
+            [invalidProfileId] = CreateInvalidProfile(invalidProfileId, "corrupt")
+        });
+
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset>
+        {
+            [hostId] = nowUtc.AddMinutes(-2),
+            [guestId] = nowUtc.AddMinutes(-3),
+            [headlessByCatId] = nowUtc.AddSeconds(-5),
+            [headlessByNameId] = nowUtc.AddSeconds(-5),
+            [loggedOutId] = nowUtc.AddMinutes(-4),
+            [inactiveId] = nowUtc.AddMinutes(-30), // outside 20-minute window
+            [invalidProfileId] = nowUtc.AddMinutes(-1)
+        });
+
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => clockUtc);
+
+        var (logger, recorder) = TestLoggerProxy.CreateRecording<RaidSnapshotProvider>();
+        var provider = new RaidSnapshotProvider(saveServer, activityService, tracker, templateTable, logger);
+        provider.SetClockForTest(() => clockUtc);
+
+        // 1. Logout route via HandleStaticAsync with non-empty JSON preserves output and excludes loggedOutId
+        object? logoutOut = await tracker.HandleStaticAsync(
+            BalanceConstants.ClientLogoutRoute,
+            "{\"reason\":\"manual\"}",
+            loggedOutId,
+            "{\"err\":0,\"data\":\"ok\"}",
+            CancellationToken.None);
+        Assert.Equal("{\"err\":0,\"data\":\"ok\"}", logoutOut);
+        Assert.Equal(clockUtc, tracker.GetLastLogoutUtc(loggedOutId));
+
+        // 2. Solo /client/match/local/start with real non-empty JSON body isolates ONLY soloId (even though soloId isn't in activeIds)
+        object? soloOut = await tracker.HandleStaticAsync(
+            BalanceConstants.LocalRaidStartRoute,
+            "{\"location\":\"bigmap\",\"savage\":false,\"timeVariant\":\"CURR\"}",
+            soloId,
+            "{\"raid\":\"started\"}",
+            CancellationToken.None);
+        Assert.Equal("{\"raid\":\"started\"}", soloOut);
+
+        RaidSnapshot soloSnap = provider.Capture("bigmap");
+        Assert.Single(soloSnap.ActivePlayers);
+        Assert.Equal(18, soloSnap.PartyLevel);
+        Assert.Contains(key40, (IEnumerable<MongoId>)soloSnap.ActivePlayers[0].EligibleOwnedKeyIds);
+        Assert.Contains(questA, (IEnumerable<MongoId>)soloSnap.ActivePlayers[0].StartedQuestIds);
+
+        // 3. Live MaximumNumberOfUsage read on the SAME cached RaidSnapshotProvider:
+        //    Mutating key40 maxUses 40 -> 37 drops remaining from 5 to 2 (<= 2 worn buffer -> no longer eligible!)
+        templateTable.Items[key40].Properties!.MaximumNumberOfUsage = 37;
+        RaidSnapshot liveDurabilitySnap = provider.Capture("bigmap");
+        Assert.Single(liveDurabilitySnap.ActivePlayers);
+        Assert.DoesNotContain(key40, (IEnumerable<MongoId>)liveDurabilitySnap.ActivePlayers[0].EligibleOwnedKeyIds);
+        templateTable.Items[key40].Properties!.MaximumNumberOfUsage = 40;
+
+        // 4. FIKA Headless (both MemberCategory=128 and Username="headless_*") hitting /client/match/local/start
+        //    must fall through to active human squad aggregation (hostId + guestId ONLY)
+        foreach (MongoId headlessId in new[] { headlessByCatId, headlessByNameId })
+        {
+            await tracker.HandleStaticAsync(
+                BalanceConstants.LocalRaidStartRoute,
+                "{\"location\":\"shoreline\",\"headless\":true}",
+                headlessId,
+                "{}",
+                CancellationToken.None);
+
+            RaidSnapshot headlessFikaSnap = provider.Capture("shoreline");
+            Assert.Equal(2, headlessFikaSnap.ActivePlayers.Length);
+            Assert.Equal(30, headlessFikaSnap.PartyLevel); // round((24 + 35) / 2 = 29.5) -> 30
+            Assert.Contains(headlessFikaSnap.ActivePlayers, p => p.Level == 24 && p.EligibleOwnedKeyIds.Contains(key40) && p.EligibleOwnedKeyIds.Contains(key1));
+            Assert.Contains(headlessFikaSnap.ActivePlayers, p => p.Level == 35 && !p.EligibleOwnedKeyIds.Contains(key1));
+        }
+
+        // 5. FIKA /fika/raid/create with non-empty JSON body also aggregates active humans
+        object? fikaOut = await tracker.HandleStaticAsync(
+            BalanceConstants.FikaRaidCreateRoute,
+            "{\"serverId\":\"abc123\",\"location\":\"woods\"}",
+            hostId,
+            "{\"created\":true}",
+            CancellationToken.None);
+        Assert.Equal("{\"created\":true}", fikaOut);
+
+        RaidSnapshot fikaCreateSnap = provider.Capture("woods");
+        Assert.Equal(2, fikaCreateSnap.ActivePlayers.Length);
+        Assert.Equal(30, fikaCreateSnap.PartyLevel);
+
+        // 6. Stale solo route (>30s) falls back to active squad aggregation
+        tracker.RecordRouteObservation(BalanceConstants.LocalRaidStartRoute, soloId, clockUtc);
+        clockUtc = clockUtc.AddSeconds(BalanceConstants.SoloRouteFreshnessWindowSeconds + 1);
+        RaidSnapshot staleSnap = provider.Capture("bigmap");
+        Assert.Equal(2, staleSnap.ActivePlayers.Length);
+        Assert.Equal(30, staleSnap.PartyLevel);
+
+        // 7. ResetForTest clears tracker state cleanly
+        tracker.ResetForTest();
+        Assert.Equal((null, null, null), tracker.GetLastRaidTrigger());
+        Assert.Null(tracker.GetLastLogoutUtc(loggedOutId));
+        Assert.Empty(recorder.Entries);
+    }
+
+    [Theory]
+    [InlineData(false)] // Concurrent Inventory.Items mutation
+    [InlineData(true)]  // Concurrent Quests mutation
+    public async Task RaidSnapshotProvider_Capture_ShouldIsolateConcurrentProfileListMutation_AndPreserveHealthySquadmates(bool mutateQuests)
+    {
+        var key40 = new MongoId("5780cf7f2459777de4559322");
+        var questA = new MongoId("59674cd986f7744ab26e32f2");
+        var templateTable = CreateKeyTemplateTable((key40, BalanceConstants.KeyMechanicalBaseclassId, 40));
+
+        var healthyId = new MongoId("111111111111111111111111");
+        var mutatingId = new MongoId("222222222222222222222222");
+
+        var mutatingItems = new List<Item>(capacity: 50_004);
+        var mutatingQuests = new List<QuestStatus>(capacity: 50_004);
+        var fillerItem = new Item { Id = new MongoId(), Template = new MongoId("5449016a4bdc2d6f028b456f") };
+        var fillerQuest = CreateQuestStatus(new MongoId(), QuestStatusEnum.AvailableForStart);
+        if (mutateQuests)
+        {
+            for (int i = 0; i < 50_000; i++)
+            {
+                mutatingQuests.Add(fillerQuest);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < 50_000; i++)
+            {
+                mutatingItems.Add(fillerItem);
+            }
+        }
+
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile>
+        {
+            [healthyId] = CreateProfile(healthyId, "healthy_mate", MemberCategory.Default, level: 28,
+                items: [CreateKeyItem(key40, used: 5)],
+                quests: [CreateQuestStatus(questA, QuestStatusEnum.Started)]),
+            [mutatingId] = CreateProfile(mutatingId, "mutating_mate", MemberCategory.Default, level: 50,
+                items: mutatingItems,
+                quests: mutatingQuests)
+        });
+
+        DateTimeOffset nowUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset>
+        {
+            [healthyId] = nowUtc.AddMinutes(-1),
+            [mutatingId] = nowUtc.AddMinutes(-1)
+        });
+
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => nowUtc);
+        tracker.RecordRouteObservation(BalanceConstants.FikaRaidCreateRoute, healthyId, nowUtc);
+
+        var (logger, recorder) = TestLoggerProxy.CreateRecording<RaidSnapshotProvider>();
+        var provider = new RaidSnapshotProvider(saveServer, activityService, tracker, templateTable, logger);
+        provider.SetClockForTest(() => nowUtc);
+
+        using var cts = new CancellationTokenSource();
+        using var mutatorStarted = new ManualResetEventSlim(false);
+        Task mutatorTask = Task.Run(() =>
+        {
+            mutatorStarted.Set();
+            while (!cts.IsCancellationRequested)
+            {
+                if (mutateQuests)
+                {
+                    mutatingQuests.Add(fillerQuest);
+                    mutatingQuests.RemoveAt(mutatingQuests.Count - 1);
+                }
+                else
+                {
+                    mutatingItems.Add(fillerItem);
+                    mutatingItems.RemoveAt(mutatingItems.Count - 1);
+                }
+            }
+        });
+
+        Assert.True(mutatorStarted.Wait(TimeSpan.FromSeconds(5)));
+        bool observedIsolatedSkip = false;
+        try
+        {
+            for (int attempt = 0; attempt < 250 && !observedIsolatedSkip; attempt++)
+            {
+                int warningsBefore = recorder.Entries.Count;
+                RaidSnapshot snap = provider.Capture("bigmap");
+
+                // Healthy squadmate MUST ALWAYS survive — Capture() must never abort to RaidSnapshot.Empty!
+                Assert.NotEmpty(snap.ActivePlayers);
+                Assert.Contains(snap.ActivePlayers, p =>
+                    p.Level == 28
+                    && p.EligibleOwnedKeyIds.Contains(key40)
+                    && p.StartedQuestIds.Contains(questA));
+
+                if (recorder.Entries.Count > warningsBefore)
+                {
+                    observedIsolatedSkip = true;
+                    Assert.Single(snap.ActivePlayers);
+                    Assert.Equal(28, snap.PartyLevel);
+                    Assert.Contains(recorder.Entries.Skip(warningsBefore),
+                        e => e.Level == "Warning" && e.Message.Contains(mutatingId.ToString(), StringComparison.Ordinal));
+                }
+            }
+        }
+        finally
+        {
+            cts.Cancel();
+            await mutatorTask;
+        }
+
+        Assert.True(observedIsolatedSkip, "Expected concurrent List<T> modification to trigger per-profile catch without aborting healthy squadmates.");
+    }
+
+    [Fact]
+    public async Task RaidSnapshotProvider_Capture_ShouldPreFilterSoloCandidateBeforeScanningInactiveOrOtherProfiles()
+    {
+        var key40 = new MongoId("5780cf7f2459777de4559322");
+        var templateTable = CreateKeyTemplateTable((key40, BalanceConstants.KeyMechanicalBaseclassId, 40));
+
+        var soloId = new MongoId("111111111111111111111111");
+        var otherMutatingId = new MongoId("999999999999999999999999");
+
+        var otherItems = new List<Item>(capacity: 50_004);
+        var fillerItem = new Item { Id = new MongoId(), Template = new MongoId("5449016a4bdc2d6f028b456f") };
+        for (int i = 0; i < 50_000; i++)
+        {
+            otherItems.Add(fillerItem);
+        }
+
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile>
+        {
+            [soloId] = CreateProfile(soloId, "solo_player", MemberCategory.Default, level: 21,
+                items: [CreateKeyItem(key40, used: 0)], quests: []),
+            [otherMutatingId] = CreateProfile(otherMutatingId, "unrelated_other", MemberCategory.Default, level: 55,
+                items: otherItems, quests: [])
+        });
+
+        DateTimeOffset nowUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset>
+        {
+            [soloId] = nowUtc.AddSeconds(-5),
+            [otherMutatingId] = nowUtc.AddMinutes(-30) // inactive AND unrelated
+        });
+
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => nowUtc);
+        tracker.RecordRouteObservation(BalanceConstants.LocalRaidStartRoute, soloId, nowUtc);
+
+        var (logger, recorder) = TestLoggerProxy.CreateRecording<RaidSnapshotProvider>();
+        var provider = new RaidSnapshotProvider(saveServer, activityService, tracker, templateTable, logger);
+        provider.SetClockForTest(() => nowUtc);
+
+        using var cts = new CancellationTokenSource();
+        using var mutatorStarted = new ManualResetEventSlim(false);
+        Task mutatorTask = Task.Run(() =>
+        {
+            mutatorStarted.Set();
+            while (!cts.IsCancellationRequested)
+            {
+                otherItems.Add(fillerItem);
+                otherItems.RemoveAt(otherItems.Count - 1);
+            }
+        });
+
+        Assert.True(mutatorStarted.Wait(TimeSpan.FromSeconds(5)));
+        try
+        {
+            // Solo mode: pre-filters to soloId before touching otherMutatingId
+            for (int i = 0; i < 40; i++)
+            {
+                RaidSnapshot snap = provider.Capture("bigmap");
+                Assert.Single(snap.ActivePlayers);
+                Assert.Equal(21, snap.PartyLevel);
+                Assert.Contains(key40, (IEnumerable<MongoId>)snap.ActivePlayers[0].EligibleOwnedKeyIds);
+            }
+
+            // FIKA mode: pre-filters to activeIds ([soloId]) before touching inactive otherMutatingId
+            tracker.RecordRouteObservation(BalanceConstants.FikaRaidCreateRoute, soloId, nowUtc);
+            for (int i = 0; i < 40; i++)
+            {
+                RaidSnapshot snap = provider.Capture("bigmap");
+                Assert.Single(snap.ActivePlayers);
+                Assert.Equal(21, snap.PartyLevel);
+                Assert.Contains(key40, (IEnumerable<MongoId>)snap.ActivePlayers[0].EligibleOwnedKeyIds);
+            }
+        }
+        finally
+        {
+            cts.Cancel();
+            await mutatorTask;
+        }
+
+        // Because both solo and FIKA pre-filter candidates BEFORE scanning inventories, otherMutatingId was never enumerated (zero warnings!)
+        Assert.Empty(recorder.Entries);
+    }
+
+    [Fact]
+    public void SessionRouteTracker_And_RaidSnapshotProvider_TestHooks_ShouldBeInternalNotPublic()
+    {
+        const BindingFlags AnyInstance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+        foreach (string methodName in new[] { "RecordRouteObservation", "SetClockForTest", "ResetForTest" })
+        {
+            MethodInfo? method = typeof(SessionRouteTracker).GetMethod(methodName, AnyInstance);
+            Assert.NotNull(method);
+            Assert.False(method!.IsPublic, $"SessionRouteTracker.{methodName} must be internal, not public.");
+            Assert.True(method.IsAssembly, $"SessionRouteTracker.{methodName} must be internal.");
+        }
+
+        MethodInfo? providerClock = typeof(RaidSnapshotProvider).GetMethod("SetClockForTest", AnyInstance);
+        Assert.NotNull(providerClock);
+        Assert.False(providerClock!.IsPublic, "RaidSnapshotProvider.SetClockForTest must be internal, not public.");
+        Assert.True(providerClock.IsAssembly, "RaidSnapshotProvider.SetClockForTest must be internal.");
+    }
+
+    [Theory]
+    [InlineData("Hardcore", 1,  1.0, 0.40, 0.15, 0.05, 0.10, 0.05)]
+    [InlineData("Hardcore", 16, 1.0, 0.6903225806451613, 0.5612903225806452, 0.5096774193548387, 0.535483870967742, 0.5096774193548387)]
+    [InlineData("Hardcore", 22, 1.0, 0.8064516129032258, 0.7258064516129032, 0.6935483870967742, 0.7096774193548387, 0.6935483870967742)]
+    [InlineData("Hardcore", 32, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)]
+    [InlineData("Hardcore", 42, 1.0, 1.0, 1.09375, 1.09375, 1.09375, 1.09375)]
+    [InlineData("Hardcore", 60, 1.0, 1.0, 1.15, 1.15, 1.15, 1.15)]
+    [InlineData("Balanced", 1,  1.0, 0.60, 0.30, 0.12, 0.20, 0.12)]
+    [InlineData("Balanced", 16, 1.0, 0.8857142857142857, 0.80, 0.7485714285714286, 0.7714285714285715, 0.7485714285714286)]
+    [InlineData("Balanced", 22, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)]
+    [InlineData("Balanced", 32, 1.0, 1.0, 1.125, 1.125, 1.125, 1.125)]
+    [InlineData("Balanced", 42, 1.0, 1.0, 1.25, 1.25, 1.25, 1.25)]
+    [InlineData("Balanced", 60, 1.0, 1.0, 1.25, 1.25, 1.25, 1.25)]
+    [InlineData("Casual",   1,  1.0, 0.75, 0.50, 0.30, 0.40, 0.30)]
+    [InlineData("Casual",   16, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)]
+    [InlineData("Casual",   22, 1.0, 1.0, 1.1166666666666667, 1.1166666666666667, 1.1166666666666667, 1.1166666666666667)]
+    [InlineData("Casual",   32, 1.0, 1.0, 1.3111111111111111, 1.3111111111111111, 1.3111111111111111, 1.3111111111111111)]
+    [InlineData("Casual",   42, 1.0, 1.0, 1.35, 1.35, 1.35, 1.35)]
+    [InlineData("Casual",   60, 1.0, 1.0, 1.35, 1.35, 1.35, 1.35)]
+    public void LevelProgressionFeature_ShouldMatchExactPresetCurvesAcrossLevelsAndKeycardAtMin(
+        string preset,
+        int level,
+        double expectedCommon,
+        double expectedRare,
+        double expectedSuperRare,
+        double expectedApexKey,
+        double expectedNonApexKeycard,
+        double expectedApexKeycard)
+    {
+        ResolvedSettings settings = ConfigLoader.Resolve(new DynamicKeyLootConfig { Preset = preset });
+
+        KeyDescriptor MakeKey(KeyKind kind, KeyRarity rarity) => new(
+            new MongoId(), $"{kind}_{rarity}", kind, rarity, 40, true, false, false,
+            FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<string>.Empty);
+
+        Assert.Equal(expectedCommon, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.Common), level, settings), precision: 6);
+        Assert.Equal(expectedRare, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.Rare), level, settings), precision: 6);
+        Assert.Equal(expectedSuperRare, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.SuperRare), level, settings), precision: 6);
+        Assert.Equal(expectedApexKey, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.Apex), level, settings), precision: 6);
+        Assert.Equal(expectedNonApexKeycard, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Keycard, KeyRarity.SuperRare), level, settings), precision: 6);
+        Assert.Equal(expectedApexKeycard, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Keycard, KeyRarity.Apex), level, settings), precision: 6);
+    }
+
+    [Fact]
+    public void OwnedKeyDampening_ShouldSupportCasualRate_ModdedConsumableExemption_ExemptOff_AndNonRenormalization()
+    {
+        var damp = new OwnedKeyDampeningFeature();
+        var target = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
+
+        var standardKey = new KeyDescriptor(
+            new MongoId("111111111111111111111111"), "Std", KeyKind.Key, KeyRarity.Common, 40,
+            IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: false,
+            FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<string>.Empty);
+        var uncuratedModded10 = new KeyDescriptor(
+            new MongoId("222222222222222222222222"), "Mod10", KeyKind.Key, KeyRarity.Rare, 10,
+            IsCurated: false, IsMapEntryKey: false, ExemptFromDampening: false,
+            FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<string>.Empty);
+        var uncuratedModded11 = new KeyDescriptor(
+            new MongoId("333333333333333333333333"), "Mod11", KeyKind.Key, KeyRarity.Rare, 11,
+            IsCurated: false, IsMapEntryKey: false, ExemptFromDampening: false,
+            FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<string>.Empty);
+        var singleUseKey = new KeyDescriptor(
+            new MongoId("444444444444444444444444"), "Single1", KeyKind.Key, KeyRarity.Common, 1,
+            IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
+            FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<string>.Empty);
+        var curatedJackpotKey = new KeyDescriptor(
+            new MongoId("555555555555555555555555"), "Marked", KeyKind.Key, KeyRarity.Apex, 10,
+            IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
+            FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<string>.Empty);
+        var keycard = new KeyDescriptor(
+            new MongoId("666666666666666666666666"), "BlueCard", KeyKind.Keycard, KeyRarity.Apex, 0,
+            IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
+            FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<string>.Empty);
+
+        var allOwnedSnap = new RaidSnapshot(
+            "bigmap",
+            22,
+            [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet.Create(
+                standardKey.Id, uncuratedModded10.Id, uncuratedModded11.Id, singleUseKey.Id, curatedJackpotKey.Id, keycard.Id))]);
+
+        // Hardcore: dampening disabled -> 1.0
+        ResolvedSettings hardcore = ConfigLoader.Resolve(new DynamicKeyLootConfig { Preset = "Hardcore" });
+        Assert.Equal(1.0, damp.Evaluate(standardKey, target, allOwnedSnap, hardcore), precision: 6);
+
+        // Casual: 0.45 on standard & uncurated >10-use keys; uncurated <=10-use modded key is exempt (1.0)
+        ResolvedSettings casual = ConfigLoader.Resolve(new DynamicKeyLootConfig { Preset = "Casual" });
+        Assert.Equal(0.45, damp.Evaluate(standardKey, target, allOwnedSnap, casual), precision: 6);
+        Assert.Equal(1.0, damp.Evaluate(uncuratedModded10, target, allOwnedSnap, casual), precision: 6);
+        Assert.Equal(0.45, damp.Evaluate(uncuratedModded11, target, allOwnedSnap, casual), precision: 6);
+
+        // exemptJackpotKeysFromDampening: false -> dampens Keycards, curated marked keys, and uncurated <=10-use keys,
+        // while ALWAYS sparing single-use (maxUses == 1) consumables!
+        ResolvedSettings noExempt = ConfigLoader.Resolve(new DynamicKeyLootConfig
+        {
+            Preset = "Casual",
+            ExemptJackpotKeysFromDampening = false
+        });
+        Assert.Equal(0.45, damp.Evaluate(keycard, target, allOwnedSnap, noExempt), precision: 6);
+        Assert.Equal(0.45, damp.Evaluate(curatedJackpotKey, target, allOwnedSnap, noExempt), precision: 6);
+        Assert.Equal(0.45, damp.Evaluate(uncuratedModded10, target, allOwnedSnap, noExempt), precision: 6);
+        Assert.Equal(1.0, damp.Evaluate(singleUseKey, target, allOwnedSnap, noExempt), precision: 6);
+
+        // Verify WeightPipeline does NOT re-normalize unowned keys when standardKey is dampened
+        var pipeline = new WeightPipeline([new LevelProgressionFeature(), new HomeMapAffinityFeature(), damp, new ActiveQuestBoostFeature()]);
+        var unownedOtherKey = new KeyDescriptor(
+            new MongoId("777777777777777777777777"), "UnownedStd", KeyKind.Key, KeyRarity.Common, 40,
+            IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: false,
+            FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<string>.Empty);
+        var keys = new[] { standardKey, unownedOtherKey };
+
+        ContainerWeightResult noneOwned = pipeline.EvaluateContainer(
+            keys,
+            ContainerFamily.Jacket,
+            new RaidSnapshot("bigmap", 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]),
+            casual,
+            static (_, _) => null);
+        ContainerWeightResult oneOwned = pipeline.EvaluateContainer(
+            keys,
+            ContainerFamily.Jacket,
+            new RaidSnapshot("bigmap", 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet.Create(standardKey.Id))]),
+            casual,
+            static (_, _) => null);
+
+        Assert.Equal(noneOwned.LevelMassM1, oneOwned.LevelMassM1, precision: 8);
+        Assert.Equal(noneOwned.FinalWeights[0] * 0.45, oneOwned.FinalWeights[0], precision: 8);
+        Assert.Equal(noneOwned.FinalWeights[1], oneOwned.FinalWeights[1], precision: 8); // unowned key NOT inflated
+    }
+
+    [Fact]
+    public void WeightPipeline_EvaluateContainer_ShouldEnforceFikaMultiKeyQuestBoost_UnclippedHomeMapSkew_AndMaxCombinedKeyMultiplierClamp()
+    {
+        var questId = new MongoId("59674cd986f7744ab26e32f2");
+        var homeQuestKey1 = new KeyDescriptor(
+            new MongoId("111111111111111111111111"), "HomeQuest1", KeyKind.Key, KeyRarity.SuperRare, 40,
+            IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: false,
+            new[] { "shoreline" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            FrozenSet.Create(questId),
+            FrozenSet<string>.Empty);
+        var offMapQuestKey2 = new KeyDescriptor(
+            new MongoId("222222222222222222222222"), "OffMapQuest2", KeyKind.Key, KeyRarity.SuperRare, 40,
+            IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: false,
+            new[] { "bigmap" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            FrozenSet.Create(questId),
+            FrozenSet<string>.Empty);
+        var entryKeycard = new KeyDescriptor(
+            new MongoId("333333333333333333333333"), "LabsEntry", KeyKind.Keycard, KeyRarity.Rare, 1,
+            IsCurated: true, IsMapEntryKey: true, ExemptFromDampening: true,
+            new[] { "shoreline" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            FrozenSet<MongoId>.Empty,
+            FrozenSet<string>.Empty);
+
+        var homeFeature = new HomeMapAffinityFeature();
+        var questFeature = new ActiveQuestBoostFeature();
+        var pipeline = new WeightPipeline([new LevelProgressionFeature(), homeFeature, new OwnedKeyDampeningFeature(), questFeature]);
+
+        // O(1) case-insensitive HomeMapAffinity check + entry key / loose loot guards
+        ResolvedSettings balanced = ConfigLoader.Resolve(new DynamicKeyLootConfig { Preset = "Balanced" });
+        var jacketTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
+        var looseTarget = new LootTarget(IsLooseLoot: true);
+        var upperMapSnap = new RaidSnapshot("SHORELINE", 22, []);
+
+        Assert.Equal(1.6, homeFeature.Evaluate(homeQuestKey1, jacketTarget, upperMapSnap, balanced), precision: 6);
+        Assert.Equal(1.0, homeFeature.Evaluate(offMapQuestKey2, jacketTarget, upperMapSnap, balanced), precision: 6);
+        Assert.Equal(1.0, homeFeature.Evaluate(entryKeycard, jacketTarget, upperMapSnap, balanced), precision: 6);
+        Assert.False(homeFeature.IsActive(looseTarget, upperMapSnap, balanced));
+
+        // FIKA multi-key quest: Host has quest Started and owns key1 (needs key2); Guest does NOT have quest and owns neither.
+        // -> key1 is NOT boosted (only Host has quest and already owns key1); key2 IS boosted 3.0x!
+        var fikaHostNeedsKey2Only = new RaidSnapshot(
+            "shoreline",
+            42,
+            [
+                new PlayerRaidState(42, FrozenSet.Create(questId), FrozenSet.Create(homeQuestKey1.Id)),
+                new PlayerRaidState(42, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)
+            ]);
+        Assert.Equal(1.0, questFeature.Evaluate(homeQuestKey1, jacketTarget, fikaHostNeedsKey2Only, balanced), precision: 6);
+        Assert.Equal(3.0, questFeature.Evaluate(offMapQuestKey2, jacketTarget, fikaHostNeedsKey2Only, balanced), precision: 6);
+
+        // Once Guest ALSO starts the quest (still lacking key1), BOTH key1 and key2 get boosted!
+        var fikaBothNeedKeys = new RaidSnapshot(
+            "shoreline",
+            42,
+            [
+                new PlayerRaidState(42, FrozenSet.Create(questId), FrozenSet.Create(homeQuestKey1.Id)),
+                new PlayerRaidState(42, FrozenSet.Create(questId), FrozenSet<MongoId>.Empty)
+            ]);
+        Assert.Equal(3.0, questFeature.Evaluate(homeQuestKey1, jacketTarget, fikaBothNeedKeys, balanced), precision: 6);
+        Assert.Equal(3.0, questFeature.Evaluate(offMapQuestKey2, jacketTarget, fikaBothNeedKeys, balanced), precision: 6);
+
+        // WeightPipeline.EvaluateContainer MaxCombinedKeyMultiplier (15.0x) clamp with HomeMapAffinity unclipped:
+        // At L42 Balanced, levelMult = 1.25. With QuestKeyBoostMultiplier = 50.0, levelMult * questMult = 62.5 -> clamped to 15.0.
+        ResolvedSettings extremeQuest = ConfigLoader.Resolve(new DynamicKeyLootConfig
+        {
+            Preset = "Balanced",
+            QuestKeyBoostMultiplier = 50.0,
+            MaxCombinedKeyMultiplier = 15.0
+        });
+        var keys = new[] { homeQuestKey1, offMapQuestKey2, entryKeycard };
+
+        // Compare baseline (no quest boost) vs extreme quest boost to verify exact (15.0 / 1.25 = 12.0x) over w2
+        // AND verify homeQuestKey1 retains its full 1.6x HomeMapAffinity advantage over offMapQuestKey2!
+        ResolvedSettings noQuest = ConfigLoader.Resolve(new DynamicKeyLootConfig
+        {
+            Preset = "Balanced",
+            EnableQuestKeyBoost = false,
+            EnableOwnedKeyDampening = false,
+            MaxCombinedKeyMultiplier = 15.0
+        });
+        ContainerWeightResult baseW2 = pipeline.EvaluateContainer(keys, ContainerFamily.Jacket, fikaBothNeedKeys, noQuest, static (_, _) => null);
+        ContainerWeightResult clampedW3 = pipeline.EvaluateContainer(keys, ContainerFamily.Jacket, fikaBothNeedKeys, extremeQuest, static (_, _) => null);
+
+        Assert.Equal(baseW2.LevelMassM1, clampedW3.LevelMassM1, precision: 8);
+        Assert.Equal(baseW2.FinalWeights[0] * (15.0 / 1.25), clampedW3.FinalWeights[0], precision: 8);
+        Assert.Equal(baseW2.FinalWeights[1] * (15.0 / 1.25), clampedW3.FinalWeights[1], precision: 8);
+        Assert.Equal(1.6, clampedW3.FinalWeights[0] / clampedW3.FinalWeights[1], precision: 6); // HomeMapAffinity unclipped!
+
+        // Also test the !anyFilterActive clamping branch in EvaluateContainer (levelMult 1.25 > MaxCombinedKeyMultiplier 1.10)
+        ResolvedSettings lowCapNoFilter = ConfigLoader.Resolve(new DynamicKeyLootConfig
+        {
+            Preset = "Balanced",
+            EnableQuestKeyBoost = false,
+            EnableOwnedKeyDampening = false,
+            MaxCombinedKeyMultiplier = 1.10
+        });
+        ContainerWeightResult clampedNoFilter = pipeline.EvaluateContainer(keys, ContainerFamily.Jacket, fikaBothNeedKeys, lowCapNoFilter, static (_, _) => null);
+        Assert.Equal(baseW2.FinalWeights[0] * (1.10 / 1.25), clampedNoFilter.FinalWeights[0], precision: 8);
+        Assert.Equal(baseW2.FinalWeights[1] * (1.10 / 1.25), clampedNoFilter.FinalWeights[1], precision: 8);
+    }
+
+    private static TemplateTable CreateKeyTemplateTable(params (MongoId Id, MongoId ParentId, int? MaxUses)[] keyDefs)
+    {
+        var items = new Dictionary<MongoId, TemplateItem>
+        {
+            [BalanceConstants.KeyRootBaseclassId] = new TemplateItem
+            {
+                Id = BalanceConstants.KeyRootBaseclassId,
+                Parent = new MongoId("54009119af1c881c07000029"),
+                Type = "Node"
+            },
+            [BalanceConstants.KeyMechanicalBaseclassId] = new TemplateItem
+            {
+                Id = BalanceConstants.KeyMechanicalBaseclassId,
+                Parent = BalanceConstants.KeyRootBaseclassId,
+                Type = "Node"
+            },
+            [BalanceConstants.KeycardBaseclassId] = new TemplateItem
+            {
+                Id = BalanceConstants.KeycardBaseclassId,
+                Parent = BalanceConstants.KeyRootBaseclassId,
+                Type = "Node"
+            }
+        };
+
+        foreach (var (id, parentId, maxUses) in keyDefs)
+        {
+            items[id] = new TemplateItem
+            {
+                Id = id,
+                Parent = parentId,
+                Type = "Item",
+                Properties = new TemplateItemProperties { MaximumNumberOfUsage = maxUses }
+            };
+        }
+
+        var table = (TemplateTable)RuntimeHelpers.GetUninitializedObject(typeof(TemplateTable));
+        PropertyInfo? itemsProp = typeof(TemplateTable).GetProperty(nameof(TemplateTable.Items));
+        Assert.NotNull(itemsProp);
+        itemsProp!.SetValue(table, items);
+        return table;
+    }
+
+    private static QuestStatus CreateQuestStatus(MongoId questId, QuestStatusEnum status) => new()
+    {
+        QId = questId,
+        StartTime = 0,
+        Status = status,
+        StatusTimers = []
+    };
+
+    private static Item CreateKeyItem(MongoId templateId, int? used) => new()
+    {
+        Id = new MongoId(),
+        Template = templateId,
+        Upd = used.HasValue ? new Upd { Key = new UpdKey { NumberOfUsages = used.Value } } : null
+    };
+
+    private static SptProfile CreateInvalidProfile(MongoId sessionId, string username)
+    {
+        var info = new ProfileInfoModel
+        {
+            ProfileId = sessionId,
+            Username = username
+        };
+        FieldInfo? field = typeof(ProfileInfoModel).GetField("<InvalidOrUnloadableProfile>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(field);
+        field!.SetValue(info, true);
+        return new SptProfile { ProfileInfo = info };
+    }
+
+    private static SptProfile CreateProfile(
+        MongoId sessionId,
+        string username,
+        MemberCategory memberCategory,
+        int level,
+        List<Item> items,
+        List<QuestStatus> quests) => new()
+    {
+        ProfileInfo = new ProfileInfoModel
+        {
+            ProfileId = sessionId,
+            Username = username
+        },
+        CharacterData = new Characters
+        {
+            PmcData = new PmcData
+            {
+                Id = sessionId,
+                SessionId = sessionId,
+                Info = new PmcInfo
+                {
+                    Level = level,
+                    MemberCategory = memberCategory
+                },
+                Inventory = new BotBaseInventory { Items = items },
+                Quests = quests
+            }
+        }
+    };
+
+    private static SaveServer CreateSaveServerWithProfiles(Dictionary<MongoId, SptProfile> profiles)
+    {
+        var saveServer = (SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer));
+        FieldInfo? field = typeof(SaveServer).GetField("profiles", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(field);
+        field!.SetValue(saveServer, new ConcurrentDictionary<MongoId, SptProfile>(profiles));
+        return saveServer;
+    }
+
+    private static ProfileActivityService CreateProfileActivityService(Dictionary<MongoId, DateTimeOffset> lastActiveBySession)
+    {
+        var service = new ProfileActivityService(new TimeUtil());
+        FieldInfo? field = typeof(ProfileActivityService).GetField("_activeProfiles", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(field);
+        var map = Assert.IsType<ConcurrentDictionary<MongoId, ProfileActivityData>>(field!.GetValue(service));
+        foreach (var (sessionId, lastActiveUtc) in lastActiveBySession)
+        {
+            long ts = lastActiveUtc.ToUnixTimeSeconds();
+            map[sessionId] = new ProfileActivityData
+            {
+                ClientStartedTimestamp = ts,
+                LastActive = ts
+            };
+        }
+
+        return service;
     }
 }
