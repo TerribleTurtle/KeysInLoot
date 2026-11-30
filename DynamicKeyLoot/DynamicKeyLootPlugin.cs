@@ -71,6 +71,38 @@ public sealed class DynamicKeyLootEarlyPlugin(
 }
 
 /// <summary>
+/// Post-Ragfair snapshot phase (<c>900,100</c> = <see cref="OnLoadOrder.RagfairCallbacks"/> + <c>100</c>):
+/// records SPT's exact <c>TemplateTable.Prices</c> and <c>UseHandbookPrice</c> immediately after
+/// <c>RagfairCallbacks</c> (<c>900,000</c>) generates base Flea prices (including Hideout craft multipliers
+/// and trader buyback floors) and initial NPC offers, before <c>LiveFleaPrices</c> (<c>999,998</c>) runs.
+/// </summary>
+[Injectable(TypePriority = OnLoadOrder.RagfairCallbacks + 100)]
+public sealed class DynamicKeyLootPostRagfairPlugin(
+    IConfigProvider configProvider,
+    EconomyFeature economyFeature,
+    ISptLogger<DynamicKeyLootPostRagfairPlugin> logger) : IOnLoad
+{
+    public Task OnLoadAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!configProvider.Settings.Enabled)
+            {
+                return Task.CompletedTask;
+            }
+
+            economyFeature.SnapshotPostRagfair();
+        }
+        catch (Exception ex)
+        {
+            logger.Error($"[DynamicKeyLoot] Unhandled error during post-Ragfair price snapshot: {ex}");
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
 /// Late post-load phase (<c>1,000,000</c> = <see cref="OnLoadOrder.PostLoad"/>):
 /// reconciles late Flea/Trader price mods (when custom price multipliers <c>!= 1.0</c>) and registers
 /// per-map <see cref="ILocationFeature"/> transformers across all vanilla and modded maps.
@@ -126,7 +158,7 @@ public sealed class DynamicKeyLootLatePlugin(
                 {
                     try
                     {
-                        feature.Register(resolvedMapId, location);
+                        feature.Register(resolvedMapId, location, mapKey);
                     }
                     catch (Exception ex)
                     {

@@ -55,7 +55,7 @@ public sealed class ContainerLootFeature : ILocationFeature
         _seasonalEventService = seasonalEventService;
     }
 
-    public void Register(string mapId, Location location)
+    public void Register(string mapId, Location location, string? fallbackMapKey = null)
     {
         if (location.StaticLoot == null)
         {
@@ -91,7 +91,8 @@ public sealed class ContainerLootFeature : ILocationFeature
                             details,
                             inactiveSeasonal,
                             snapshot,
-                            settings);
+                            settings,
+                            fallbackMapKey);
                     }
                 }
 
@@ -108,7 +109,8 @@ public sealed class ContainerLootFeature : ILocationFeature
                             customDetails,
                             inactiveSeasonal,
                             snapshot,
-                            settings);
+                            settings,
+                            fallbackMapKey);
                     }
                 }
 
@@ -134,7 +136,8 @@ public sealed class ContainerLootFeature : ILocationFeature
         StaticLootDetails details,
         IReadOnlySet<MongoId> inactiveSeasonalItems,
         RaidSnapshot snapshot,
-        ResolvedSettings settings)
+        ResolvedSettings settings,
+        string? fallbackMapKey = null)
     {
         bool isCustomContainerTarget = family == ContainerFamily.Custom;
         double baseTarget = isCustomContainerTarget
@@ -220,7 +223,7 @@ public sealed class ContainerLootFeature : ILocationFeature
             return;
         }
 
-        double mapMult = ResolveMapMultiplier(mapId, settings.MapMultipliers);
+        double mapMult = ResolveMapMultiplier(mapId, settings.MapMultipliers, fallbackMapKey);
         if (mapMult <= 0.0)
         {
             details.ItemDistribution = nonKeyEntries.ToArray();
@@ -374,33 +377,63 @@ public sealed class ContainerLootFeature : ILocationFeature
         return probSum > 0.0 ? (weightedSum / probSum) : 0.0;
     }
 
-    public static double ResolveMapMultiplier(string mapId, FrozenDictionary<string, double> mapMultipliers)
+    public static double ResolveMapMultiplier(
+        string mapId,
+        FrozenDictionary<string, double> mapMultipliers,
+        string? fallbackMapKey = null)
     {
-        if (string.IsNullOrWhiteSpace(mapId) || mapMultipliers.Count == 0)
+        if (mapMultipliers.Count == 0)
         {
             return BalanceConstants.NeutralMultiplier;
         }
 
-        if (mapMultipliers.TryGetValue(mapId, out double direct))
+        if (TryResolveSingleMapMultiplier(mapId, mapMultipliers, out double primary))
         {
-            return direct;
+            return primary;
+        }
+
+        if (!string.IsNullOrWhiteSpace(fallbackMapKey)
+            && !string.Equals(fallbackMapKey, mapId, StringComparison.OrdinalIgnoreCase)
+            && TryResolveSingleMapMultiplier(fallbackMapKey, mapMultipliers, out double fallback))
+        {
+            return fallback;
+        }
+
+        return BalanceConstants.NeutralMultiplier;
+    }
+
+    private static bool TryResolveSingleMapMultiplier(
+        string mapId,
+        FrozenDictionary<string, double> mapMultipliers,
+        out double multiplier)
+    {
+        if (string.IsNullOrWhiteSpace(mapId))
+        {
+            multiplier = BalanceConstants.NeutralMultiplier;
+            return false;
+        }
+
+        if (mapMultipliers.TryGetValue(mapId, out multiplier))
+        {
+            return true;
         }
 
         if (BalanceConstants.MapIdToFriendlySlug.TryGetValue(mapId, out string? friendlySlug))
         {
-            if (mapMultipliers.TryGetValue(friendlySlug, out double bySlug))
+            if (mapMultipliers.TryGetValue(friendlySlug, out multiplier))
             {
-                return bySlug;
+                return true;
             }
 
             if (string.Equals(friendlySlug, "streets", StringComparison.OrdinalIgnoreCase)
-                && mapMultipliers.TryGetValue("streets_of_tarkov", out double streetsLegacy))
+                && mapMultipliers.TryGetValue("streets_of_tarkov", out multiplier))
             {
-                return streetsLegacy;
+                return true;
             }
         }
 
-        return BalanceConstants.NeutralMultiplier;
+        multiplier = BalanceConstants.NeutralMultiplier;
+        return false;
     }
 
     private IReadOnlySet<MongoId> GetInactiveSeasonalItems()

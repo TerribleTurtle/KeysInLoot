@@ -20,7 +20,7 @@ public interface IStartupFeature
 public interface ILocationFeature
 {
     int Order { get; }
-    void Register(string mapId, Location location);
+    void Register(string mapId, Location location, string? fallbackMapKey = null);
 }
 
 /// <summary>

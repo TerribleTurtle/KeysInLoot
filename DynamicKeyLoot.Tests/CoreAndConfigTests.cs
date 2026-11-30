@@ -18,6 +18,7 @@ using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Servers;
 using SPTarkov.Server.Core.Services.Items;
 using SPTarkov.Server.Core.Services.Profile;
+using SPTarkov.Server.Core.Services.Ragfair;
 using SPTarkov.Server.Core.Utils;
 
 namespace DynamicKeyLoot.Tests;
@@ -56,6 +57,11 @@ public sealed class CoreAndConfigTests
         Assert.NotNull(earlyAttr);
         Assert.Equal(OnLoadOrder.HandbookCallbacks - 100, earlyAttr!.TypePriority);
         Assert.Equal(499900, earlyAttr.TypePriority);
+
+        var postRagfairAttr = typeof(DynamicKeyLootPostRagfairPlugin).GetCustomAttribute<Injectable>();
+        Assert.NotNull(postRagfairAttr);
+        Assert.Equal(OnLoadOrder.RagfairCallbacks + 100, postRagfairAttr!.TypePriority);
+        Assert.Equal(900_100, postRagfairAttr.TypePriority);
 
         var lateAttr = typeof(DynamicKeyLootLatePlugin).GetCustomAttribute<Injectable>();
         Assert.NotNull(lateAttr);
@@ -101,13 +107,22 @@ public sealed class CoreAndConfigTests
             }
         }
 
-        foreach (Type pluginType in new[] { typeof(DynamicKeyLootEarlyPlugin), typeof(DynamicKeyLootLatePlugin) })
+        foreach (Type pluginType in new[] { typeof(DynamicKeyLootEarlyPlugin), typeof(DynamicKeyLootPostRagfairPlugin), typeof(DynamicKeyLootLatePlugin) })
         {
             foreach (ParameterInfo p in pluginType.GetConstructors().Single().GetParameters())
             {
                 Assert.False(p.ParameterType.IsArray, $"'{pluginType.Name}' must inject IEnumerable<T>, never T[].");
             }
         }
+
+        // EconomyFeature must expose a single public DI ctor requiring RagfairOfferService (no optional default)
+        // and must not retain the dead ScalePriceDictionary helper.
+        ConstructorInfo econPublicCtor = Assert.Single(typeof(EconomyFeature).GetConstructors());
+        ParameterInfo ragfairParam = Assert.Single(
+            econPublicCtor.GetParameters(),
+            p => p.ParameterType == typeof(RagfairOfferService));
+        Assert.False(ragfairParam.HasDefaultValue, "EconomyFeature public DI ctor must require RagfairOfferService without an optional default.");
+        Assert.Null(typeof(EconomyFeature).GetMethod("ScalePriceDictionary", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
     }
 
     [Fact]
@@ -129,6 +144,7 @@ public sealed class CoreAndConfigTests
         services.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
         services.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
         services.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
+        services.AddSingleton((RagfairOfferService)RuntimeHelpers.GetUninitializedObject(typeof(RagfairOfferService)));
         services.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
         services.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
         services.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
@@ -138,6 +154,7 @@ public sealed class CoreAndConfigTests
         services.AddSingleton(TestLoggerProxy.Create<ContainerLootFeature>());
         services.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
         services.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
+        services.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>());
         services.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
 
         var diHandler = new DependencyInjectionHandler(services);
@@ -165,15 +182,45 @@ public sealed class CoreAndConfigTests
         Assert.Equal(4, weightFeatures.Length);
 
         var staticRouters = provider.GetServices<StaticRouter>().ToArray();
-        if (staticRouters.Length > 0)
-        {
-            Assert.Same(provider.GetRequiredService<SessionRouteTracker>(), staticRouters.OfType<SessionRouteTracker>().Single());
-        }
+        Assert.NotEmpty(staticRouters);
+        Assert.Same(provider.GetRequiredService<SessionRouteTracker>(), staticRouters.OfType<SessionRouteTracker>().Single());
 
-        // Verify both entrypoints activate cleanly from the real DI container
+        // Verify all three lifecycle entrypoints activate cleanly from the real DI container
         var onLoads = provider.GetRequiredService<IEnumerable<IOnLoad>>().ToArray();
         Assert.Contains(onLoads, x => x is DynamicKeyLootEarlyPlugin);
+        Assert.Contains(onLoads, x => x is DynamicKeyLootPostRagfairPlugin);
         Assert.Contains(onLoads, x => x is DynamicKeyLootLatePlugin);
+
+        // Verify missing RagfairOfferService fails DI activation instead of silently defaulting to null
+        var missingRagfairServices = new ServiceCollection();
+        missingRagfairServices.AddSingleton(env.TemplateTable);
+        missingRagfairServices.AddSingleton(env.LocationTable);
+        missingRagfairServices.AddSingleton(env.TradersTable);
+        missingRagfairServices.AddSingleton(env.ItemConfig);
+        missingRagfairServices.AddSingleton(env.TraderConfig);
+        missingRagfairServices.AddSingleton(env.LocationConfig);
+        missingRagfairServices.AddSingleton(env.RagfairConfig);
+        missingRagfairServices.AddSingleton(new ItemFilterService(env.ItemConfig));
+        missingRagfairServices.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
+        missingRagfairServices.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
+        missingRagfairServices.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<EconomyFeature>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<ContainerGridFeature>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<ContainerLootFeature>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>());
+        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
+
+        var missingDiHandler = new DependencyInjectionHandler(missingRagfairServices);
+        missingDiHandler.AddInjectableTypesFromAssembly(typeof(ModMetadata).Assembly);
+        missingDiHandler.InjectAll();
+        using ServiceProvider missingProvider = missingRagfairServices.BuildServiceProvider(validateScopes: true);
+        Assert.Throws<InvalidOperationException>(() => missingProvider.GetRequiredService<EconomyFeature>());
     }
 
     [Fact]

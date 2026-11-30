@@ -43,7 +43,7 @@ public sealed class LooseLootFeature : ILocationFeature
         _logger = logger;
     }
 
-    public void Register(string mapId, Location location)
+    public void Register(string mapId, Location location, string? fallbackMapKey = null)
     {
         if (location.LooseLoot == null)
         {

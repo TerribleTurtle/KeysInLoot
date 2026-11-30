@@ -28,6 +28,8 @@ public sealed class ContainerGridFeature : IStartupFeature
 
     private FrozenDictionary<MongoId, int> _vanillaMaxCounts = FrozenDictionary<MongoId, int>.Empty;
     private FrozenDictionary<MongoId, int> _postGridMaxCounts = FrozenDictionary<MongoId, int>.Empty;
+    private FrozenDictionary<MongoId, int> _vanillaGridAreas = FrozenDictionary<MongoId, int>.Empty;
+    private FrozenDictionary<MongoId, int> _postGridAreas = FrozenDictionary<MongoId, int>.Empty;
 
     public int Order => BalanceConstants.ContainerGridFeatureOrder;
 
@@ -46,6 +48,8 @@ public sealed class ContainerGridFeature : IStartupFeature
         ResolvedSettings settings = _configProvider.Settings;
         var vanillaCaps = new Dictionary<MongoId, int>();
         var postCaps = new Dictionary<MongoId, int>();
+        var vanillaAreas = new Dictionary<MongoId, int>();
+        var postAreas = new Dictionary<MongoId, int>();
 
         // Snapshot all 9 built-in target containers + any CustomContainerTargets
         foreach (var (cid, family) in BalanceConstants.TargetContainersByTemplateId)
@@ -63,12 +67,15 @@ public sealed class ContainerGridFeature : IStartupFeature
 
             int oldH = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gridProps.CellsH ?? BalanceConstants.DefaultFallbackGridDimension);
             int oldV = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gridProps.CellsV ?? BalanceConstants.DefaultFallbackGridDimension);
+            int oldArea = oldH * oldV;
             int oldCap = ReadEffectiveMaxCount(gridProps, oldH, oldV);
             vanillaCaps[cid] = oldCap;
+            vanillaAreas[cid] = oldArea;
 
             if (!settings.Enabled || !settings.OverrideLootDistribution || !IsResizableFamily(family))
             {
                 postCaps[cid] = oldCap;
+                postAreas[cid] = oldArea;
                 continue;
             }
 
@@ -92,6 +99,7 @@ public sealed class ContainerGridFeature : IStartupFeature
             }
 
             postCaps[cid] = ReadEffectiveMaxCount(gridProps, newH, newV);
+            postAreas[cid] = newH * newV;
         }
 
         foreach (MongoId customId in settings.CustomContainerTargets.Keys)
@@ -107,14 +115,19 @@ public sealed class ContainerGridFeature : IStartupFeature
             {
                 int ch = Math.Max(BalanceConstants.DefaultFallbackGridDimension, cgp.CellsH ?? BalanceConstants.DefaultFallbackGridDimension);
                 int cv = Math.Max(BalanceConstants.DefaultFallbackGridDimension, cgp.CellsV ?? BalanceConstants.DefaultFallbackGridDimension);
+                int area = ch * cv;
                 int cap = ReadEffectiveMaxCount(cgp, ch, cv);
                 vanillaCaps[customId] = cap;
                 postCaps[customId] = cap;
+                vanillaAreas[customId] = area;
+                postAreas[customId] = area;
             }
         }
 
         _vanillaMaxCounts = vanillaCaps.ToFrozenDictionary();
         _postGridMaxCounts = postCaps.ToFrozenDictionary();
+        _vanillaGridAreas = vanillaAreas.ToFrozenDictionary();
+        _postGridAreas = postAreas.ToFrozenDictionary();
 
         if (settings.DebugLogs)
         {
@@ -142,6 +155,26 @@ public sealed class ContainerGridFeature : IStartupFeature
         return ReadLiveContainerMaxCount(containerId);
     }
 
+    public int GetVanillaGridArea(MongoId containerId)
+    {
+        if (_vanillaGridAreas.TryGetValue(containerId, out int cached))
+        {
+            return cached;
+        }
+
+        return ReadLiveContainerGridArea(containerId);
+    }
+
+    public int GetPostGridArea(MongoId containerId)
+    {
+        if (_postGridAreas.TryGetValue(containerId, out int cached))
+        {
+            return cached;
+        }
+
+        return ReadLiveContainerGridArea(containerId);
+    }
+
     private int ReadLiveContainerMaxCount(MongoId containerId)
     {
         if (_templateTable.Items.TryGetValue(containerId, out TemplateItem? tpl)
@@ -150,6 +183,19 @@ public sealed class ContainerGridFeature : IStartupFeature
             int h = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gp.CellsH ?? BalanceConstants.DefaultFallbackGridDimension);
             int v = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gp.CellsV ?? BalanceConstants.DefaultFallbackGridDimension);
             return ReadEffectiveMaxCount(gp, h, v);
+        }
+
+        return 0;
+    }
+
+    private int ReadLiveContainerGridArea(MongoId containerId)
+    {
+        if (_templateTable.Items.TryGetValue(containerId, out TemplateItem? tpl)
+            && tpl.Properties?.Grids?.FirstOrDefault()?.Properties is { } gp)
+        {
+            int h = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gp.CellsH ?? BalanceConstants.DefaultFallbackGridDimension);
+            int v = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gp.CellsV ?? BalanceConstants.DefaultFallbackGridDimension);
+            return h * v;
         }
 
         return 0;
