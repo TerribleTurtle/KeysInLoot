@@ -53,10 +53,14 @@ public sealed class RealSptRaidEngineHarness
     private readonly CounterTrackerHelper _counterTracker;
     private readonly ICloner _cloner;
     private readonly Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>> _staticAmmoByMap;
+    private readonly TestLoggerProxy _generatorLoggerRecorder;
 
     public KeyCatalog KeyCatalog { get; }
     public MutableRaidSnapshotProvider SnapshotProvider { get; }
     public LocationConfig LocationConfig => _locationConfig;
+    public IReadOnlyList<(string Level, string Message)> GeneratorLogEntries => _generatorLoggerRecorder.Entries;
+
+    public void ClearGeneratorLogs() => _generatorLoggerRecorder.Entries.Clear();
 
     private RealSptRaidEngineHarness(
         LocationLootGenerator generator,
@@ -66,7 +70,8 @@ public sealed class RealSptRaidEngineHarness
         ICloner cloner,
         Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>> staticAmmoByMap,
         KeyCatalog keyCatalog,
-        MutableRaidSnapshotProvider snapshotProvider)
+        MutableRaidSnapshotProvider snapshotProvider,
+        TestLoggerProxy generatorLoggerRecorder)
     {
         _generator = generator;
         _locationTable = locationTable;
@@ -76,13 +81,15 @@ public sealed class RealSptRaidEngineHarness
         _staticAmmoByMap = staticAmmoByMap;
         KeyCatalog = keyCatalog;
         SnapshotProvider = snapshotProvider;
+        _generatorLoggerRecorder = generatorLoggerRecorder;
     }
 
     public static async Task<RealSptRaidEngineHarness> CreateAsync(
         string sptDataPath,
         string presetName = "Balanced",
         Action<DynamicKeyLootConfig>? configure = null,
-        Func<string, RaidSnapshot>? snapshotFactory = null)
+        Func<string, RaidSnapshot>? snapshotFactory = null,
+        bool cacheStaticLoot = false)
     {
         string root = System.IO.Path.GetFullPath(sptDataPath);
         JsonUtil jsonUtil = SptDatabaseLoader.CreateSptJsonUtil();
@@ -158,10 +165,12 @@ public sealed class RealSptRaidEngineHarness
             var rawLooseLoot = jsonUtil.DeserializeFromFile<LooseLoot>(
                 System.IO.Path.Combine(mapDir, "looseLoot.json"))!;
 
+            Dictionary<MongoId, StaticLootDetails>? cachedStatic = cacheStaticLoot ? cloner.Clone(rawStaticLoot)! : null;
+
             typeof(Location).GetProperty("Base")!.SetValue(loc, locBase);
             typeof(Location).GetProperty("StaticAmmo")!.SetValue(loc, ammo);
             typeof(Location).GetProperty("StaticLoot")!.SetValue(loc,
-                new LazyLoad<Dictionary<MongoId, StaticLootDetails>>(() => cloner.Clone(rawStaticLoot)!, false));
+                new LazyLoad<Dictionary<MongoId, StaticLootDetails>>(() => cachedStatic ?? cloner.Clone(rawStaticLoot)!, false));
             typeof(Location).GetProperty("StaticContainers")!.SetValue(loc,
                 new LazyLoad<StaticContainerDetails>(() => cloner.Clone(rawStaticCont)!, false));
             typeof(Location).GetProperty("LooseLoot")!.SetValue(loc,
@@ -224,7 +233,7 @@ public sealed class RealSptRaidEngineHarness
         var gridFeature = new ContainerGridFeature(configProvider, templateTable, TestLoggerProxy.Create<ContainerGridFeature>());
         var containerLootFeature = new ContainerLootFeature(
             configProvider, keyCatalog, snapshotProvider, weightPipeline, gridFeature, itemFilter, locCfg,
-            TestLoggerProxy.Create<ContainerLootFeature>(), seasonalSvc);
+            seasonalSvc, TestLoggerProxy.Create<ContainerLootFeature>());
         var looseLootFeature = new LooseLootFeature(
             configProvider, keyCatalog, snapshotProvider, weightPipeline, TestLoggerProxy.Create<LooseLootFeature>());
 
@@ -258,8 +267,9 @@ public sealed class RealSptRaidEngineHarness
         var presetHelper = new PresetHelper(globalTable, itemHelper, cloner);
         var counterTracker = new CounterTrackerHelper();
 
+        var (genLogger, genRecorder) = TestLoggerProxy.CreateRecording<LocationLootGenerator>();
         var generator = new LocationLootGenerator(
-            ValueSafeNoOpProxy.Create<ISptLogger<LocationLootGenerator>>(),
+            genLogger,
             locationTable,
             rand,
             itemHelper,
@@ -273,7 +283,7 @@ public sealed class RealSptRaidEngineHarness
             cloner);
 
         return new RealSptRaidEngineHarness(
-            generator, locationTable, locCfg, counterTracker, cloner, staticAmmoByMap, keyCatalog, snapshotProvider);
+            generator, locationTable, locCfg, counterTracker, cloner, staticAmmoByMap, keyCatalog, snapshotProvider, genRecorder);
     }
 
     public WholeRaidSummaryStats SimulateWholeRaids(

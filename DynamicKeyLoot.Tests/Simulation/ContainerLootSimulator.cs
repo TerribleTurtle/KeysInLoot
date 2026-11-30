@@ -10,6 +10,7 @@ using SPTarkov.Server.Core.Models.Eft.Common.Tables;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Services.Items;
 using SPTarkov.Server.Core.Services.Server;
+using SPTarkov.Server.Core.Utils.Json;
 
 namespace DynamicKeyLoot.Tests.Simulation;
 
@@ -83,22 +84,39 @@ public static class ContainerLootSimulator
         ("labyrinth", "labyrinth")
     ];
 
-    private static HashSet<MongoId> BuildInactiveSeasonalSet()
-    {
-        var svc = new SeasonalEventService(
+    public static SeasonalEventService CreateTestSeasonalEventService() =>
+        new(
             null!, null!, null!, null!, null!, null!, null!, null!,
             null!, null!, null!, null!, null!, null!, null!);
-        return svc.GetInactiveSeasonalEventItems();
-    }
+
+    private static HashSet<MongoId> BuildInactiveSeasonalSet() =>
+        CreateTestSeasonalEventService().GetInactiveSeasonalEventItems();
 
     public static async Task<ModSimulationContext> ExecuteModInMemoryAsync(
         SptDatabaseSnapshot snapshot,
         string presetName = "Balanced",
         Action<DynamicKeyLootConfig>? configure = null,
         Func<string, RaidSnapshot>? snapshotFactory = null,
-        bool cacheLooseLoot = false)
+        bool cacheLooseLoot = false,
+        bool cacheStaticLoot = false)
     {
         InMemorySptEnvironment env = snapshot.CreateFreshEnvironment(cacheLooseLoot);
+        if (cacheStaticLoot)
+        {
+            foreach (Location? loc in env.LocationTable.GetDictionary().Values)
+            {
+                if (loc?.StaticLoot == null)
+                {
+                    continue;
+                }
+
+                Dictionary<MongoId, StaticLootDetails> cachedDict = loc.StaticLoot.Value!;
+                typeof(Location).GetProperty("StaticLoot")!.SetValue(
+                    loc,
+                    new LazyLoad<Dictionary<MongoId, StaticLootDetails>>(() => cachedDict, false));
+            }
+        }
+
         var rawConfig = new DynamicKeyLootConfig
         {
             ConfigVersion = BalanceConstants.CurrentConfigVersion,
@@ -140,6 +158,7 @@ public static class ContainerLootSimulator
             env.TemplateTable,
             TestLoggerProxy.Create<ContainerGridFeature>());
 
+        SeasonalEventService seasonalSvc = CreateTestSeasonalEventService();
         var containerLootFeature = new ContainerLootFeature(
             configProvider,
             keyCatalog,
@@ -148,6 +167,7 @@ public static class ContainerLootSimulator
             gridFeature,
             itemFilter,
             env.LocationConfig,
+            seasonalSvc,
             TestLoggerProxy.Create<ContainerLootFeature>());
 
         var looseLootFeature = new LooseLootFeature(
@@ -204,7 +224,8 @@ public static class ContainerLootSimulator
         }
 
         var (cellsH, cellsV, maxCount) = ReadContainerGridLimits(ctx.Environment.TemplateTable, containerId);
-        double expectedItems = ContainerLootFeature.ComputeExpectedItemCount(details.ItemCountDistribution, maxCount);
+        int gridArea = cellsH * cellsV;
+        double expectedItems = ContainerLootFeature.ComputeExpectedItemCount(details.ItemCountDistribution, gridArea);
 
         var itemFilter = new ItemFilterService(ctx.Environment.ItemConfig);
         double totalW = 0.0;
@@ -282,7 +303,7 @@ public static class ContainerLootSimulator
         Location loc = GetLocationByFolder(ctx.Environment.LocationTable, mapFolder)
                        ?? throw new InvalidOperationException($"Map '{mapFolder}' not found.");
         StaticLootDetails details = loc.StaticLoot!.Value![containerId];
-        var (cellsH, cellsV, maxCount) = ReadContainerGridLimits(ctx.Environment.TemplateTable, containerId);
+        var (cellsH, cellsV, _) = ReadContainerGridLimits(ctx.Environment.TemplateTable, containerId);
         var itemFilter = new ItemFilterService(ctx.Environment.ItemConfig);
 
         var countEntries = (details.ItemCountDistribution ?? [])
@@ -341,12 +362,6 @@ public static class ContainerLootSimulator
 
             for (int slot = 0; slot < desiredCount; slot++)
             {
-                if (maxCount > 0 && placed >= maxCount)
-                {
-                    droppedMaxCount += (desiredCount - slot);
-                    break;
-                }
-
                 double ir = rng.NextDouble() * totalItemProb;
                 int idx = Array.BinarySearch(cdf, ir);
                 if (idx < 0)

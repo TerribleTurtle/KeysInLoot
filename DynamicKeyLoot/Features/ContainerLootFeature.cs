@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
 using DynamicKeyLoot.Core;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
@@ -13,14 +14,22 @@ namespace DynamicKeyLoot.Features;
 /// <summary>
 /// Registers raid-time <c>Location.StaticLoot.AddTransformer</c> callbacks that inject self-calibrating
 /// <c>float?</c> key weights across the 9 vanilla container templates (plus optional <c>customContainerTargets</c>),
-/// calibrating against post-level mass <c>M1</c>, preserving focused native quest-key floors while unowned,
-/// and enforcing the global <c>cap=1</c> world-key guard (<c>ADR-01</c>, <c>ADR-04</c>, <c>ADR-07</c>, <c>ADR-11</c>).
+/// calibrating against post-level mass <c>M1</c> and <c>CellsH * CellsV</c> grid areas, preserving focused native
+/// quest-key floors while unowned across cached pools, and enforcing the global <c>cap=1</c> world-key guard
+/// (<c>ADR-01</c>, <c>ADR-04</c>, <c>ADR-07</c>, <c>ADR-11</c>).
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class ContainerLootFeature : ILocationFeature
 {
-    private static readonly FrozenSet<MongoId> FallbackInactiveSeasonalItems = CreateFallbackInactiveSeasonalSet();
+    private sealed record ContainerBaseline(
+        ItemCountDistribution[]? VanillaCounts,
+        ItemDistribution[] VanillaItems);
 
+    private sealed record CatalogIndexCache(
+        IReadOnlyList<KeyDescriptor> Keys,
+        FrozenDictionary<MongoId, int> IndexById);
+
+    private readonly ConditionalWeakTable<StaticLootDetails, ContainerBaseline> _baselines = new();
     private readonly IConfigProvider _configProvider;
     private readonly IKeyCatalog _keyCatalog;
     private readonly IRaidSnapshotProvider _snapshotProvider;
@@ -31,9 +40,34 @@ public sealed class ContainerLootFeature : ILocationFeature
     private readonly SeasonalEventService? _seasonalEventService;
     private readonly ISptLogger<ContainerLootFeature> _logger;
 
+    private CatalogIndexCache? _catalogIndexCache;
+
     public int Order => BalanceConstants.ContainerLootFeatureOrder;
 
     public ContainerLootFeature(
+        IConfigProvider configProvider,
+        IKeyCatalog keyCatalog,
+        IRaidSnapshotProvider snapshotProvider,
+        WeightPipeline weightPipeline,
+        ContainerGridFeature gridFeature,
+        ItemFilterService itemFilterService,
+        LocationConfig locationConfig,
+        SeasonalEventService seasonalEventService,
+        ISptLogger<ContainerLootFeature> logger)
+        : this(
+            configProvider,
+            keyCatalog,
+            snapshotProvider,
+            weightPipeline,
+            gridFeature,
+            itemFilterService,
+            locationConfig,
+            logger,
+            seasonalEventService ?? throw new ArgumentNullException(nameof(seasonalEventService)))
+    {
+    }
+
+    internal ContainerLootFeature(
         IConfigProvider configProvider,
         IKeyCatalog keyCatalog,
         IRaidSnapshotProvider snapshotProvider,
@@ -139,6 +173,8 @@ public sealed class ContainerLootFeature : ILocationFeature
         ResolvedSettings settings,
         string? fallbackMapKey = null)
     {
+        ContainerBaseline baseline = _baselines.GetValue(details, CreateBaseline);
+
         bool isCustomContainerTarget = family == ContainerFamily.Custom;
         double baseTarget = isCustomContainerTarget
             ? settings.CustomContainerTargets.GetValueOrDefault(containerId, 0.0)
@@ -150,10 +186,10 @@ public sealed class ContainerLootFeature : ILocationFeature
 
         double effectiveTargetKeysPer100 = baseTarget * containerMult;
 
-        int vanillaMaxCount = _gridFeature.GetVanillaMaxCount(containerId);
-        int postGridMaxCount = _gridFeature.GetPostGridMaxCount(containerId);
+        int vanillaGridArea = _gridFeature.GetVanillaGridArea(containerId);
+        int postGridArea = _gridFeature.GetPostGridArea(containerId);
 
-        double eVanilla = ComputeExpectedItemCount(details.ItemCountDistribution, vanillaMaxCount);
+        double eVanilla = ComputeExpectedItemCount(baseline.VanillaCounts, vanillaGridArea);
 
         IReadOnlyList<ItemCountWeight>? countOverride = (!isCustomContainerTarget && settings.OverrideLootDistribution)
             ? family switch
@@ -175,20 +211,31 @@ public sealed class ContainerLootFeature : ILocationFeature
                 })
                 .ToArray();
         }
+        else if (baseline.VanillaCounts != null)
+        {
+            details.ItemCountDistribution = baseline.VanillaCounts
+                .Select(static c => new ItemCountDistribution
+                {
+                    Count = c.Count,
+                    RelativeProbability = c.RelativeProbability,
+                    ExtensionData = c.ExtensionData
+                })
+                .ToArray();
+        }
 
-        double ePost = ComputeExpectedItemCount(details.ItemCountDistribution, postGridMaxCount);
+        double ePost = ComputeExpectedItemCount(details.ItemCountDistribution, postGridArea);
         bool hasCustomCountOverride = settings.HasUserCustomItemCountOverride && countOverride is { Count: > 0 };
         double eCal = (hasCustomCountOverride || isCustomContainerTarget) ? eVanilla : ePost;
 
         IReadOnlyList<KeyDescriptor> catalogKeys = _keyCatalog.Keys;
         FrozenDictionary<MongoId, KeyDescriptor> catalogById = _keyCatalog.ById;
 
-        var nonKeyEntries = new List<ItemDistribution>();
-        var nativeCatalogEntries = new List<(KeyDescriptor Descriptor, double Weight)>();
+        var nonKeyEntries = new List<ItemDistribution>(baseline.VanillaItems.Length + catalogKeys.Count);
+        var nativeCatalogWeights = new Dictionary<MongoId, (KeyDescriptor Descriptor, double Weight)>();
         double wNonKey = 0.0;
         double wNativeCatalogSum = 0.0;
 
-        foreach (ItemDistribution entry in details.ItemDistribution ?? [])
+        foreach (ItemDistribution entry in baseline.VanillaItems)
         {
             double relProb = entry.RelativeProbability ?? 0f;
             bool isActiveSpawnable = double.IsFinite(relProb)
@@ -200,14 +247,27 @@ public sealed class ContainerLootFeature : ILocationFeature
             {
                 if (isActiveSpawnable)
                 {
-                    nativeCatalogEntries.Add((catDesc, relProb));
+                    if (nativeCatalogWeights.TryGetValue(catDesc.Id, out var existing))
+                    {
+                        nativeCatalogWeights[catDesc.Id] = (catDesc, existing.Weight + relProb);
+                    }
+                    else
+                    {
+                        nativeCatalogWeights[catDesc.Id] = (catDesc, relProb);
+                    }
+
                     wNativeCatalogSum += relProb;
                 }
 
                 continue;
             }
 
-            nonKeyEntries.Add(entry);
+            nonKeyEntries.Add(new ItemDistribution
+            {
+                Tpl = entry.Tpl,
+                RelativeProbability = entry.RelativeProbability,
+                ExtensionData = entry.ExtensionData
+            });
             if (isActiveSpawnable)
             {
                 wNonKey += relProb;
@@ -254,54 +314,23 @@ public sealed class ContainerLootFeature : ILocationFeature
         {
             double wi = Math.Clamp(alpha * weightResult.FinalWeights[i], 0.0, BalanceConstants.MaxEmittedPoolWeight);
             finalKeyWeights[i] = wi;
-            if (wi > BalanceConstants.MinEmittedPoolWeightEpsilon)
-            {
-                totalModKeyWeight += wi;
-            }
+            totalModKeyWeight += EmittedWeight(wi);
         }
 
-        // Preserve focused native quest-key share floors while unowned (e.g. Customs Dead Scav Unknown key 5.193%)
+        // Preserve focused native quest-key share floors while unowned (e.g. Customs Dead Scav Unknown key 5.193%),
+        // solving coupled <= 2-key floors simultaneously via O(1) catalog index lookup.
         double vanillaTotalPool = wNonKey + wNativeCatalogSum;
-        if (nativeCatalogEntries.Count is > 0 and <= BalanceConstants.NativeFocusedQuestPoolMaxCatalogKeys
+        if (nativeCatalogWeights.Count is > 0 and <= BalanceConstants.NativeFocusedQuestPoolMaxCatalogKeys
             && vanillaTotalPool > 0.0)
         {
-            var players = snapshot.ActivePlayers;
-            foreach (var (desc, nativeWeight) in nativeCatalogEntries)
-            {
-                double vanillaShare = nativeWeight / vanillaTotalPool;
-                if (desc.QuestIds.Count == 0
-                    || vanillaShare < BalanceConstants.MinNativeFocusedQuestVanillaShare
-                    || vanillaShare >= BalanceConstants.MaxNativeFocusedQuestVanillaShare)
-                {
-                    continue;
-                }
-
-                bool allOwn = !players.IsDefaultOrEmpty
-                              && players.All(p => p.EligibleOwnedKeyIds.Contains(desc.Id));
-                if (allOwn)
-                {
-                    continue;
-                }
-
-                for (int i = 0; i < keyCount; i++)
-                {
-                    if (catalogKeys[i].Id == desc.Id)
-                    {
-                        double otherPool = wNonKey + (totalModKeyWeight - finalKeyWeights[i]);
-                        double floorWeight = Math.Clamp(
-                            otherPool * (vanillaShare / (BalanceConstants.NeutralMultiplier - vanillaShare)),
-                            0.0,
-                            BalanceConstants.MaxEmittedPoolWeight);
-                        if (floorWeight > finalKeyWeights[i])
-                        {
-                            totalModKeyWeight += (floorWeight - finalKeyWeights[i]);
-                            finalKeyWeights[i] = floorWeight;
-                        }
-
-                        break;
-                    }
-                }
-            }
+            ApplyFocusedNativeQuestFloors(
+                nativeCatalogWeights,
+                vanillaTotalPool,
+                wNonKey,
+                catalogKeys,
+                snapshot,
+                finalKeyWeights,
+                ref totalModKeyWeight);
         }
 
         for (int i = 0; i < keyCount; i++)
@@ -436,39 +465,148 @@ public sealed class ContainerLootFeature : ILocationFeature
         return false;
     }
 
-    private IReadOnlySet<MongoId> GetInactiveSeasonalItems()
+    private void ApplyFocusedNativeQuestFloors(
+        Dictionary<MongoId, (KeyDescriptor Descriptor, double Weight)> nativeCatalogWeights,
+        double vanillaTotalPool,
+        double wNonKey,
+        IReadOnlyList<KeyDescriptor> catalogKeys,
+        RaidSnapshot snapshot,
+        double[] finalKeyWeights,
+        ref double totalModKeyWeight)
     {
-        if (_seasonalEventService != null)
+        FrozenDictionary<MongoId, int> indexById = GetCatalogIndexById(catalogKeys);
+        var players = snapshot.ActivePlayers;
+        Span<(int Index, double Share)> qualifying = stackalloc (int, double)[BalanceConstants.NativeFocusedQuestPoolMaxCatalogKeys];
+        int qCount = 0;
+
+        foreach (var (_, (desc, nativeWeight)) in nativeCatalogWeights)
         {
-            try
+            double vanillaShare = nativeWeight / vanillaTotalPool;
+            if (desc.QuestIds.Count == 0
+                || vanillaShare < BalanceConstants.MinNativeFocusedQuestVanillaShare
+                || vanillaShare >= BalanceConstants.MaxNativeFocusedQuestVanillaShare)
             {
-                HashSet<MongoId>? live = _seasonalEventService.GetInactiveSeasonalEventItems();
-                if (live != null)
+                continue;
+            }
+
+            bool allOwn = !players.IsDefaultOrEmpty
+                          && players.All(p => p.EligibleOwnedKeyIds.Contains(desc.Id));
+            if (allOwn || !indexById.TryGetValue(desc.Id, out int idx))
+            {
+                continue;
+            }
+
+            qualifying[qCount++] = (idx, vanillaShare);
+        }
+
+        if (qCount == 1)
+        {
+            var (idx, share) = qualifying[0];
+            double ew = EmittedWeight(finalKeyWeights[idx]);
+            double wRest = wNonKey + totalModKeyWeight - ew;
+            double floorWeight = ClampPoolWeight(wRest * (share / (BalanceConstants.NeutralMultiplier - share)));
+            if (floorWeight > finalKeyWeights[idx])
+            {
+                totalModKeyWeight = (totalModKeyWeight - ew) + EmittedWeight(floorWeight);
+                finalKeyWeights[idx] = floorWeight;
+            }
+        }
+        else if (qCount == 2)
+        {
+            var (idx1, s1) = qualifying[0];
+            var (idx2, s2) = qualifying[1];
+            double ew1 = EmittedWeight(finalKeyWeights[idx1]);
+            double ew2 = EmittedWeight(finalKeyWeights[idx2]);
+            double wRest = wNonKey + totalModKeyWeight - ew1 - ew2;
+            double denom = BalanceConstants.NeutralMultiplier - (s1 + s2);
+            if (denom <= BalanceConstants.MinEmittedPoolWeightEpsilon)
+            {
+                return;
+            }
+
+            double coupled1 = ClampPoolWeight(wRest * (s1 / denom));
+            double coupled2 = ClampPoolWeight(wRest * (s2 / denom));
+
+            if (ew1 < coupled1 && ew2 < coupled2)
+            {
+                finalKeyWeights[idx1] = coupled1;
+                finalKeyWeights[idx2] = coupled2;
+                totalModKeyWeight = (totalModKeyWeight - ew1 - ew2) + EmittedWeight(coupled1) + EmittedWeight(coupled2);
+            }
+            else
+            {
+                double single1 = ClampPoolWeight((wRest + ew2) * (s1 / (BalanceConstants.NeutralMultiplier - s1)));
+                double single2 = ClampPoolWeight((wRest + ew1) * (s2 / (BalanceConstants.NeutralMultiplier - s2)));
+                if (single1 > finalKeyWeights[idx1])
                 {
-                    return live;
+                    totalModKeyWeight = (totalModKeyWeight - ew1) + EmittedWeight(single1);
+                    finalKeyWeights[idx1] = single1;
+                }
+                else if (single2 > finalKeyWeights[idx2])
+                {
+                    totalModKeyWeight = (totalModKeyWeight - ew2) + EmittedWeight(single2);
+                    finalKeyWeights[idx2] = single2;
                 }
             }
-            catch
-            {
-                // Fall back to static seasonal item set in headless tests
-            }
         }
-
-        return FallbackInactiveSeasonalItems;
     }
 
-    private static FrozenSet<MongoId> CreateFallbackInactiveSeasonalSet()
+    private FrozenDictionary<MongoId, int> GetCatalogIndexById(IReadOnlyList<KeyDescriptor> catalogKeys)
     {
-        try
+        CatalogIndexCache? cached = Volatile.Read(ref _catalogIndexCache);
+        if (cached != null && ReferenceEquals(cached.Keys, catalogKeys))
         {
-            var svc = new SeasonalEventService(
-                null!, null!, null!, null!, null!, null!, null!, null!,
-                null!, null!, null!, null!, null!, null!, null!);
-            return svc.GetInactiveSeasonalEventItems().ToFrozenSet();
+            return cached.IndexById;
         }
-        catch
+
+        var map = new Dictionary<MongoId, int>(catalogKeys.Count);
+        for (int i = 0; i < catalogKeys.Count; i++)
+        {
+            map[catalogKeys[i].Id] = i;
+        }
+
+        FrozenDictionary<MongoId, int> frozen = map.ToFrozenDictionary();
+        Volatile.Write(ref _catalogIndexCache, new CatalogIndexCache(catalogKeys, frozen));
+        return frozen;
+    }
+
+    private static ContainerBaseline CreateBaseline(StaticLootDetails details)
+    {
+        ItemCountDistribution[]? vanillaCounts = details.ItemCountDistribution?
+            .Select(static c => new ItemCountDistribution
+            {
+                Count = c.Count,
+                RelativeProbability = c.RelativeProbability,
+                ExtensionData = c.ExtensionData
+            })
+            .ToArray();
+
+        ItemDistribution[] vanillaItems = (details.ItemDistribution ?? [])
+            .Select(static i => new ItemDistribution
+            {
+                Tpl = i.Tpl,
+                RelativeProbability = i.RelativeProbability,
+                ExtensionData = i.ExtensionData
+            })
+            .ToArray();
+
+        return new ContainerBaseline(vanillaCounts, vanillaItems);
+    }
+
+    private static double EmittedWeight(double weight) =>
+        weight > BalanceConstants.MinEmittedPoolWeightEpsilon ? weight : 0.0;
+
+    private static double ClampPoolWeight(double weight) =>
+        Math.Clamp(weight, 0.0, BalanceConstants.MaxEmittedPoolWeight);
+
+    private IReadOnlySet<MongoId> GetInactiveSeasonalItems()
+    {
+        if (_seasonalEventService == null)
         {
             return FrozenSet<MongoId>.Empty;
         }
+
+        HashSet<MongoId>? live = _seasonalEventService.GetInactiveSeasonalEventItems();
+        return live != null ? live : FrozenSet<MongoId>.Empty;
     }
 }

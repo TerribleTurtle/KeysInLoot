@@ -4,6 +4,7 @@ using DynamicKeyLoot.Features;
 using DynamicKeyLoot.Tests.Simulation;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
+using SPTarkov.Server.Core.Models.Spt.Tables;
 
 namespace DynamicKeyLoot.Tests;
 
@@ -42,13 +43,17 @@ public sealed class ContainerAndLooseSimulationTests
 
         // Total keys/100 stays 100% invariant from Level 1 to Level 60:
         // - Standard 1.0x map (Woods): exact 15.000/100 Jackets and 3.500/100 Safes
-        // - Customs (1.20x odds multiplier on alpha): 17.476/100 Jackets (> vanilla 16.03/100)
+        // - Customs (1.20x odds multiplier on alpha, E_area[N] = 1.0719 on 2x2 Jacket): 17.510/100 Jackets (> vanilla 16.03/100)
         // - Streets Drawers: exact 5.500/100 Drawers
         Assert.Equal(15.0, woodsJacketL1.ExpectedKeysPer100Containers, precision: 3);
         Assert.Equal(woodsJacketL1.ExpectedKeysPer100Containers, woodsJacketL22.ExpectedKeysPer100Containers, precision: 4);
         Assert.Equal(woodsJacketL22.ExpectedKeysPer100Containers, woodsJacketL60.ExpectedKeysPer100Containers, precision: 4);
 
-        double expectedCustomsJackets = 100.0 * (1.20 * (0.15 / 0.85)) / (1.0 + 1.20 * (0.15 / 0.85)); // 17.4757/100
+        double s0Customs = 15.0 / (100.0 * jacketL1.ExpectedTotalItemsPerContainer);
+        double rho0Customs = s0Customs / (1.0 - s0Customs);
+        double expectedCustomsJackets = 100.0 * jacketL1.ExpectedTotalItemsPerContainer
+                                        * ((1.20 * rho0Customs) / (1.0 + 1.20 * rho0Customs)); // 17.510/100
+        Assert.Equal(17.510, expectedCustomsJackets, precision: 3);
         Assert.Equal(expectedCustomsJackets, jacketL1.ExpectedKeysPer100Containers, precision: 3);
         Assert.Equal(jacketL1.ExpectedKeysPer100Containers, jacketL22.ExpectedKeysPer100Containers, precision: 4);
         Assert.Equal(jacketL22.ExpectedKeysPer100Containers, jacketL60.ExpectedKeysPer100Containers, precision: 4);
@@ -65,7 +70,12 @@ public sealed class ContainerAndLooseSimulationTests
         Assert.True(jacketL1.ExpectedApexPer100 < jacketL22.ExpectedApexPer100);
         Assert.True(jacketL22.ExpectedApexPer100 < jacketL60.ExpectedApexPer100);
 
-        // Verify analytical vs Monte Carlo agreement on 2x2 Casual Jacket (MaxCount = 2, [1: 72%, 2: 28%])
+        // Verify analytical vs Monte Carlo agreement on Customs Balanced Jacket (gp.MaxCount = 1, CellsH * CellsV = 4)
+        // and 2x2 Casual Jacket (MaxCount = 2, [1: 72%, 2: 28%]), both with DroppedByMaxCount == 0
+        var customsMc = ContainerLootSimulator.RunMonteCarlo(ctx, "bigmap", BalanceConstants.StandardJacketTemplateId, trials: 20_000, seed: 2026);
+        Assert.Equal(0, customsMc.DroppedByMaxCount);
+        Assert.InRange(Math.Abs(jacketL60.ExpectedKeysPer100Containers - customsMc.SimulatedKeysPer100Containers), 0.0, 1.5);
+
         var casualCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Casual");
         var casualAnalytical = ContainerLootSimulator.ComputeAnalyticalMetrics(casualCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
         var casualMc = ContainerLootSimulator.RunMonteCarlo(casualCtx, "woods", BalanceConstants.StandardJacketTemplateId, trials: 20_000, seed: 1337);
@@ -83,6 +93,7 @@ public sealed class ContainerAndLooseSimulationTests
         var withoutHome = await ContainerLootSimulator.ExecuteModInMemoryAsync(
             snapshot, "Balanced", cfg => cfg.EnableHomeMapBoost = false);
 
+        int safesChecked = 0;
         foreach (var (folder, _) in ContainerLootSimulator.PlayableMaps)
         {
             MongoId jid = folder == "labyrinth"
@@ -95,15 +106,97 @@ public sealed class ContainerAndLooseSimulationTests
             {
                 Assert.Equal(mOff.ExpectedKeysPer100Containers, mOn.ExpectedKeysPer100Containers, precision: 4);
             }
+
+            foreach (MongoId safeId in new[] { BalanceConstants.StandardSafeTemplateId, BalanceConstants.TerragroupSafeTemplateId })
+            {
+                var safeOn = ContainerLootSimulator.ComputeAnalyticalMetrics(withHome, folder, "Safe", safeId);
+                var safeOff = ContainerLootSimulator.ComputeAnalyticalMetrics(withoutHome, folder, "Safe", safeId);
+                if (safeOn.ExistsOnMap)
+                {
+                    safesChecked++;
+                    Assert.Equal(safeOff.ExpectedKeysPer100Containers, safeOn.ExpectedKeysPer100Containers, precision: 4);
+                }
+            }
         }
 
-        // Simulate a 5x "Lots of Loot" companion mod inflating non-key item weights before raid evaluation
-        Location woods = withHome.Environment.LocationTable.Woods!;
-        woods.StaticLoot!.AddTransformer(sl =>
+        Assert.True(safesChecked > 0);
+
+        // Positive HomeMapAffinity skew: non-entry Customs home-map keys genuinely gain 1.60x relative odds vs off-map keys
+        var customsHomeOnPool = withHome.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
+        var customsHomeOffPool = withoutHome.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
+
+        double SumSubset(IEnumerable<ItemDistribution> pool, Func<KeyDescriptor, bool> predicate) =>
+            pool.Where(d => withHome.KeyCatalog.ById.TryGetValue(d.Tpl, out var kd) && predicate(kd))
+                .Sum(d => (double)(d.RelativeProbability ?? 0f));
+
+        double customsHomeOn = SumSubset(customsHomeOnPool, static k => !k.IsMapEntryKey && k.HomeMaps.Contains("bigmap"));
+        double customsOffOn = SumSubset(customsHomeOnPool, static k => !k.IsMapEntryKey && !k.HomeMaps.Contains("bigmap"));
+        double customsHomeOff = SumSubset(customsHomeOffPool, static k => !k.IsMapEntryKey && k.HomeMaps.Contains("bigmap"));
+        double customsOffOff = SumSubset(customsHomeOffPool, static k => !k.IsMapEntryKey && !k.HomeMaps.Contains("bigmap"));
+        Assert.True(customsHomeOn > customsHomeOff, "Expected Customs home-map keys to gain pool share when EnableHomeMapBoost is true.");
+        Assert.Equal(1.60, (customsHomeOn / customsOffOn) / (customsHomeOff / customsOffOff), precision: 4);
+
+        // isMapEntryKey (e.g. TerraGroup Labs access keycard) remains 1.0x global even on Laboratory
+        KeyDescriptor entryCard = withHome.KeyCatalog.Keys.First(static k => k.IsMapEntryKey);
+        var labsOnPool = withHome.Environment.LocationTable.Laboratory!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
+        var labsOffPool = withoutHome.Environment.LocationTable.Laboratory!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
+        double entryOn = labsOnPool.First(d => d.Tpl == entryCard.Id).RelativeProbability!.Value;
+        double entryOff = labsOffPool.First(d => d.Tpl == entryCard.Id).RelativeProbability!.Value;
+        double offMapLabsOn = SumSubset(labsOnPool, static k => !k.IsMapEntryKey && !k.HomeMaps.Contains("laboratory"));
+        double offMapLabsOff = SumSubset(labsOffPool, static k => !k.IsMapEntryKey && !k.HomeMaps.Contains("laboratory"));
+        Assert.Equal(1.0, (entryOn / offMapLabsOn) / (entryOff / offMapLabsOff), precision: 4);
+
+        // HomeMapAffinity skew is unclipped by MaxCombinedKeyMultiplier
+        var unclippedCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            cfg =>
+            {
+                cfg.EnableHomeMapBoost = true;
+                cfg.HomeMapBoostMultiplier = 5.0;
+                cfg.MaxCombinedKeyMultiplier = 2.0;
+            });
+        var unclippedCustomsPool = unclippedCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
+        double unclippedHome = SumSubset(unclippedCustomsPool, static k => !k.IsMapEntryKey && k.HomeMaps.Contains("bigmap"));
+        double unclippedOff = SumSubset(unclippedCustomsPool, static k => !k.IsMapEntryKey && !k.HomeMaps.Contains("bigmap"));
+        Assert.Equal(5.0, (unclippedHome / unclippedOff) / (customsHomeOff / customsOffOff), precision: 4);
+
+        // Simulate a real 5x "Lots of Loot" companion mod registering an upstream LazyLoad AddTransformer BEFORE ContainerLootFeature
+        var env5xLazy = snapshot.CreateFreshEnvironment();
+        Location origWoods = withHome.Environment.LocationTable.Woods!;
+        Location woods5x = env5xLazy.LocationTable.Woods!;
+        int upstreamTransformerRuns = 0;
+        woods5x.StaticLoot!.AddTransformer(sl =>
         {
-            // Wait: transformers run in registration order; let's test scaling raw container weights BEFORE ContainerLootFeature!
+            upstreamTransformerRuns++;
+            StaticLootDetails jacket = sl![BalanceConstants.StandardJacketTemplateId];
+            jacket.ItemDistribution = jacket.ItemDistribution!
+                .Select(d => withHome.KeyCatalog.ById.ContainsKey(d.Tpl)
+                    ? d
+                    : new ItemDistribution
+                    {
+                        Tpl = d.Tpl,
+                        RelativeProbability = (d.RelativeProbability ?? 0f) * 5.0f
+                    })
+                .ToArray();
             return sl;
         });
+        withHome.ContainerLootFeature.Register("woods", woods5x, "woods");
+        typeof(LocationTable).GetProperty(nameof(LocationTable.Woods))!.SetValue(withHome.Environment.LocationTable, woods5x);
+        try
+        {
+            var lazy5xMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(
+                withHome,
+                "woods",
+                "Jacket",
+                BalanceConstants.StandardJacketTemplateId);
+            Assert.Equal(1, upstreamTransformerRuns);
+            Assert.Equal(15.0, lazy5xMetrics.ExpectedKeysPer100Containers, precision: 3);
+        }
+        finally
+        {
+            typeof(LocationTable).GetProperty(nameof(LocationTable.Woods))!.SetValue(withHome.Environment.LocationTable, origWoods);
+        }
 
         var env5x = snapshot.CreateFreshEnvironment();
         var rawDetails = env5x.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId];
@@ -169,6 +262,47 @@ public sealed class ContainerAndLooseSimulationTests
         Assert.DoesNotContain(balJacketPool, d => apexKeycardIds.Contains(d.Tpl));
         Assert.Contains(balSafePool, d => apexKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
         Assert.Contains(casJacketPool, d => apexKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
+
+        // Hardcore also strictly gates Apex Keycards to 0 across all non-Safe families while allowing them in Safes
+        var hcBigmapLoot = hardcore.Environment.LocationTable.Bigmap!.StaticLoot!.Value!;
+        foreach (MongoId nonSafeId in new[]
+                 {
+                     BalanceConstants.StandardJacketTemplateId,
+                     BalanceConstants.StandardDuffleBagTemplateId,
+                     BalanceConstants.StandardDeadScavTemplateId,
+                     BalanceConstants.FilingCabinetDrawerTemplateId
+                 })
+        {
+            Assert.DoesNotContain(hcBigmapLoot[nonSafeId].ItemDistribution!, d => apexKeycardIds.Contains(d.Tpl));
+        }
+
+        Assert.Contains(
+            hcBigmapLoot[BalanceConstants.StandardSafeTemplateId].ItemDistribution!,
+            d => apexKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
+
+        // All 9 target container templates across 5 families exist in the 13-map fixture and receive calibrated keys
+        Assert.Equal(9, BalanceConstants.TargetContainersByTemplateId.Count);
+        foreach (var (cid, family) in BalanceConstants.TargetContainersByTemplateId)
+        {
+            bool foundOnAnyMap = false;
+            foreach (var (folder, _) in ContainerLootSimulator.PlayableMaps)
+            {
+                var metrics = ContainerLootSimulator.ComputeAnalyticalMetrics(balanced, folder, family.ToString(), cid);
+                if (!metrics.ExistsOnMap)
+                {
+                    continue;
+                }
+
+                foundOnAnyMap = true;
+                Assert.True(metrics.ExpectedKeysPer100Containers > 0.0, $"Expected calibrated keys on {folder} for {family} ({cid}).");
+                if (family == ContainerFamily.Safe)
+                {
+                    Assert.Equal(0.0, metrics.ExpectedCommonPer100);
+                }
+            }
+
+            Assert.True(foundOnAnyMap, $"Target container template {cid} ({family}) was not found on any playable map.");
+        }
 
         // 3. Customs Dead Scav native Unknown key (593962ca86f774068014d9af) >= 5.19% share floor while unowned, released once owned!
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
@@ -327,5 +461,456 @@ public sealed class ContainerAndLooseSimulationTests
             streetsStats.ContainerStats[BalanceConstants.FilingCabinetDrawerTemplateId].RandomKeysPer100SpawnedContainers,
             3.5,
             8.0);
+        Assert.DoesNotContain(harness.GeneratorLogEntries, static e => e.Level == "Error");
+        Assert.DoesNotContain(
+            harness.GeneratorLogEntries,
+            static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ContainerLootFeature_CachedStaticLootDetails_ShouldRemainIdempotentAcrossChangingSnapshotsAndCustomCounts()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+
+        // 1. Cached StaticLootDetails across Raid 1 (unowned) -> Raid 2 (owned) -> Raid 3 (unowned) preserves 5.193% Unknown key floor
+        bool ownsUnknown = false;
+        Func<string, RaidSnapshot> unkSnapshotFactory = mapId => new RaidSnapshot(
+            mapId,
+            5,
+            [new PlayerRaidState(5, FrozenSet<MongoId>.Empty, ownsUnknown ? FrozenSet.Create(unknownKeyId) : FrozenSet<MongoId>.Empty)]);
+
+        var cachedUnkCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            snapshotFactory: unkSnapshotFactory,
+            cacheStaticLoot: true);
+        var uncachedUnkCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            snapshotFactory: unkSnapshotFactory,
+            cacheStaticLoot: false);
+
+        ownsUnknown = false;
+        StaticLootDetails raid1CachedDs = cachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+        StaticLootDetails raid1FreshDs = uncachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+        double ShareOf(StaticLootDetails d, MongoId tpl) =>
+            d.ItemDistribution!.Where(x => x.Tpl == tpl).Sum(x => (double)(x.RelativeProbability ?? 0f))
+            / d.ItemDistribution!.Sum(x => (double)(x.RelativeProbability ?? 0f));
+
+        double raid1Share = ShareOf(raid1CachedDs, unknownKeyId);
+        Assert.True(raid1Share >= 0.0519, $"Raid 1 unowned Unknown key share should be >= 5.19%, got {raid1Share:P3}");
+        Assert.Equal(ShareOf(raid1FreshDs, unknownKeyId), raid1Share, precision: 9);
+
+        ownsUnknown = true;
+        StaticLootDetails raid2CachedDs = cachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+        StaticLootDetails raid2FreshDs = uncachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+        Assert.Same(raid1CachedDs, raid2CachedDs);
+        double raid2Share = ShareOf(raid2CachedDs, unknownKeyId);
+        Assert.True(raid2Share < 0.003, $"Raid 2 owned Unknown key floor should release, got {raid2Share:P3}");
+        Assert.Equal(ShareOf(raid2FreshDs, unknownKeyId), raid2Share, precision: 9);
+
+        ownsUnknown = false;
+        StaticLootDetails raid3CachedDs = cachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+        StaticLootDetails raid3FreshDs = uncachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+        Assert.Same(raid1CachedDs, raid3CachedDs);
+        double raid3Share = ShareOf(raid3CachedDs, unknownKeyId);
+        Assert.True(raid3Share >= 0.0519, $"Raid 3 unowned Unknown key share floor must recover on cached StaticLootDetails, got {raid3Share:P3}");
+        Assert.Equal(ShareOf(raid3FreshDs, unknownKeyId), raid3Share, precision: 9);
+
+        // 2. Cached StaticLootDetails with custom DuffleBagsItemCounts (HasUserCustomItemCountOverride == true) across L1 -> L42 -> L1
+        int level = 1;
+        Action<DynamicKeyLootConfig> customDuffleCfg = cfg =>
+        {
+            cfg.Custom = new CustomPresetConfig
+            {
+                OverrideLootDistribution = true,
+                DuffleBagsItemCounts =
+                [
+                    new ItemCountWeight(6, 100f)
+                ]
+            };
+        };
+        Func<string, RaidSnapshot> levelSnapshotFactory = mapId => new RaidSnapshot(
+            mapId,
+            level,
+            [new PlayerRaidState(level, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]);
+
+        var cachedCustomCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Custom",
+            customDuffleCfg,
+            levelSnapshotFactory,
+            cacheStaticLoot: true);
+        var uncachedCustomCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Custom",
+            customDuffleCfg,
+            levelSnapshotFactory,
+            cacheStaticLoot: false);
+
+        level = 1;
+        var cachedDuffleL1Raid1 = ContainerLootSimulator.ComputeAnalyticalMetrics(cachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
+        var freshDuffleL1Raid1 = ContainerLootSimulator.ComputeAnalyticalMetrics(uncachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
+        Assert.Equal(freshDuffleL1Raid1.ExpectedKeysPer100Containers, cachedDuffleL1Raid1.ExpectedKeysPer100Containers, precision: 6);
+        Assert.Equal(freshDuffleL1Raid1.ExpectedApexPer100, cachedDuffleL1Raid1.ExpectedApexPer100, precision: 6);
+
+        level = 42;
+        var cachedDuffleL42Raid2 = ContainerLootSimulator.ComputeAnalyticalMetrics(cachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
+        var freshDuffleL42Raid2 = ContainerLootSimulator.ComputeAnalyticalMetrics(uncachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
+        Assert.True(cachedDuffleL42Raid2.ExpectedApexPer100 > cachedDuffleL1Raid1.ExpectedApexPer100);
+        Assert.Equal(freshDuffleL42Raid2.ExpectedKeysPer100Containers, cachedDuffleL42Raid2.ExpectedKeysPer100Containers, precision: 6);
+        Assert.Equal(freshDuffleL42Raid2.ExpectedApexPer100, cachedDuffleL42Raid2.ExpectedApexPer100, precision: 6);
+
+        level = 1;
+        var cachedDuffleL1Raid3 = ContainerLootSimulator.ComputeAnalyticalMetrics(cachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
+        Assert.Equal(freshDuffleL1Raid1.ExpectedKeysPer100Containers, cachedDuffleL1Raid3.ExpectedKeysPer100Containers, precision: 6);
+        Assert.Equal(freshDuffleL1Raid1.ExpectedApexPer100, cachedDuffleL1Raid3.ExpectedApexPer100, precision: 6);
+    }
+
+    [Fact]
+    public async Task ContainerLootFeature_CoupledTwoKeyNativeQuestFloors_ContainerMultipliers_CustomTargets_And38ItemSeasonalParity()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
+
+        // 1. Coupled 2-key native quest floor: 2 quest keys with 6.0% and 4.0% vanilla shares in a <= 2-key pool
+        var questKeys = ctx.KeyCatalog.Keys.Where(static k => k.QuestIds.Count > 0 && k.Rarity == KeyRarity.Common).Take(2).ToArray();
+        Assert.Equal(2, questKeys.Length);
+        MongoId q1 = questKeys[0].Id;
+        MongoId q2 = questKeys[1].Id;
+        MongoId nonKeyTpl = BalanceConstants.RoubleTemplateId;
+
+        var coupledDetails = new StaticLootDetails
+        {
+            ItemCountDistribution = [new ItemCountDistribution { Count = 1, RelativeProbability = 100f }],
+            ItemDistribution =
+            [
+                new ItemDistribution { Tpl = nonKeyTpl, RelativeProbability = 900f },
+                new ItemDistribution { Tpl = q1, RelativeProbability = 60f }, // 6.0% vanilla share
+                new ItemDistribution { Tpl = q2, RelativeProbability = 40f }  // 4.0% vanilla share
+            ]
+        };
+
+        var unownedSnap = new RaidSnapshot("woods", 10, [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]);
+        ctx.ContainerLootFeature.ApplyContainerCalibration(
+            "woods",
+            BalanceConstants.StandardDeadScavTemplateId,
+            ContainerFamily.DeadScav,
+            coupledDetails,
+            FrozenSet<MongoId>.Empty,
+            unownedSnap,
+            ctx.ConfigProvider.Settings);
+
+        double totalCoupled = coupledDetails.ItemDistribution!.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+        double q1Share = coupledDetails.ItemDistribution!.First(d => d.Tpl == q1).RelativeProbability!.Value / totalCoupled;
+        double q2Share = coupledDetails.ItemDistribution!.First(d => d.Tpl == q2).RelativeProbability!.Value / totalCoupled;
+        Assert.True(q1Share >= 0.06 - 1e-6, $"Expected coupled quest key #1 share >= 6.0%, got {q1Share:P4}");
+        Assert.True(q2Share >= 0.04 - 1e-6, $"Expected coupled quest key #2 share >= 4.0%, got {q2Share:P4}");
+
+        // When key #1 is owned by all players and key #2 remains unowned on the SAME cached StaticLootDetails,
+        // key #1's floor releases while key #2 preserves its >= 4.0% floor!
+        var q1OwnedSnap = new RaidSnapshot("woods", 10, [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, FrozenSet.Create(q1))]);
+        ctx.ContainerLootFeature.ApplyContainerCalibration(
+            "woods",
+            BalanceConstants.StandardDeadScavTemplateId,
+            ContainerFamily.DeadScav,
+            coupledDetails,
+            FrozenSet<MongoId>.Empty,
+            q1OwnedSnap,
+            ctx.ConfigProvider.Settings);
+
+        double totalPartialOwned = coupledDetails.ItemDistribution!.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+        double q1OwnedShare = coupledDetails.ItemDistribution!.First(d => d.Tpl == q1).RelativeProbability!.Value / totalPartialOwned;
+        double q2StillUnownedShare = coupledDetails.ItemDistribution!.First(d => d.Tpl == q2).RelativeProbability!.Value / totalPartialOwned;
+        Assert.True(q1OwnedShare < 0.01, $"Expected owned quest key #1 floor to release, got {q1OwnedShare:P4}");
+        Assert.True(q2StillUnownedShare >= 0.04 - 1e-6, $"Expected unowned quest key #2 share >= 4.0%, got {q2StillUnownedShare:P4}");
+
+        // Active-set mixed bound: when key #1 is actively quest-boosted above its coupled floor while key #2 is unowned without active quest,
+        // key #2 must still satisfy its >= 4.0% share floor against the enlarged denominator!
+        MongoId q1QuestId = questKeys[0].QuestIds.First();
+        var q1BoostedSnap = new RaidSnapshot("woods", 10, [new PlayerRaidState(10, FrozenSet.Create(q1QuestId), FrozenSet<MongoId>.Empty)]);
+        var highTargetCfg = ConfigLoader.Resolve(new DynamicKeyLootConfig
+        {
+            Preset = "Casual",
+            QuestKeyBoostMultiplier = 15.0,
+            SpawnWeightMultiplier = 4.0
+        });
+        ctx.ContainerLootFeature.ApplyContainerCalibration(
+            "woods",
+            BalanceConstants.StandardDeadScavTemplateId,
+            ContainerFamily.DeadScav,
+            coupledDetails,
+            FrozenSet<MongoId>.Empty,
+            q1BoostedSnap,
+            highTargetCfg);
+
+        double totalBoosted = coupledDetails.ItemDistribution!.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+        double q1BoostedShare = coupledDetails.ItemDistribution!.First(d => d.Tpl == q1).RelativeProbability!.Value / totalBoosted;
+        double q2ProtectedShare = coupledDetails.ItemDistribution!.First(d => d.Tpl == q2).RelativeProbability!.Value / totalBoosted;
+        Assert.True(q1BoostedShare >= 0.06 - 1e-6);
+        Assert.True(q2ProtectedShare >= 0.04 - 1e-6, $"Expected key #2 share >= 4.0% even when key #1 exceeds coupled floor, got {q2ProtectedShare:P4}");
+
+        // 2. containerMultipliers & customContainerTargets (E_vanilla[N] calibration without grid resizing or containerMultipliers interference)
+        MongoId customTellerId = BalanceConstants.ExcludedCashOnlyTellerSafeBankId;
+        var multAndCustomCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Custom",
+            cfg =>
+            {
+                cfg.ContainerMultipliers = new Dictionary<string, double>
+                {
+                    ["jacket"] = 2.0,
+                    ["safe"] = 0.0
+                };
+                cfg.Custom = new CustomPresetConfig
+                {
+                    OverrideLootDistribution = true,
+                    MinCellsH = 3,
+                    MinCellsV = 3,
+                    CustomContainerTargets = new Dictionary<string, double>
+                    {
+                        [customTellerId.ToString()] = 8.0
+                    }
+                };
+            });
+
+        var doubledWoodsJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(multAndCustomCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var zeroedWoodsSafe = ContainerLootSimulator.ComputeAnalyticalMetrics(multAndCustomCtx, "woods", "Safe", BalanceConstants.StandardSafeTemplateId);
+        var customStreetsTarget = ContainerLootSimulator.ComputeAnalyticalMetrics(multAndCustomCtx, "tarkovstreets", "CustomTeller", customTellerId);
+        Assert.Equal(30.0, doubledWoodsJacket.ExpectedKeysPer100Containers, precision: 3);
+        Assert.Equal(0.0, zeroedWoodsSafe.ExpectedKeysPer100Containers, precision: 6);
+        Assert.Equal(8.0, customStreetsTarget.ExpectedKeysPer100Containers, precision: 2);
+
+        // 3. 38-item SeasonalEventService parity: huge inactive seasonal ornament weight in pool is excluded from wNonKey
+        var seasonalSvc = ContainerLootSimulator.CreateTestSeasonalEventService();
+        HashSet<MongoId> inactiveSeasonal = seasonalSvc.GetInactiveSeasonalEventItems();
+        Assert.Equal(38, inactiveSeasonal.Count);
+        MongoId ornamentId = inactiveSeasonal.First();
+
+        var seasonalCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
+        Location seasonalWoods = seasonalCtx.Environment.LocationTable.Woods!;
+        var envWithOrnament = snapshot.CreateFreshEnvironment();
+        Location rawWoods = envWithOrnament.LocationTable.Woods!;
+        rawWoods.StaticLoot!.AddTransformer(sl =>
+        {
+            StaticLootDetails j = sl![BalanceConstants.StandardJacketTemplateId];
+            j.ItemDistribution =
+            [
+                .. j.ItemDistribution!,
+                new ItemDistribution { Tpl = ornamentId, RelativeProbability = 50_000f }
+            ];
+            return sl;
+        });
+        seasonalCtx.ContainerLootFeature.Register("woods", rawWoods, "woods");
+        typeof(LocationTable).GetProperty(nameof(LocationTable.Woods))!.SetValue(seasonalCtx.Environment.LocationTable, rawWoods);
+
+        var seasonalJacketMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(
+            seasonalCtx,
+            "woods",
+            "Jacket",
+            BalanceConstants.StandardJacketTemplateId);
+        Assert.Equal(15.0, seasonalJacketMetrics.ExpectedKeysPer100Containers, precision: 3);
+        typeof(LocationTable).GetProperty(nameof(LocationTable.Woods))!.SetValue(seasonalCtx.Environment.LocationTable, seasonalWoods);
+    }
+
+    [Fact]
+    public async Task LooseLootFeature_CachedLooseLoot_ShouldOmitZeroProbPureKeySpots_RestoreAcrossSnapshots_AndPreserveIsAlwaysSpawn()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        int partyLevel = 22;
+        bool ownAllKeys = true;
+        FrozenSet<MongoId> allKeyIds = FrozenSet<MongoId>.Empty;
+
+        Action<DynamicKeyLootConfig> zeroOwnedCfg = cfg =>
+        {
+            cfg.EnableOwnedKeyDampening = true;
+            cfg.OwnedKeyMultiplier = 0.0;
+            cfg.ExemptJackpotKeysFromDampening = false;
+        };
+
+        Func<string, RaidSnapshot> dynamicSnapshot = mapId => new RaidSnapshot(
+            mapId,
+            partyLevel,
+            [new PlayerRaidState(partyLevel, FrozenSet<MongoId>.Empty, ownAllKeys ? allKeyIds : FrozenSet<MongoId>.Empty)]);
+
+        var cachedCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            zeroOwnedCfg,
+            dynamicSnapshot,
+            cacheLooseLoot: true);
+        allKeyIds = cachedCtx.KeyCatalog.Keys.Select(static k => k.Id).ToFrozenSet();
+
+        // Inject a synthetic IsAlwaysSpawn == true Pure Key spot with Probability = 0.25 (< 1.0) into a cached LooseLoot instance
+        KeyDescriptor sampleKey = cachedCtx.KeyCatalog.Keys[0];
+        var alwaysSpawnLowProbSpot = new Spawnpoint
+        {
+            LocationId = "synthetic_always_spawn_pure_key",
+            Probability = 0.25,
+            Template = new SpawnpointTemplate
+            {
+                Id = "synthetic_always_tpl",
+                IsAlwaysSpawn = true,
+                Items =
+                [
+                    new SptLootItem
+                    {
+                        Id = new MongoId("670000000000000000000001"),
+                        Template = sampleKey.Id,
+                        ComposedKey = "ck_always_key"
+                    }
+                ]
+            },
+            ItemDistribution =
+            [
+                new LooseLootItemDistribution
+                {
+                    ComposedKey = new ComposedKey { Key = "ck_always_key" },
+                    RelativeProbability = 5.0
+                }
+            ]
+        };
+
+        var vanillaEnv = snapshot.CreateFreshEnvironment(cacheLooseLoot: false);
+        var baseShorelineLoose = vanillaEnv.LocationTable.Shoreline!.LooseLoot!.Value!;
+        var combinedSpawnpoints = baseShorelineLoose.Spawnpoints!.Concat([alwaysSpawnLowProbSpot]).ToList();
+        var cachedLooseInstance = new LooseLoot { Spawnpoints = combinedSpawnpoints };
+
+        bool IsPureDampenableCatalogKeySpot(Spawnpoint sp)
+        {
+            if (sp.Template?.Items == null || sp.ItemDistribution == null)
+            {
+                return false;
+            }
+
+            var rootByCk = sp.Template.Items
+                .Where(static it => string.IsNullOrEmpty(it.ParentId))
+                .ToDictionary(static it => !string.IsNullOrEmpty(it.ComposedKey) ? it.ComposedKey : it.Id.ToString(), static it => it.Template);
+            bool anyKey = false;
+            foreach (var d in sp.ItemDistribution)
+            {
+                if (!string.IsNullOrEmpty(d.ComposedKey?.Key) && rootByCk.TryGetValue(d.ComposedKey.Key, out var tpl))
+                {
+                    if (!cachedCtx.KeyCatalog.ById.TryGetValue(tpl, out KeyDescriptor? kd) || kd.MaxUses == 1)
+                    {
+                        return false;
+                    }
+
+                    anyKey = true;
+                }
+            }
+
+            return anyKey;
+        }
+
+        int totalPureNonGuaranteedBaseline = combinedSpawnpoints.Count(sp =>
+            IsPureDampenableCatalogKeySpot(sp) && sp.Template!.IsAlwaysSpawn != true && (sp.Probability ?? 0.0) < 1.0);
+        Assert.True(totalPureNonGuaranteedBaseline > 5);
+
+        // Raid 1: All 217 keys owned -> non-guaranteed Pure Key spots with post-rule Probability <= 0.0 are omitted,
+        // single-use (MaxUses == 1) spots stay positive, and IsAlwaysSpawn == true (Probability = 0.25) is preserved with restored RelativeProbability == 5.0!
+        ownAllKeys = true;
+        partyLevel = 22;
+        cachedCtx.LooseLootFeature.TransformLooseLoot(cachedLooseInstance, dynamicSnapshot("shoreline"), cachedCtx.ConfigProvider.Settings);
+
+        Spawnpoint[] raid1Retained = cachedLooseInstance.Spawnpoints!.ToArray();
+        Assert.True(raid1Retained.Length < combinedSpawnpoints.Count);
+        Assert.Equal(combinedSpawnpoints.Count - totalPureNonGuaranteedBaseline, raid1Retained.Length);
+        Assert.DoesNotContain(raid1Retained, static sp => sp.Template?.IsAlwaysSpawn != true && (sp.Probability ?? 0.0) <= 0.0);
+        Assert.Contains(raid1Retained, sp => ReferenceEquals(sp, alwaysSpawnLowProbSpot));
+        Assert.Equal(0.25, alwaysSpawnLowProbSpot.Probability!.Value, precision: 9);
+        Assert.Equal(5.0, alwaysSpawnLowProbSpot.ItemDistribution!.Single().RelativeProbability!.Value, precision: 9);
+
+        // Defense-in-depth: omitted Pure Key spawnpoint instances also restored BaseRelProbByComposedKey (> 0)
+        Spawnpoint omittedPureSpot = combinedSpawnpoints.First(sp =>
+            IsPureDampenableCatalogKeySpot(sp) && sp.Template!.IsAlwaysSpawn != true && (sp.Probability ?? 0.0) < 1.0);
+        Assert.DoesNotContain(raid1Retained, sp => ReferenceEquals(sp, omittedPureSpot));
+        Assert.True(omittedPureSpot.ItemDistribution!.Sum(static d => d.RelativeProbability ?? 0.0) > 0.0);
+
+        // Raid 2: Unowned keys at Level 1 on the SAME cached LooseLoot instance -> all omitted Pure Key spots return!
+        ownAllKeys = false;
+        partyLevel = 1;
+        cachedCtx.LooseLootFeature.TransformLooseLoot(cachedLooseInstance, dynamicSnapshot("shoreline"), cachedCtx.ConfigProvider.Settings);
+        Spawnpoint[] raid2Retained = cachedLooseInstance.Spawnpoints!.ToArray();
+        Assert.Equal(combinedSpawnpoints.Count, raid2Retained.Length);
+
+        var freshL1Ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            zeroOwnedCfg,
+            dynamicSnapshot,
+            cacheLooseLoot: false);
+        Spawnpoint[] freshL1Shoreline = freshL1Ctx.Environment.LocationTable.Shoreline!.LooseLoot!.Value!.Spawnpoints!.ToArray();
+        for (int i = 0; i < freshL1Shoreline.Length; i++)
+        {
+            Assert.Equal(freshL1Shoreline[i].Probability!.Value, raid2Retained[i].Probability!.Value, precision: 9);
+            Assert.Equal(
+                freshL1Shoreline[i].ItemDistribution!.Sum(static d => d.RelativeProbability ?? 0.0),
+                raid2Retained[i].ItemDistribution!.Sum(static d => d.RelativeProbability ?? 0.0),
+                precision: 9);
+        }
+
+        // Raid 3: Unowned keys at Level 42 on the SAME cached LooseLoot instance -> matches fresh L42 environment!
+        partyLevel = 42;
+        cachedCtx.LooseLootFeature.TransformLooseLoot(cachedLooseInstance, dynamicSnapshot("shoreline"), cachedCtx.ConfigProvider.Settings);
+        Spawnpoint[] raid3Retained = cachedLooseInstance.Spawnpoints!.ToArray();
+        Spawnpoint[] freshL42Shoreline = freshL1Ctx.Environment.LocationTable.Shoreline!.LooseLoot!.Value!.Spawnpoints!.ToArray();
+        for (int i = 0; i < freshL42Shoreline.Length; i++)
+        {
+            Assert.Equal(freshL42Shoreline[i].Probability!.Value, raid3Retained[i].Probability!.Value, precision: 9);
+            Assert.Equal(
+                freshL42Shoreline[i].ItemDistribution!.Sum(static d => d.RelativeProbability ?? 0.0),
+                raid3Retained[i].ItemDistribution!.Sum(static d => d.RelativeProbability ?? 0.0),
+                precision: 9);
+        }
+    }
+
+    [Fact]
+    public async Task LiveSptData_OwnedKeyMultiplierZero_WholeRaidLocationLootGenerator_ShouldProduceZeroWarningsAndRestoreOnNextRaid()
+    {
+        string? sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH");
+        if (string.IsNullOrWhiteSpace(sptDataPath) || !Directory.Exists(sptDataPath))
+        {
+            return;
+        }
+
+        bool ownAllKeys = true;
+        FrozenSet<MongoId> allCatalogIds = FrozenSet<MongoId>.Empty;
+        var harness = await RealSptRaidEngineHarness.CreateAsync(
+            sptDataPath,
+            "Balanced",
+            cfg =>
+            {
+                cfg.EnableOwnedKeyDampening = true;
+                cfg.OwnedKeyMultiplier = 0.0;
+                cfg.ExemptJackpotKeysFromDampening = false;
+            },
+            mapId => new RaidSnapshot(
+                mapId,
+                35,
+                [new PlayerRaidState(35, FrozenSet<MongoId>.Empty, ownAllKeys ? allCatalogIds : FrozenSet<MongoId>.Empty)]),
+            cacheStaticLoot: true);
+
+        allCatalogIds = harness.KeyCatalog.Keys.Select(static k => k.Id).ToFrozenSet();
+        MongoId[] tracked = [BalanceConstants.StandardJacketTemplateId, BalanceConstants.StandardDeadScavTemplateId];
+
+        // 1. High looseLootMultiplier maps (Factory 3.5x, Shoreline 3.7x, Ground Zero 2.8x, Customs) while all 217 keys are 0.0 ->
+        //    strictly ZERO Warnings and ZERO Errors (zero DrawAndRemove "Unable to find item with composed key" NaN warnings)
+        foreach (string map in new[] { "factory4_day", "shoreline", "sandbox", "bigmap" })
+        {
+            _ = harness.SimulateWholeRaids(map, raidCount: 5, tracked);
+        }
+
+        Assert.DoesNotContain(harness.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
+
+        // 2. Flip RaidSnapshot to unowned keys on the SAME harness (with cached StaticLootDetails) -> loose & container keys recover cleanly!
+        harness.ClearGeneratorLogs();
+        ownAllKeys = false;
+        var recoveredShoreline = harness.SimulateWholeRaids("shoreline", raidCount: 10, tracked);
+        Assert.True(recoveredShoreline.AvgLooseCatalogKeysPerRaid > 0.5);
+        var recoveredCustoms = harness.SimulateWholeRaids("bigmap", raidCount: 10, tracked);
+        Assert.True(recoveredCustoms.ContainerStats[BalanceConstants.StandardDeadScavTemplateId].RandomKeysPer100SpawnedContainers > 5.0);
+        Assert.DoesNotContain(harness.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
     }
 }

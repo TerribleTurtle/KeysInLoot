@@ -9,13 +9,13 @@ using SPTarkov.Server.Core.Models.Spt.Tables;
 namespace DynamicKeyLoot.Features;
 
 /// <summary>
-/// Snapshots vanilla container <c>MaxCount</c> limits at startup and—only when
+/// Snapshots vanilla container grid areas (<c>CellsH * CellsV</c>) at startup and—only when
 /// <c>overrideLootDistribution</c> is enabled—updates Jacket, Duffle Bag, and Dead Scav grids/caps
 /// (<c>ADR-01</c>, <c>REQ-06</c>).
 /// <para>
 /// Across all 3 built-in presets, <c>2x2</c> Jacket grids remain 100% untouched (<c>Hardcore</c> &amp;
 /// <c>Balanced</c> leave counts/grids completely vanilla; <c>Casual</c> raises Jacket <c>MaxCount</c> to <c>2</c>
-/// on the untouched <c>2x2</c> grid so its 28% 2-item roll can spawn a second item). Filing Cabinet Drawers,
+/// on the untouched <c>2x2</c> grid for EFT client UX). Filing Cabinet Drawers,
 /// Safes, and <c>customContainerTargets</c> are never grid-modified.
 /// </para>
 /// </summary>
@@ -26,8 +26,6 @@ public sealed class ContainerGridFeature : IStartupFeature
     private readonly TemplateTable _templateTable;
     private readonly ISptLogger<ContainerGridFeature> _logger;
 
-    private FrozenDictionary<MongoId, int> _vanillaMaxCounts = FrozenDictionary<MongoId, int>.Empty;
-    private FrozenDictionary<MongoId, int> _postGridMaxCounts = FrozenDictionary<MongoId, int>.Empty;
     private FrozenDictionary<MongoId, int> _vanillaGridAreas = FrozenDictionary<MongoId, int>.Empty;
     private FrozenDictionary<MongoId, int> _postGridAreas = FrozenDictionary<MongoId, int>.Empty;
 
@@ -46,8 +44,6 @@ public sealed class ContainerGridFeature : IStartupFeature
     public void Apply()
     {
         ResolvedSettings settings = _configProvider.Settings;
-        var vanillaCaps = new Dictionary<MongoId, int>();
-        var postCaps = new Dictionary<MongoId, int>();
         var vanillaAreas = new Dictionary<MongoId, int>();
         var postAreas = new Dictionary<MongoId, int>();
 
@@ -69,12 +65,10 @@ public sealed class ContainerGridFeature : IStartupFeature
             int oldV = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gridProps.CellsV ?? BalanceConstants.DefaultFallbackGridDimension);
             int oldArea = oldH * oldV;
             int oldCap = ReadEffectiveMaxCount(gridProps, oldH, oldV);
-            vanillaCaps[cid] = oldCap;
             vanillaAreas[cid] = oldArea;
 
             if (!settings.Enabled || !settings.OverrideLootDistribution || !IsResizableFamily(family))
             {
-                postCaps[cid] = oldCap;
                 postAreas[cid] = oldArea;
                 continue;
             }
@@ -98,13 +92,12 @@ public sealed class ContainerGridFeature : IStartupFeature
                 gridProps.MaxCount = newCap;
             }
 
-            postCaps[cid] = ReadEffectiveMaxCount(gridProps, newH, newV);
             postAreas[cid] = newH * newV;
         }
 
         foreach (MongoId customId in settings.CustomContainerTargets.Keys)
         {
-            if (vanillaCaps.ContainsKey(customId)
+            if (vanillaAreas.ContainsKey(customId)
                 || !_templateTable.Items.TryGetValue(customId, out TemplateItem? customTpl))
             {
                 continue;
@@ -116,43 +109,18 @@ public sealed class ContainerGridFeature : IStartupFeature
                 int ch = Math.Max(BalanceConstants.DefaultFallbackGridDimension, cgp.CellsH ?? BalanceConstants.DefaultFallbackGridDimension);
                 int cv = Math.Max(BalanceConstants.DefaultFallbackGridDimension, cgp.CellsV ?? BalanceConstants.DefaultFallbackGridDimension);
                 int area = ch * cv;
-                int cap = ReadEffectiveMaxCount(cgp, ch, cv);
-                vanillaCaps[customId] = cap;
-                postCaps[customId] = cap;
                 vanillaAreas[customId] = area;
                 postAreas[customId] = area;
             }
         }
 
-        _vanillaMaxCounts = vanillaCaps.ToFrozenDictionary();
-        _postGridMaxCounts = postCaps.ToFrozenDictionary();
         _vanillaGridAreas = vanillaAreas.ToFrozenDictionary();
         _postGridAreas = postAreas.ToFrozenDictionary();
 
         if (settings.DebugLogs)
         {
-            _logger.Info($"[DynamicKeyLoot] Snapshot container grid caps for {_postGridMaxCounts.Count} container templates (overrideLootDistribution: {settings.OverrideLootDistribution}).");
+            _logger.Info($"[DynamicKeyLoot] Snapshot container grid areas for {_postGridAreas.Count} container templates (overrideLootDistribution: {settings.OverrideLootDistribution}).");
         }
-    }
-
-    public int GetVanillaMaxCount(MongoId containerId)
-    {
-        if (_vanillaMaxCounts.TryGetValue(containerId, out int cached))
-        {
-            return cached;
-        }
-
-        return ReadLiveContainerMaxCount(containerId);
-    }
-
-    public int GetPostGridMaxCount(MongoId containerId)
-    {
-        if (_postGridMaxCounts.TryGetValue(containerId, out int cached))
-        {
-            return cached;
-        }
-
-        return ReadLiveContainerMaxCount(containerId);
     }
 
     public int GetVanillaGridArea(MongoId containerId)
@@ -173,19 +141,6 @@ public sealed class ContainerGridFeature : IStartupFeature
         }
 
         return ReadLiveContainerGridArea(containerId);
-    }
-
-    private int ReadLiveContainerMaxCount(MongoId containerId)
-    {
-        if (_templateTable.Items.TryGetValue(containerId, out TemplateItem? tpl)
-            && tpl.Properties?.Grids?.FirstOrDefault()?.Properties is { } gp)
-        {
-            int h = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gp.CellsH ?? BalanceConstants.DefaultFallbackGridDimension);
-            int v = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gp.CellsV ?? BalanceConstants.DefaultFallbackGridDimension);
-            return ReadEffectiveMaxCount(gp, h, v);
-        }
-
-        return 0;
     }
 
     private int ReadLiveContainerGridArea(MongoId containerId)

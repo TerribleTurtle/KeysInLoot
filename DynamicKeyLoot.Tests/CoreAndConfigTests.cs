@@ -19,6 +19,7 @@ using SPTarkov.Server.Core.Servers;
 using SPTarkov.Server.Core.Services.Items;
 using SPTarkov.Server.Core.Services.Profile;
 using SPTarkov.Server.Core.Services.Ragfair;
+using SPTarkov.Server.Core.Services.Server;
 using SPTarkov.Server.Core.Utils;
 
 namespace DynamicKeyLoot.Tests;
@@ -123,6 +124,19 @@ public sealed class CoreAndConfigTests
             p => p.ParameterType == typeof(RagfairOfferService));
         Assert.False(ragfairParam.HasDefaultValue, "EconomyFeature public DI ctor must require RagfairOfferService without an optional default.");
         Assert.Null(typeof(EconomyFeature).GetMethod("ScalePriceDictionary", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
+
+        // ContainerLootFeature must expose a single public DI ctor requiring SeasonalEventService (no optional default)
+        // and must not allocate a 15-null! FallbackInactiveSeasonalItems static fallback; ContainerGridFeature must retire unused MaxCount getters.
+        ConstructorInfo containerPublicCtor = Assert.Single(typeof(ContainerLootFeature).GetConstructors());
+        ParameterInfo seasonalParam = Assert.Single(
+            containerPublicCtor.GetParameters(),
+            p => p.ParameterType == typeof(SeasonalEventService));
+        Assert.False(seasonalParam.HasDefaultValue, "ContainerLootFeature public DI ctor must require SeasonalEventService without an optional default.");
+        Assert.Null(typeof(ContainerLootFeature).GetField("FallbackInactiveSeasonalItems", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
+        Assert.Null(typeof(ContainerLootFeature).GetMethod("CreateFallbackInactiveSeasonalSet", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
+        Assert.Null(typeof(ContainerGridFeature).GetMethod("GetVanillaMaxCount", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
+        Assert.Null(typeof(ContainerGridFeature).GetMethod("GetPostGridMaxCount", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
+        Assert.Equal(38, ContainerLootSimulator.CreateTestSeasonalEventService().GetInactiveSeasonalEventItems().Count);
     }
 
     [Fact]
@@ -145,6 +159,7 @@ public sealed class CoreAndConfigTests
         services.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
         services.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
         services.AddSingleton((RagfairOfferService)RuntimeHelpers.GetUninitializedObject(typeof(RagfairOfferService)));
+        services.AddSingleton(ContainerLootSimulator.CreateTestSeasonalEventService());
         services.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
         services.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
         services.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
@@ -204,6 +219,7 @@ public sealed class CoreAndConfigTests
         missingRagfairServices.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
         missingRagfairServices.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
         missingRagfairServices.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
+        missingRagfairServices.AddSingleton(ContainerLootSimulator.CreateTestSeasonalEventService());
         missingRagfairServices.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
         missingRagfairServices.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
         missingRagfairServices.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
@@ -221,6 +237,38 @@ public sealed class CoreAndConfigTests
         missingDiHandler.InjectAll();
         using ServiceProvider missingProvider = missingRagfairServices.BuildServiceProvider(validateScopes: true);
         Assert.Throws<InvalidOperationException>(() => missingProvider.GetRequiredService<EconomyFeature>());
+
+        // Verify missing SeasonalEventService fails DI activation of ContainerLootFeature instead of silently defaulting to null
+        var missingSeasonalServices = new ServiceCollection();
+        missingSeasonalServices.AddSingleton(env.TemplateTable);
+        missingSeasonalServices.AddSingleton(env.LocationTable);
+        missingSeasonalServices.AddSingleton(env.TradersTable);
+        missingSeasonalServices.AddSingleton(env.ItemConfig);
+        missingSeasonalServices.AddSingleton(env.TraderConfig);
+        missingSeasonalServices.AddSingleton(env.LocationConfig);
+        missingSeasonalServices.AddSingleton(env.RagfairConfig);
+        missingSeasonalServices.AddSingleton(new ItemFilterService(env.ItemConfig));
+        missingSeasonalServices.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
+        missingSeasonalServices.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
+        missingSeasonalServices.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
+        missingSeasonalServices.AddSingleton((RagfairOfferService)RuntimeHelpers.GetUninitializedObject(typeof(RagfairOfferService)));
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<EconomyFeature>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<ContainerGridFeature>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<ContainerLootFeature>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>());
+        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
+
+        var missingSeasonalDiHandler = new DependencyInjectionHandler(missingSeasonalServices);
+        missingSeasonalDiHandler.AddInjectableTypesFromAssembly(typeof(ModMetadata).Assembly);
+        missingSeasonalDiHandler.InjectAll();
+        using ServiceProvider missingSeasonalProvider = missingSeasonalServices.BuildServiceProvider(validateScopes: true);
+        Assert.Throws<InvalidOperationException>(() => missingSeasonalProvider.GetRequiredService<ContainerLootFeature>());
     }
 
     [Fact]
