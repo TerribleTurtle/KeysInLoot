@@ -181,7 +181,7 @@ public static class ConfigLoader
             0.0,
             BalanceConstants.NeutralMultiplier);
 
-        // ADR-03 / configV4Contract: if enableOwnedKeyDampening is null and ownedKeyMultiplier is explicitly < 1.0, auto-enable dampening!
+        // When enableOwnedKeyDampening is null and ownedKeyMultiplier is explicitly < 1.0, auto-enable dampening.
         bool enableOwned = raw.EnableOwnedKeyDampening
                            ?? custom?.EnableOwnedKeyDampening
                            ?? (explicitOwnedMult.HasValue && ownedMult < BalanceConstants.NeutralMultiplier

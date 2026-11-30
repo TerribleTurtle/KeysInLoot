@@ -6,7 +6,7 @@ namespace DynamicKeyLoot.Features;
 /// <summary>
 /// Stage 1 (<see cref="WeightPhase.BaseScale"/>): Smoothly interpolates <c>Rare</c>, <c>SuperRare</c>,
 /// <c>Apex</c>, and <c>Keycard</c> tier weights across <c>[minLevel, fullLevel, maxLevel]</c> while
-/// keeping <c>Common</c> mechanical keys at <c>1.0x</c> (<c>ADR-04</c>, <c>REQ-07</c>).
+/// keeping <c>Common</c> mechanical keys at <c>1.0x</c>.
 /// <para>
 /// Because <see cref="WeightPipeline"/> calibrates container <c>alpha</c> against post-level mass <c>M1</c>,
 /// this curve shifts internal key quality as you level up without starving Level-1 total container key counts.

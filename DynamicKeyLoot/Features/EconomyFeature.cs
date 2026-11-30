@@ -12,7 +12,7 @@ using SPTarkov.Server.Core.Services.Ragfair;
 namespace DynamicKeyLoot.Features;
 
 /// <summary>
-/// Manages optional key price scaling and Fence shop blacklisting (<c>ADR-06</c>, <c>REQ-03</c>).
+/// Manages optional key price scaling and Fence shop blacklisting.
 /// <para>
 /// Out of the box (<c>fleaPriceMultiplier == 1.0</c>, <c>traderPriceMultiplier == 1.0</c>,
 /// <c>banKeysFromFence == false</c>), this feature performs <b>zero</b> mutations to Handbook, Flea,

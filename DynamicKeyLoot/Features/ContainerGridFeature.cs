@@ -10,8 +10,7 @@ namespace DynamicKeyLoot.Features;
 
 /// <summary>
 /// Snapshots vanilla container grid areas (<c>CellsH * CellsV</c>) at startup and—only when
-/// <c>overrideLootDistribution</c> is enabled—updates Jacket, Duffle Bag, and Dead Scav grids/caps
-/// (<c>ADR-01</c>, <c>REQ-06</c>).
+/// <c>overrideLootDistribution</c> is enabled—updates Jacket, Duffle Bag, and Dead Scav grids/caps.
 /// <para>
 /// Across all 3 built-in presets, <c>2x2</c> Jacket grids remain 100% untouched (<c>Hardcore</c> &amp;
 /// <c>Balanced</c> leave counts/grids completely vanilla; <c>Casual</c> raises Jacket <c>MaxCount</c> to <c>2</c>

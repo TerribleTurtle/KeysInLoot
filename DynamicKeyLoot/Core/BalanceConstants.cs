@@ -5,92 +5,19 @@ using SPTarkov.Server.Core.Models.Common;
 namespace DynamicKeyLoot.Core;
 
 /// <summary>
-/// Single source of truth for every mathematical constant, safety clamp, threshold, load-order priority,
-/// EFT template/currency identifier, and built-in preset tuning table used by Dynamic Key Loot.
-/// <para>
-/// <b>End-to-End Pipeline Interaction Overview:</b>
-/// <list type="number">
-///   <item>
-///     <description>
-///       <b>Catalog &amp; Cap=1 Pre-Filter (<see cref="KeyCatalog"/> &amp; <see cref="SingleCopyWorldSpawnCap"/>):</b>
-///       At priority <see cref="EarlyLoadPriority"/> (<c>499900</c>), all tradable EFT keys (<c>Price &gt; 1 RUB</c>,
-///       non-quest, non-blacklisted) are classified into 4 curated tiers (<c>Common</c>, <c>Rare</c>,
-///       <c>SuperRare</c>, <c>Apex</c>) with live <c>MaximumNumberOfUsage</c>. Before evaluating a container,
-///       any key whose world spawns are capped at <c>LootMaxSpawnLimits == 1</c> on any map has its container
-///       base weight zeroed globally so containers never steal guaranteed world spawns.
-///     </description>
-///   </item>
-///   <item>
-///     <description>
-///       <b>Stage 1 — Base Scale &amp; Post-Level Mass <c>M1</c> (<see cref="WeightPhase.BaseScale"/>):</b>
-///       Each key starts at its container tier ratio <c>u_i</c> (<c>Common == 0</c> in Safes; <c>Apex</c> Colored
-///       Keycards <c>== 0</c> outside Safes on <c>Hardcore</c>/<c>Balanced</c>) multiplied by its smooth
-///       party-level curve multiplier <c>LevelMult_i</c>, yielding <c>w1_i = u_i * LevelMult_i</c> and total
-///       post-level mass <c>M1 = sum(w1_i)</c>. Calibrating container <c>alpha</c> against <c>M1</c> keeps
-///       overall <c>keys/100</c> containers 100% invariant from Level 1 to Level 79 (only internal quality shifts).
-///     </description>
-///   </item>
-///   <item>
-///     <description>
-///       <b>Stage 2 — Mass-Preserving Regional Skew (<see cref="WeightPhase.MassPreservingSkew"/>):</b>
-///       Non-entry keys belonging to the current raid map are multiplied by <c>HomeMapBoostMultiplier</c>
-///       and re-normalized strictly back to <c>M1</c> (<c>w2_i = ws_i * (M1 / sum(ws_i))</c>), tilting which
-///       keys drop without changing total keys per 100 containers.
-///     </description>
-///   </item>
-///   <item>
-///     <description>
-///       <b>Stage 3 — Non-Normalized Per-Key Filters (<see cref="WeightPhase.PerKeyFilter"/>):</b>
-///       Owned-key dampening (<c>OwnedKeyMultiplier</c> when every active human squadmate owns a usable copy
-///       and the key is not exempt) and active-quest boosting (<c>QuestKeyBoostMultiplier</c> when any active
-///       human squadmate has a linked quest <c>Started</c> and lacks a usable copy) stack onto <c>w2_i</c>,
-///       clamped so <c>LevelMult_i * ownedMult_i * questMult_i &lt;= MaxCombinedKeyMultiplier</c> (<c>15.0</c>).
-///       Pool mass is intentionally NOT re-normalized after Stage 3 so owning most standard keys genuinely
-///       reduces duplicate clutter instead of inflating remaining keys.
-///     </description>
-///   </item>
-///   <item>
-///     <description>
-///       <b>Container Self-Calibration &amp; World Loose Odds-Saturation:</b>
-///       Containers convert <c>targetKeysPer100</c> into per-slot share <c>s0 = clamp(target / (100 * E_cal[N]), 0, 0.50)</c>,
-///       odds ratio <c>rho0 = s0 / (1 - s0)</c>, and scale factor <c>alpha = (W_nonKey * rho0 * spawnMult * mapMult) / M1</c>,
-///       preserving focused native quest-key share floors (<c>&gt;= 1%</c> on <c>&lt;= 2</c>-key pools) while unowned.
-///       Pure loose key hooks below <c>MaxLooseKeyProbability</c> scale via monotone odds-saturation
-///       <c>(cap * m * odds) / (1 + m * odds)</c>, leaving generous hooks (<c>&gt;= cap</c>) and Mixed GPU/LedX
-///       spots untouched.
-///     </description>
-///   </item>
-/// </list>
-/// </para>
+/// Centralized tuning constants, safety clamps, load-order priorities, EFT template/currency IDs,
+/// and built-in preset definitions (<see cref="HardcorePreset"/>, <see cref="BalancedPreset"/>, <see cref="CasualPreset"/>).
 /// </summary>
 public static class BalanceConstants
 {
-    // =========================================================================
-    // 1. MOD METADATA, SCHEMA VERSIONS & SPT LOAD-ORDER PRIORITIES
-    // =========================================================================
-
-    /// <summary>Forge-compliant reverse-DNS mod identifier (<c>REQ-01</c>).</summary>
     public const string ModGuid = "com.terribleturtle.dynamickeyloot";
-
-    /// <summary>Human-readable mod display name.</summary>
     public const string ModName = "Dynamic Key Loot";
-
-    /// <summary>Mod author name.</summary>
     public const string ModAuthor = "TerribleTurtle";
-
-    /// <summary>Semantic version synchronized with <c>DynamicKeyLoot.csproj</c>.</summary>
     public const string ModVersion = "3.0.0";
-
-    /// <summary>Supported SPT 4.1.x semantic version range.</summary>
     public const string SptVersionRange = "~4.1.0";
-
-    /// <summary>Repository URL exposed in <c>IModMetadata</c>.</summary>
     public const string ModUrl = "https://github.com/TerribleTurtle/DynamicKeyLoot";
-
-    /// <summary>SPDX license identifier.</summary>
     public const string ModLicense = "MIT";
 
-    /// <summary>Legacy or overlapping key-loot mod GUIDs declared incompatible in <c>ModMetadata</c>.</summary>
     public static readonly IReadOnlyList<string> IncompatibleModGuids =
     [
         "DJ-KeysInLootExtended",
@@ -98,86 +25,48 @@ public static class BalanceConstants
         "com.keyhunter.spt40"
     ];
 
-    /// <summary>Current <c>config.jsonc</c> schema version (<c>configVersion: 4</c>).</summary>
     public const int CurrentConfigVersion = 4;
-
-    /// <summary>Current <c>data/key_catalog.jsonc</c> schema version (<c>schemaVersion: 1</c>).</summary>
     public const int CurrentCatalogSchemaVersion = 1;
-
-    /// <summary>Embedded fallback resource name for <c>config.jsonc</c>.</summary>
     public const string EmbeddedDefaultConfigResourceName = "DynamicKeyLoot.default_config.jsonc";
-
-    /// <summary>Embedded fallback resource name for <c>data/key_catalog.jsonc</c>.</summary>
     public const string EmbeddedDefaultCatalogResourceName = "DynamicKeyLoot.default_key_catalog.jsonc";
 
     /// <summary>
-    /// Priority offset subtracted from <see cref="OnLoadOrder.HandbookCallbacks"/> (<c>500,000</c>)
-    /// so <c>DynamicKeyLootEarlyPlugin</c> runs at <c>499,900</c>—after early item/durability mods
-    /// (such as SVM) have modified <c>MaximumNumberOfUsage</c>, and right before SPT initializes
-    /// Handbook, Trader, and Ragfair caches at <c>500,000+</c>.
+    /// Runs at <c>499,900</c> (<see cref="OnLoadOrder.HandbookCallbacks"/> - <c>100</c>)—after early durability mods
+    /// (such as SVM) and right before SPT initializes Handbook, Trader, and Ragfair caches at <c>500,000+</c>.
     /// </summary>
     public const int EarlyLoadOffsetBeforeHandbook = 100;
-
-    /// <summary>Exact DI <c>TypePriority</c> (<c>499,900</c>) for <c>DynamicKeyLootEarlyPlugin</c>.</summary>
     public const int EarlyLoadPriority = OnLoadOrder.HandbookCallbacks - EarlyLoadOffsetBeforeHandbook;
 
     /// <summary>
-    /// Priority offset added to <see cref="OnLoadOrder.RagfairCallbacks"/> (<c>900,000</c>) so
-    /// <c>DynamicKeyLootPostRagfairPlugin</c> snapshots SPT's base Flea prices at <c>900,100</c>
-    /// before <c>DrakiaXYZ-LiveFleaPrices</c> (<c>999,998</c>) runs.
+    /// Runs at <c>900,100</c> (<see cref="OnLoadOrder.RagfairCallbacks"/> + <c>100</c>) to snapshot base Flea prices
+    /// before <c>DrakiaXYZ-LiveFleaPrices</c> (<c>999,998</c>) overwrites them.
     /// </summary>
     public const int PostRagfairOffsetAfterCallbacks = 100;
-
-    /// <summary>Exact DI <c>TypePriority</c> (<c>900,100</c>) for <c>DynamicKeyLootPostRagfairPlugin</c>.</summary>
     public const int PostRagfairLoadPriority = OnLoadOrder.RagfairCallbacks + PostRagfairOffsetAfterCallbacks;
 
     /// <summary>
-    /// Exact DI <c>TypePriority</c> (<c>1,000,000</c>) for <c>DynamicKeyLootLatePlugin</c>, running
-    /// after <c>DrakiaXYZ-LiveFleaPrices</c> (<c>OnLoadOrder.PostLoad - 2</c> = <c>999,998</c>) and late custom map/trader mods.
+    /// Runs at <c>1,000,000</c> (<see cref="OnLoadOrder.PostLoad"/>) after <c>DrakiaXYZ-LiveFleaPrices</c> (<c>999,998</c>)
+    /// and late custom content, durability, grid, and map mods.
     /// </summary>
     public const int LateLoadPriority = OnLoadOrder.PostLoad;
 
-    /// <summary>DI <c>TypePriority</c> (<c>0</c>) for pass-through <c>SessionRouteTracker</c>.</summary>
     public const int SessionRouterTypePriority = 0;
-
-    /// <summary>Deterministic startup execution order for <c>EconomyFeature</c> inside <c>EarlyPlugin</c>.</summary>
     public const int EconomyFeatureOrder = 10;
-
-    /// <summary>Deterministic startup execution order for <c>ContainerGridFeature</c> inside <c>EarlyPlugin</c>.</summary>
     public const int ContainerGridFeatureOrder = 20;
-
-    /// <summary>Deterministic location transformer registration order for <c>ContainerLootFeature</c>.</summary>
     public const int ContainerLootFeatureOrder = 10;
-
-    /// <summary>Deterministic location transformer registration order for <c>LooseLootFeature</c>.</summary>
     public const int LooseLootFeatureOrder = 20;
 
-    // =========================================================================
-    // 2. EFT BASECLASS, CURRENCY & TARGET CONTAINER TEMPLATE MONGOIDS
-    // =========================================================================
-
-    /// <summary>Root EFT <c>Key</c> baseclass template ID (parent of both mechanical keys and keycards).</summary>
     public static readonly MongoId KeyRootBaseclassId = new("543be5e94bdc2df1348b4568");
-
-    /// <summary>EFT <c>KeyMechanical</c> baseclass template ID.</summary>
     public static readonly MongoId KeyMechanicalBaseclassId = new("5c99f98d86f7745c314214b3");
-
-    /// <summary>EFT <c>Keycard</c> baseclass template ID.</summary>
     public static readonly MongoId KeycardBaseclassId = new("5c164d2286f774194c5e69fa");
 
-    /// <summary>EFT Roubles (<c>RUB</c>) currency template ID.</summary>
     public static readonly MongoId RoubleTemplateId = new("5449016a4bdc2d6f028b456f");
-
-    /// <summary>EFT US Dollars (<c>USD</c>) currency template ID.</summary>
     public static readonly MongoId DollarTemplateId = new("5696686a4bdc2da3298b456a");
-
-    /// <summary>EFT Euros (<c>EUR</c>) currency template ID.</summary>
     public static readonly MongoId EuroTemplateId = new("569668774bdc2da2298b4568");
 
     /// <summary>
-    /// Set of pure currency template IDs (<c>RUB</c>, <c>USD</c>, <c>EUR</c>). When <c>traderPriceMultiplier != 1.0</c>,
-    /// <c>EconomyFeature</c> scales single-requirement trader assort offers paid in one of these currencies
-    /// (such as Therapist LL4's <c>166,500 RUB</c> Labs access keycard) while leaving item barters untouched.
+    /// Pure currency template IDs (<c>RUB</c>, <c>USD</c>, <c>EUR</c>). When <c>traderPriceMultiplier != 1.0</c>,
+    /// single-requirement cash trader offers (e.g. Therapist LL4's cash Labs card) scale while item barters stay untouched.
     /// </summary>
     public static readonly FrozenSet<MongoId> CurrencyTemplateIds = new HashSet<MongoId>
     {
@@ -189,49 +78,27 @@ public static class BalanceConstants
     /// <summary>Maximum parent-chain hops when walking <c>TemplateItem.Parent</c> to guard against cyclic modded templates.</summary>
     public const int MaxTemplateParentTraversalDepth = 32;
 
-    /// <summary>Minimum valid PMC / party level (<c>1</c>).</summary>
     public const int MinPlayerLevel = 1;
-
-    /// <summary>Initial list capacity slack (<c>16</c>) reserved for uncurated third-party modded keys during catalog hydration.</summary>
     public const int UncuratedModdedKeyCapacitySlack = 16;
 
-    /// <summary>Standard EFT Jacket container template ID.</summary>
     public static readonly MongoId StandardJacketTemplateId = new("578f8778245977358849a9b5");
-
-    /// <summary>Labyrinth-specific Jacket container template ID.</summary>
     public static readonly MongoId LabyrinthJacketTemplateId = new("67adf4a95247ac91530fcec7");
-
-    /// <summary>Standard EFT Duffle Bag (<c>SportBag</c>) container template ID.</summary>
     public static readonly MongoId StandardDuffleBagTemplateId = new("578f87a3245977356274f2cb");
-
-    /// <summary>Advanced EFT Duffle Bag (<c>SportBag_adv</c>) container template ID.</summary>
     public static readonly MongoId AdvancedDuffleBagTemplateId = new("61aa1e9a32a4743c3453d2cf");
-
-    /// <summary>Standard EFT Dead Scav static corpse container template ID.</summary>
     public static readonly MongoId StandardDeadScavTemplateId = new("5909e4b686f7747f5b744fa4");
-
-    /// <summary>Labyrinth-specific Dead Scav static corpse container template ID.</summary>
     public static readonly MongoId LabyrinthDeadScavTemplateId = new("67adf5752fc5ee84020a9940");
-
-    /// <summary>EFT Filing Cabinet single drawer container template ID (<c>4</c> drawers per cabinet).</summary>
     public static readonly MongoId FilingCabinetDrawerTemplateId = new("578f87b7245977356274f2cd");
-
-    /// <summary>Standard EFT Safe container template ID.</summary>
     public static readonly MongoId StandardSafeTemplateId = new("578f8782245977354405a1e3");
-
-    /// <summary>TerraGroup Safe (<c>SafeBank_terra</c>) valuables safe container template ID.</summary>
     public static readonly MongoId TerragroupSafeTemplateId = new("66acff0a1d8e1083b303f5af");
 
     /// <summary>
-    /// Streets of Tarkov bank teller cash drawer (<c>SafeBank</c>). Intentionally EXCLUDED from
-    /// <see cref="TargetContainersByTemplateId"/> because in vanilla EFT it spawns exclusively
-    /// <c>[Rubles, Euro, Dollars]</c> (<c>3</c> cash items, <c>0</c> valuables or keys).
+    /// Streets of Tarkov bank teller cash drawer (<c>SafeBank</c>), intentionally excluded from
+    /// <see cref="TargetContainersByTemplateId"/> because it spawns exclusively <c>[Rubles, Euro, Dollars]</c> cash.
     /// </summary>
     public static readonly MongoId ExcludedCashOnlyTellerSafeBankId = new("64d11702dd0cd96ab82c3280");
 
     /// <summary>
-    /// Canonical mapping of the exact <c>9</c> vanilla loot container templates across <c>5</c> container families
-    /// targeted out of the box (<c>ADR-01</c>).
+    /// The 9 vanilla container templates across 5 container families calibrated out of the box.
     /// </summary>
     public static readonly FrozenDictionary<MongoId, ContainerFamily> TargetContainersByTemplateId =
         new Dictionary<MongoId, ContainerFamily>
@@ -451,7 +318,7 @@ public static class BalanceConstants
     /// <summary>Default <c>labyrinth</c> map multiplier (<c>1.25x</c>) rewarding paid Labrys access card entry.</summary>
     public const double DefaultLabyrinthMapMultiplier = 1.25;
 
-    /// <summary>Built-in default per-map container key multipliers (<c>ADR-02</c>).</summary>
+    /// <summary>Built-in default per-map container key multipliers.</summary>
     public static readonly FrozenDictionary<string, double> DefaultMapMultipliers =
         new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
         {
@@ -494,9 +361,7 @@ public static class BalanceConstants
         new(Count: 2, RelativeProbability: 280f)
     ];
 
-    /// <summary>
-    /// Frozen <c>Hardcore</c> ("No-Flea Grounded") preset definition (<c>ADR-09</c>).
-    /// </summary>
+    /// <summary>Built-in <c>Hardcore</c> preset definition.</summary>
     public static readonly PresetDefinition HardcorePreset = new(
         Name: PresetName.Hardcore,
         FleaPriceMultiplier: NeutralMultiplier,
@@ -539,9 +404,7 @@ public static class BalanceConstants
             SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.22, Apex: 0.05),
             SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.12, SuperRare: 0.08, Apex: 0.025)));
 
-    /// <summary>
-    /// Frozen <c>Balanced</c> ("Vanilla, But Better" — Default) preset definition (<c>ADR-09</c>).
-    /// </summary>
+    /// <summary>Built-in <c>Balanced</c> (default) preset definition.</summary>
     public static readonly PresetDefinition BalancedPreset = new(
         Name: PresetName.Balanced,
         FleaPriceMultiplier: NeutralMultiplier,
@@ -584,9 +447,7 @@ public static class BalanceConstants
             SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.28, Apex: 0.10),
             SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.15, SuperRare: 0.12, Apex: 0.05)));
 
-    /// <summary>
-    /// Frozen <c>Casual</c> ("Short-Session Friendly") preset definition (<c>ADR-09</c>).
-    /// </summary>
+    /// <summary>Built-in <c>Casual</c> preset definition.</summary>
     public static readonly PresetDefinition CasualPreset = new(
         Name: PresetName.Casual,
         FleaPriceMultiplier: NeutralMultiplier,

@@ -799,7 +799,7 @@ public sealed class CoreAndConfigTests
             }
         }
 
-        // Verified door/container unlock map invariants (Wave 1.1 audit)
+        // Verified door/container unlock map invariants
         (string Id, string[] ExpectedMaps)[] expectedMappings =
         [
             ("63a3a93f8a56922e82001f5d", ["TarkovStreets"]),                             // Abandoned factory marked key
@@ -873,7 +873,7 @@ public sealed class CoreAndConfigTests
             Assert.False(v2Disabled.Enabled);
 
             // 3. Built-in container ID in custom.customContainerTargets logs warning & is ignored; non-built-in ID accepted
-            //    and ItemCountWeight unknown JSON properties log [JsonExtensionData] warnings!
+            //    and ItemCountWeight unknown JSON properties log [JsonExtensionData] warnings.
             string customTypoJson = $$"""
             {
               "configVersion": 4,

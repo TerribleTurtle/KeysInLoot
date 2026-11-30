@@ -102,7 +102,7 @@ public sealed class EconomyAndGridTests
                 cfg.FleaPriceMultiplier = 0.80;
             });
 
-        // Verify Therapist LL4 cash Labs access card scaled ONCE by 0.50x (166,500 -> 83,250 RUB), while item barters stay untouched!
+        // Verify Therapist LL4 cash Labs access card scaled ONCE by 0.50x (166,500 -> 83,250 RUB), while item barters stay untouched.
         Assert.Equal(83_250.0, FindTherapistCashLabsCardPrice(simCtx.Environment));
         VerifyAllItemBartersUntouched(baseEnv, simCtx.Environment);
 
@@ -151,7 +151,7 @@ public sealed class EconomyAndGridTests
         Assert.Equal(Math.Round(origLabsFlea * 0.80, MidpointRounding.AwayFromZero), envB.TemplateTable.Prices[LabsAccessCardId]);
         Assert.Equal(83_250.0, FindTherapistCashLabsCardPrice(envB));
 
-        // Case C: UseHandbookPrice == false WITHOUT LiveFleaPrices overwriting Prices -> must NOT double-scale (0.80x, never 0.64x)!
+        // Case C: UseHandbookPrice == false WITHOUT LiveFleaPrices overwriting Prices -> must NOT double-scale (0.80x, never 0.64x).
         var envC = snapshot.CreateFreshEnvironment();
         envC.RagfairConfig.Dynamic.GenerateBaseFleaPrices.UseHandbookPrice = false;
         var econC = new EconomyFeature(
@@ -167,7 +167,7 @@ public sealed class EconomyAndGridTests
         econC.ReconcilePostLoad();
         Assert.Equal(Math.Round(origLabsFlea * 0.80, MidpointRounding.AwayFromZero), envC.TemplateTable.Prices[LabsAccessCardId]);
 
-        // Case D: traderPriceMultiplier == 0.0 with fleaPriceMultiplier == 0.80 under UseHandbookPrice == true -> Flea still 0.80x!
+        // Case D: traderPriceMultiplier == 0.0 with fleaPriceMultiplier == 0.80 under UseHandbookPrice == true -> Flea still 0.80x.
         var envD = snapshot.CreateFreshEnvironment();
         envD.RagfairConfig.Dynamic.GenerateBaseFleaPrices.UseHandbookPrice = true;
         var cfgZeroTrader = new ConfigProvider(
@@ -547,7 +547,7 @@ public sealed class EconomyAndGridTests
         }
 
         // Sub-case B: Regenerated worn key whose raw RequirementsCost (90k) is closer to ragfair900kBase (100k) than livePrice (300k),
-        // but normalizing worn condition (30% remaining -> 90k / 0.3 = 300k) correctly identifies the regenerated livePrice batch!
+        // but normalizing worn condition (30% remaining -> 90k / 0.3 = 300k) correctly identifies the regenerated livePrice batch.
         var envB = snapshot.CreateFreshEnvironment();
         envB.RagfairConfig.Dynamic.GenerateBaseFleaPrices.UseHandbookPrice = true;
         envB.TemplateTable.Handbook.Items.First(h => h.Id == Dorm314MarkedKeyId).Price = 100_000.0;
@@ -727,7 +727,7 @@ public sealed class EconomyAndGridTests
         env.TradersTable[customTraderId] = customTrader;
 
         econ.ReconcilePostLoad();
-        econ.ReconcilePostLoad(); // Must remain idempotent — never double-scale!
+        econ.ReconcilePostLoad(); // Must remain idempotent — never double-scale.
 
         Assert.Equal(83_250.0, FindTherapistCashLabsCardPrice(env));
         Assert.Equal(50_000.0, customAssort.BarterScheme[lateCashAssortId][0][0].Count);
@@ -1224,7 +1224,7 @@ public sealed class EconomyAndGridTests
         Assert.Equal(EconomyFeature.ScalePriceValue(origColdHb, 0.80), priceSvcA.GetFleaPriceForItem(ColdStorageKeyId));
 
         // Sub-case B: UseHandbookPrice == true with traderPriceMultiplier == 0.0 and real RagfairPriceService.Load()
-        // -> keys absent from prices.json scale to origHb * 0.80 (NEVER collapsing to 1.0 RUB!)
+        // -> keys absent from prices.json scale to origHb * 0.80 (NEVER collapsing to 1.0 RUB)
         var envB = snapshot.CreateFreshEnvironment();
         ConfigureRealisticSpt416RagfairConfig(envB.RagfairConfig, useHandbookPrice: true);
         envB.TemplateTable.Prices.Remove(Dorm308KeyId);

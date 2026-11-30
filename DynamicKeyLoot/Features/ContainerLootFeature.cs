@@ -15,8 +15,7 @@ namespace DynamicKeyLoot.Features;
 /// Registers raid-time <c>Location.StaticLoot.AddTransformer</c> callbacks that inject self-calibrating
 /// <c>float?</c> key weights across the 9 vanilla container templates (plus optional <c>customContainerTargets</c>),
 /// calibrating against post-level mass <c>M1</c> and <c>CellsH * CellsV</c> grid areas, preserving focused native
-/// quest-key floors while unowned across cached pools, and enforcing the global <c>cap=1</c> world-key guard
-/// (<c>ADR-01</c>, <c>ADR-04</c>, <c>ADR-07</c>, <c>ADR-11</c>).
+/// quest-key floors while unowned across cached pools, and enforcing the global <c>cap=1</c> world-key guard.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class ContainerLootFeature : ILocationFeature

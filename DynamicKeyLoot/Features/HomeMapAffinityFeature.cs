@@ -6,7 +6,7 @@ namespace DynamicKeyLoot.Features;
 /// <summary>
 /// Stage 2 (<see cref="WeightPhase.MassPreservingSkew"/>): Subtly boosts non-entry keys belonging to the
 /// current map by <c>HomeMapBoostMultiplier</c> before <see cref="WeightPipeline"/> re-normalizes total
-/// container key mass back to <c>M1</c> (<c>ADR-02</c>, <c>REQ-08</c>).
+/// container key mass back to <c>M1</c>.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class HomeMapAffinityFeature : IKeyWeightFeature

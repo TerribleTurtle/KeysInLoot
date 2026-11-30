@@ -6,7 +6,7 @@ namespace DynamicKeyLoot.Features;
 /// <summary>
 /// Stage 3 (<see cref="WeightPhase.PerKeyFilter"/>): Multiplies door keys required by currently active
 /// (<c>QuestStatusEnum.Started</c>) quests by <c>QuestKeyBoostMultiplier</c> whenever at least one active
-/// human squadmate has a linked quest started AND does not yet own a usable copy (<c>ADR-05</c>, <c>REQ-10</c>).
+/// human squadmate has a linked quest started AND does not yet own a usable copy.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class ActiveQuestBoostFeature : IKeyWeightFeature

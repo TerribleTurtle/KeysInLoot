@@ -532,7 +532,7 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
 
     /// <summary>
     /// Evaluates whether an owned inventory key copy has enough remaining durability to satisfy quests
-    /// and count toward anti-duplicate ownership (<c>exactFormulas.ownedKeyEligibility</c>):
+    /// and count toward anti-duplicate ownership:
     /// <list type="bullet">
     ///   <item><description><c>maxUses &lt;= 0</c>: unlimited-use key/keycard — always usable.</description></item>
     ///   <item><description><c>maxUses == 1</c>: single-use key — usable iff <c>used &lt; 1</c> (unused <c>1/1</c> copy).</description></item>

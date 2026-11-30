@@ -12,7 +12,7 @@ namespace DynamicKeyLoot.Features;
 /// Registers raid-time <c>Location.LooseLoot.AddTransformer</c> callbacks that boost ultra-low Pure Key
 /// world spawn hooks via monotone odds-saturation while preserving guaranteed spawns (<c>IsAlwaysSpawn</c> /
 /// <c>Probability &gt;= 1.0</c>), generous vanilla hooks (<c>&gt;= maxLooseKeyProbability</c>), and 100% of
-/// Mixed valuable pool shares (Giving Tree, Marked Rooms) (<c>ADR-07</c>, <c>REQ-11</c>).
+/// Mixed valuable pool shares (Giving Tree, Marked Rooms).
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class LooseLootFeature : ILocationFeature
@@ -248,7 +248,7 @@ public sealed class LooseLootFeature : ILocationFeature
     }
 
     /// <summary>
-    /// Computes the monotone odds-saturated loose spawn probability (<c>exactFormulas.looseLootPureVsMixed</c>):
+    /// Computes the monotone odds-saturated loose spawn probability:
     /// <list type="bullet">
     ///   <item><description><c>effectiveMultiplier &lt;= 0</c> or <c>baseSpawnProb &lt;= 0</c> -&gt; <c>0.0</c>.</description></item>
     ///   <item><description><c>effectiveMultiplier &lt;= 1.0</c> -&gt; <c>clamp(baseSpawnProb * effectiveMultiplier, 0.0, 0.95)</c>.</description></item>

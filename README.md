@@ -80,7 +80,7 @@ Everyday settings sit at the top of `config.jsonc` and work on **any** preset (`
 - **Item Limits Begone & Custom Spawn Limits:** Fully compatible with **Item Limits Begone**; single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*, plus any modded `cap=1` keys) also unlock automatically inside containers whenever `LocationConfig.LootMaxSpawnLimits` is raised or removed.
 - **Gilded Key Storage:** Keys stored inside Gilded Key Storage cases, Keytools, Docs Cases, and SICC Cases are detected normally for anti-dupe and active quest checks.
 - **WTT-CommonLib & Custom Content/Map Mods:** Automatically picks up early and late-loaded (`500,001..999,999`) custom keys, durability overrides, grid edits, and custom maps.
-- **AI, Spawning & UI Mods:** Zero overlap with **SAIN**, **BigBrain**, **Waypoints**, **Questing Bots**, **Acid's Bot Placement / Progressive Bot System**, **UI Fixes**, **MoreCheckmarks**, **Item Valuation**, or **Dynamic Maps** (never touches bot loadouts, AI, or client UI).
+- **AI, Spawning & UI Mods:** Zero overlap with **SAIN**, **BigBrain**, **Waypoints**, **Questing Bots**, **Acid's Bot Placement / Progressive Bot System**, **BetterKeys**, **UI Fixes**, **MoreCheckmarks**, **Show Me The Money / Item Valuation**, or **Dynamic Maps** (never touches bot loadouts, AI, key descriptions/colors, or client UI).
 
 **Not Compatible With:**
 - Other mods that directly overwrite container key tables (**KeysInLootExtended**, **Keys In Loot**, **KeyHunter**).

@@ -46,9 +46,9 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         var candidates = new List<CandidateProfileSnapshot>
         {
             new(soloPlayerA, "player_a", 0, true, Level: 40, IsActiveWithinWindow: true, now.AddMinutes(-2), null, [(keyA, 0)], FrozenSet<MongoId>.Empty),
-            new(soloPlayerB, "player_b", 0, true, Level: 8, IsActiveWithinWindow: true, now.AddSeconds(-5), null, [(keyA, 9)], FrozenSet<MongoId>.Empty), // 9/10 used -> 1 remaining (worn, spared!)
+            new(soloPlayerB, "player_b", 0, true, Level: 8, IsActiveWithinWindow: true, now.AddSeconds(-5), null, [(keyA, 9)], FrozenSet<MongoId>.Empty), // 9/10 used -> 1 remaining (worn, spared)
             new(fikaHost, "host", 0, true, Level: 20, IsActiveWithinWindow: true, now.AddSeconds(-10), null, [(keyA, 2), (singleUseKey, 0)], FrozenSet<MongoId>.Empty),
-            new(fikaGuest, "guest", 0, true, Level: 31, IsActiveWithinWindow: true, now.AddMinutes(-3), null, [(singleUseKey, 1)], FrozenSet<MongoId>.Empty), // 1/1 used -> exhausted!
+            new(fikaGuest, "guest", 0, true, Level: 31, IsActiveWithinWindow: true, now.AddMinutes(-3), null, [(singleUseKey, 1)], FrozenSet<MongoId>.Empty), // 1/1 used -> exhausted.
             new(fikaHeadlessByCat, "dedicated_1", MemberCategory: 128, true, Level: 1, IsActiveWithinWindow: true, now.AddSeconds(-1), null, [], FrozenSet<MongoId>.Empty),
             new(fikaHeadlessByName, "headless_client", MemberCategory: 0, true, Level: 1, IsActiveWithinWindow: true, now.AddSeconds(-1), null, [], FrozenSet<MongoId>.Empty),
             new(loggedOutGuest, "logged_out", 0, true, Level: 55, IsActiveWithinWindow: true, now.AddMinutes(-5), LastLogoutUtc: now.AddMinutes(-4), [], FrozenSet<MongoId>.Empty),
@@ -67,7 +67,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
 
         Assert.Single(soloSnap.ActivePlayers);
         Assert.Equal(8, soloSnap.PartyLevel);
-        Assert.DoesNotContain(keyA, (IEnumerable<MongoId>)soloSnap.ActivePlayers[0].EligibleOwnedKeyIds); // 1/10 remaining is worn!
+        Assert.DoesNotContain(keyA, (IEnumerable<MongoId>)soloSnap.ActivePlayers[0].EligibleOwnedKeyIds); // 1/10 remaining is worn.
 
         // 2. FIKA Raid 1 (/fika/raid/create) or Raid 2+ (Headless /client/match/local/start) -> aggregates active humans only
         var fikaClients = candidates.Where(c => c.SessionId != soloPlayerA && c.SessionId != soloPlayerB).ToList();
@@ -86,7 +86,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
                 fikaClients,
                 keyMaxUses);
 
-            Assert.Equal(2, fikaSnap.ActivePlayers.Length); // Only fikaHost (20) + fikaGuest (31); excludes both Headless, loggedOut, uninit!
+            Assert.Equal(2, fikaSnap.ActivePlayers.Length); // Only fikaHost (20) + fikaGuest (31); excludes both Headless, loggedOut, uninit.
             Assert.Equal(26, fikaSnap.PartyLevel); // round((20 + 31) / 2 = 25.5) -> 26
 
             var hostState = fikaSnap.ActivePlayers.Single(p => p.Level == 20);
@@ -102,9 +102,9 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
     [InlineData(1, 0, true)]    // Unused 1/1 consumable key
     [InlineData(1, 1, false)]   // Consumed 1/1 key
     [InlineData(2, 0, true)]    // Fresh 2/2 key (2 > min(2, 1))
-    [InlineData(2, 1, false)]   // Worn 1/2 key (1 <= 1) -> spared!
+    [InlineData(2, 1, false)]   // Worn 1/2 key (1 <= 1) -> spared.
     [InlineData(40, 37, true)]  // 3/40 remaining (> 2) -> eligible
-    [InlineData(40, 38, false)] // 2/40 remaining (<= 2) -> spared!
+    [InlineData(40, 38, false)] // 2/40 remaining (<= 2) -> spared.
     public void IsEligibleOwnedKey_ShouldEnforceExactDurabilityAndWornKeyBuffer(int maxUses, int used, bool expected)
     {
         Assert.Equal(expected, RaidSnapshotProvider.IsEligibleOwnedKey(maxUses, used));
@@ -169,7 +169,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         var settings = ctx.ConfigProvider.Settings;
         var target = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
 
-        // Solo player has quest Started and ALREADY owns key1, but NOT key2 -> ONLY key2 gets 3.0x boost!
+        // Solo player has quest Started and ALREADY owns key1, but NOT key2 -> ONLY key2 gets 3.0x boost.
         var soloSnap = new RaidSnapshot(
             "shoreline",
             22,
@@ -178,7 +178,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(1.0, questFeature.Evaluate(key1, target, soloSnap, settings));
         Assert.Equal(3.0, questFeature.Evaluate(key2, target, soloSnap, settings));
 
-        // FIKA co-op: Host owns standard key, Guest does NOT -> OwnedKeyDampening stays 1.0x until BOTH own it!
+        // FIKA co-op: Host owns standard key, Guest does NOT -> OwnedKeyDampening stays 1.0x until BOTH own it.
         KeyDescriptor standardKey = ctx.KeyCatalog.Keys.First(k => k.MaxUses > 10 && !k.ExemptFromDampening && k.Kind == KeyKind.Key);
         var fikaPartialOwn = new RaidSnapshot(
             "bigmap",
@@ -320,7 +320,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Contains(questA, (IEnumerable<MongoId>)soloSnap.ActivePlayers[0].StartedQuestIds);
 
         // 3. Live MaximumNumberOfUsage read on the SAME cached RaidSnapshotProvider:
-        //    Mutating key40 maxUses 40 -> 37 drops remaining from 5 to 2 (<= 2 worn buffer -> no longer eligible!)
+        //    Mutating key40 maxUses 40 -> 37 drops remaining from 5 to 2 (<= 2 worn buffer -> no longer eligible)
         templateTable.Items[key40].Properties!.MaximumNumberOfUsage = 37;
         RaidSnapshot liveDurabilitySnap = provider.Capture("bigmap");
         Assert.Single(liveDurabilitySnap.ActivePlayers);
@@ -456,7 +456,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(0, tracker.TrackedLogoutCountForTest);
 
         // 4. Whole-Unix-second comparison in IsEligibleHumanCandidate:
-        //    logout at baseSec + 900ms vs active at baseSec + 1s -> 1s > 0s => eligible!
+        //    logout at baseSec + 900ms vs active at baseSec + 1s -> 1s > 0s => eligible.
         var subSecCandidate = new CandidateProfileSnapshot(
             SessionId: guestId,
             Username: "guest",
@@ -571,7 +571,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
                 int warningsBefore = recorder.Entries.Count;
                 RaidSnapshot snap = provider.Capture("bigmap");
 
-                // Healthy squadmate MUST ALWAYS survive — Capture() must never abort to RaidSnapshot.Empty!
+                // Healthy squadmate MUST ALWAYS survive — Capture() must never abort to RaidSnapshot.Empty.
                 Assert.NotEmpty(snap.ActivePlayers);
                 Assert.Contains(snap.ActivePlayers, p =>
                     p.Level == 28
@@ -676,7 +676,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             await mutatorTask;
         }
 
-        // Because both solo and FIKA pre-filter candidates BEFORE scanning inventories, otherMutatingId was never enumerated (zero warnings!)
+        // Because both solo and FIKA pre-filter candidates BEFORE scanning inventories, otherMutatingId was never enumerated (zero warnings)
         Assert.Empty(recorder.Entries);
     }
 
@@ -790,7 +790,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(0.45, damp.Evaluate(uncuratedModded11, target, allOwnedSnap, casual), precision: 6);
 
         // exemptJackpotKeysFromDampening: false -> dampens Keycards, curated marked keys, and uncurated <=10-use keys,
-        // while ALWAYS sparing single-use (maxUses == 1) consumables!
+        // while ALWAYS sparing single-use (maxUses == 1) consumables.
         ResolvedSettings noExempt = ConfigLoader.Resolve(new DynamicKeyLootConfig
         {
             Preset = "Casual",
@@ -866,7 +866,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.False(homeFeature.IsActive(looseTarget, upperMapSnap, balanced));
 
         // FIKA multi-key quest: Host has quest Started and owns key1 (needs key2); Guest does NOT have quest and owns neither.
-        // -> key1 is NOT boosted (only Host has quest and already owns key1); key2 IS boosted 3.0x!
+        // -> key1 is NOT boosted (only Host has quest and already owns key1); key2 IS boosted 3.0x.
         var fikaHostNeedsKey2Only = new RaidSnapshot(
             "shoreline",
             42,
@@ -877,7 +877,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(1.0, questFeature.Evaluate(homeQuestKey1, jacketTarget, fikaHostNeedsKey2Only, balanced), precision: 6);
         Assert.Equal(3.0, questFeature.Evaluate(offMapQuestKey2, jacketTarget, fikaHostNeedsKey2Only, balanced), precision: 6);
 
-        // Once Guest ALSO starts the quest (still lacking key1), BOTH key1 and key2 get boosted!
+        // Once Guest ALSO starts the quest (still lacking key1), BOTH key1 and key2 get boosted.
         var fikaBothNeedKeys = new RaidSnapshot(
             "shoreline",
             42,
@@ -899,7 +899,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         var keys = new[] { homeQuestKey1, offMapQuestKey2, entryKeycard };
 
         // Compare baseline (no quest boost) vs extreme quest boost to verify exact (15.0 / 1.25 = 12.0x) over w2
-        // AND verify homeQuestKey1 retains its full 1.6x HomeMapAffinity advantage over offMapQuestKey2!
+        // AND verify homeQuestKey1 retains its full 1.6x HomeMapAffinity advantage over offMapQuestKey2.
         ResolvedSettings noQuest = ConfigLoader.Resolve(new DynamicKeyLootConfig
         {
             Preset = "Balanced",
@@ -913,7 +913,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(baseW2.LevelMassM1, clampedW3.LevelMassM1, precision: 8);
         Assert.Equal(baseW2.FinalWeights[0] * (15.0 / 1.25), clampedW3.FinalWeights[0], precision: 8);
         Assert.Equal(baseW2.FinalWeights[1] * (15.0 / 1.25), clampedW3.FinalWeights[1], precision: 8);
-        Assert.Equal(1.6, clampedW3.FinalWeights[0] / clampedW3.FinalWeights[1], precision: 6); // HomeMapAffinity unclipped!
+        Assert.Equal(1.6, clampedW3.FinalWeights[0] / clampedW3.FinalWeights[1], precision: 6); // HomeMapAffinity unclipped.
 
         // Also test the !anyFilterActive clamping branch in EvaluateContainer (levelMult 1.25 > MaxCombinedKeyMultiplier 1.10)
         ResolvedSettings lowCapNoFilter = ConfigLoader.Resolve(new DynamicKeyLootConfig

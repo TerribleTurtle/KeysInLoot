@@ -7,7 +7,7 @@ namespace DynamicKeyLoot.Features;
 /// Stage 3 (<see cref="WeightPhase.PerKeyFilter"/>): Dampens already-owned standard keys when every active
 /// human squadmate owns a usable non-worn copy, while sparing single-use consumables (<c>MaxUses == 1</c>) and—when
 /// <c>exemptJackpotKeysFromDampening</c> is enabled—all Keycards, all <c>43</c> curated <c>exemptFromDampening</c>
-/// items (the <c>13</c> Keycards, <c>29</c> <c>1..10</c>-use keys, and <c>Chekannaya 15</c>), and <c>&lt;= 10</c>-use modded keys (<c>ADR-03</c>, <c>REQ-09</c>).
+/// items (the <c>13</c> Keycards, <c>29</c> <c>1..10</c>-use keys, and <c>Chekannaya 15</c>), and <c>&lt;= 10</c>-use modded keys.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class OwnedKeyDampeningFeature : IKeyWeightFeature
