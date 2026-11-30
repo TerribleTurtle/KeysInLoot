@@ -85,12 +85,12 @@ public sealed class KeyCatalog : IKeyCatalog
 
         foreach (var (id, tpl) in items)
         {
-            if (IsAbstractKeyNode(id, tpl))
+            if (TemplateTraversal.IsAbstractKeyNode(id, tpl))
             {
                 continue;
             }
 
-            if (!TryResolveKeyKind(id, items, out KeyKind detectedKind))
+            if (!TemplateTraversal.TryResolveKeyKind(id, items, out KeyKind detectedKind))
             {
                 continue;
             }
@@ -114,18 +114,7 @@ public sealed class KeyCatalog : IKeyCatalog
 
             if (curatedById.TryGetValue(id, out var curated))
             {
-                descriptors.Add(new KeyDescriptor(
-                    Id: id,
-                    Name: curated.Name,
-                    Kind: curated.Kind,
-                    Rarity: curated.Rarity,
-                    MaxUses: liveMaxUses,
-                    IsCurated: true,
-                    IsMapEntryKey: curated.IsMapEntryKey,
-                    ExemptFromDampening: curated.ExemptFromDampening,
-                    HomeMaps: curated.HomeMaps,
-                    QuestIds: curated.QuestIds,
-                    CappedLooseSpawnMaps: curated.CappedLooseSpawnMaps));
+                descriptors.Add(curated with { MaxUses = liveMaxUses });
             }
             else
             {
@@ -154,67 +143,6 @@ public sealed class KeyCatalog : IKeyCatalog
         IsHydrated = true;
     }
 
-    private static bool IsAbstractKeyNode(MongoId id, TemplateItem tpl)
-    {
-        if (string.Equals(tpl.Type, "Node", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return id == BalanceConstants.KeyRootBaseclassId
-               || id == BalanceConstants.KeyMechanicalBaseclassId
-               || id == BalanceConstants.KeycardBaseclassId;
-    }
-
-    private static bool TryResolveKeyKind(
-        MongoId itemId,
-        Dictionary<MongoId, TemplateItem> items,
-        out KeyKind kind)
-    {
-        kind = KeyKind.Key;
-        var visited = new HashSet<MongoId> { itemId };
-        MongoId currentId = itemId;
-        bool sawKeycard = false;
-
-        for (int depth = 0; depth < BalanceConstants.MaxTemplateParentTraversalDepth; depth++)
-        {
-            if (!items.TryGetValue(currentId, out var currentTpl) || string.IsNullOrWhiteSpace(currentTpl.Parent))
-            {
-                return false;
-            }
-
-            MongoId parentId;
-            try
-            {
-                parentId = new MongoId(currentTpl.Parent);
-            }
-            catch
-            {
-                return false;
-            }
-
-            if (parentId == BalanceConstants.KeycardBaseclassId)
-            {
-                sawKeycard = true;
-            }
-
-            if (parentId == BalanceConstants.KeyRootBaseclassId)
-            {
-                kind = sawKeycard ? KeyKind.Keycard : KeyKind.Key;
-                return true;
-            }
-
-            if (!visited.Add(parentId))
-            {
-                return false;
-            }
-
-            currentId = parentId;
-        }
-
-        return false;
-    }
-
     private static KeyRarity ParseVanillaRarityPvE(string? rawRarity) =>
         rawRarity?.Trim().ToLowerInvariant() switch
         {
@@ -225,7 +153,7 @@ public sealed class KeyCatalog : IKeyCatalog
             _ => KeyRarity.NotExist
         };
 
-    private static Dictionary<MongoId, ParsedCatalogEntry> LoadCuratedEntries(
+    private static Dictionary<MongoId, KeyDescriptor> LoadCuratedEntries(
         string modDirectory,
         ISptLogger<KeyCatalog>? logger)
     {
@@ -257,53 +185,44 @@ public sealed class KeyCatalog : IKeyCatalog
         catch (Exception ex)
         {
             logger?.Warning($"[DynamicKeyLoot] Malformed data/key_catalog.jsonc ({ex.Message}); falling back to embedded catalog.");
-            string fallback = ConfigLoader.ReadEmbeddedText(BalanceConstants.EmbeddedDefaultCatalogResourceName);
-            root = JsonSerializer.Deserialize<CatalogRootDto>(fallback, ConfigLoader.JsoncOptions);
+            root = LoadEmbeddedCatalog();
         }
 
-        if (root != null && root.SchemaVersion != BalanceConstants.CurrentCatalogSchemaVersion)
+        if (root == null || root.SchemaVersion != BalanceConstants.CurrentCatalogSchemaVersion)
         {
+            string versionDesc = root == null ? "null" : root.SchemaVersion.ToString();
             logger?.Warning(
-                $"[DynamicKeyLoot] Unsupported schemaVersion {root.SchemaVersion} in data/key_catalog.jsonc (expected {BalanceConstants.CurrentCatalogSchemaVersion}); falling back to embedded catalog.");
-            string fallback = ConfigLoader.ReadEmbeddedText(BalanceConstants.EmbeddedDefaultCatalogResourceName);
-            root = JsonSerializer.Deserialize<CatalogRootDto>(fallback, ConfigLoader.JsoncOptions);
+                $"[DynamicKeyLoot] Unsupported schemaVersion {versionDesc} in data/key_catalog.jsonc (expected {BalanceConstants.CurrentCatalogSchemaVersion}); falling back to embedded catalog.");
+            root = LoadEmbeddedCatalog();
         }
 
-        var result = new Dictionary<MongoId, ParsedCatalogEntry>();
-        if (root?.Keys == null)
+        var result = new Dictionary<MongoId, KeyDescriptor>();
+        if (root == null)
+        {
+            return result;
+        }
+
+        LogUnknownCatalogKeys(root.ExtensionData, "data/key_catalog.jsonc root", logger);
+        if (root.Keys == null)
         {
             return result;
         }
 
         foreach (var entry in root.Keys)
         {
-            if (string.IsNullOrWhiteSpace(entry.Id) || entry.Id.Trim().Length != BalanceConstants.MongoIdHexLength)
+            if (entry == null || !TemplateTraversal.TryParseMongoId(entry.Id, out MongoId id))
             {
+                if (entry != null)
+                {
+                    logger?.Warning($"[DynamicKeyLoot] Ignoring catalog entry with malformed id '{entry.Id}' in data/key_catalog.jsonc.");
+                }
                 continue;
             }
 
-            MongoId id;
-            try
-            {
-                id = new MongoId(entry.Id.Trim());
-            }
-            catch
-            {
-                continue;
-            }
+            LogUnknownCatalogKeys(entry.ExtensionData, $"data/key_catalog.jsonc entry '{id}'", logger);
 
-            KeyKind kind = string.Equals(entry.Kind?.Trim(), "keycard", StringComparison.OrdinalIgnoreCase)
-                ? KeyKind.Keycard
-                : KeyKind.Key;
-
-            KeyRarity rarity = entry.Rarity?.Trim().ToLowerInvariant() switch
-            {
-                "common" => KeyRarity.Common,
-                "rare" => KeyRarity.Rare,
-                "superrare" => KeyRarity.SuperRare,
-                "apex" => KeyRarity.Apex,
-                _ => KeyRarity.NotExist
-            };
+            KeyKind kind = ParseCatalogKind(entry.Kind, id, logger);
+            KeyRarity rarity = ParseCatalogRarity(entry.Rarity, id, logger);
 
             var homeMaps = (entry.HomeMaps ?? [])
                 .Where(static m => !string.IsNullOrWhiteSpace(m))
@@ -313,16 +232,9 @@ public sealed class KeyCatalog : IKeyCatalog
             var questIds = new HashSet<MongoId>();
             foreach (string qStr in entry.QuestIds ?? [])
             {
-                if (!string.IsNullOrWhiteSpace(qStr) && qStr.Trim().Length == BalanceConstants.MongoIdHexLength)
+                if (TemplateTraversal.TryParseMongoId(qStr, out MongoId questId))
                 {
-                    try
-                    {
-                        questIds.Add(new MongoId(qStr.Trim()));
-                    }
-                    catch
-                    {
-                        // Ignore malformed quest ID
-                    }
+                    questIds.Add(questId);
                 }
             }
 
@@ -331,10 +243,13 @@ public sealed class KeyCatalog : IKeyCatalog
                 .Select(static m => m.Trim().ToLowerInvariant())
                 .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-            result[id] = new ParsedCatalogEntry(
+            result[id] = new KeyDescriptor(
+                Id: id,
                 Name: string.IsNullOrWhiteSpace(entry.Name) ? id.ToString() : entry.Name.Trim(),
                 Kind: kind,
                 Rarity: rarity,
+                MaxUses: BalanceConstants.DefaultFallbackMaxUses,
+                IsCurated: true,
                 IsMapEntryKey: entry.IsMapEntryKey,
                 ExemptFromDampening: entry.ExemptFromDampening,
                 HomeMaps: homeMaps,
@@ -345,23 +260,73 @@ public sealed class KeyCatalog : IKeyCatalog
         return result;
     }
 
-    private sealed record ParsedCatalogEntry(
-        string Name,
-        KeyKind Kind,
-        KeyRarity Rarity,
-        bool IsMapEntryKey,
-        bool ExemptFromDampening,
-        FrozenSet<string> HomeMaps,
-        FrozenSet<MongoId> QuestIds,
-        FrozenSet<string> CappedLooseSpawnMaps);
+    private static CatalogRootDto? LoadEmbeddedCatalog() =>
+        JsonSerializer.Deserialize<CatalogRootDto>(
+            ConfigLoader.ReadEmbeddedText(BalanceConstants.EmbeddedDefaultCatalogResourceName),
+            ConfigLoader.JsoncOptions);
+
+    private static KeyKind ParseCatalogKind(string? rawKind, MongoId entryId, ISptLogger<KeyCatalog>? logger)
+    {
+        string trimmed = rawKind?.Trim() ?? string.Empty;
+        if (string.Equals(trimmed, "key", StringComparison.OrdinalIgnoreCase))
+        {
+            return KeyKind.Key;
+        }
+
+        if (string.Equals(trimmed, "keycard", StringComparison.OrdinalIgnoreCase))
+        {
+            return KeyKind.Keycard;
+        }
+
+        logger?.Warning($"[DynamicKeyLoot] Unrecognized kind '{rawKind}' for catalog entry '{entryId}' in data/key_catalog.jsonc; defaulting to 'key'.");
+        return KeyKind.Key;
+    }
+
+    private static KeyRarity ParseCatalogRarity(string? rawRarity, MongoId entryId, ISptLogger<KeyCatalog>? logger)
+    {
+        switch (rawRarity?.Trim().ToLowerInvariant())
+        {
+            case "common":
+                return KeyRarity.Common;
+            case "rare":
+                return KeyRarity.Rare;
+            case "superrare":
+                return KeyRarity.SuperRare;
+            case "apex":
+                return KeyRarity.Apex;
+            default:
+                logger?.Warning($"[DynamicKeyLoot] Unrecognized rarity '{rawRarity}' for catalog entry '{entryId}' in data/key_catalog.jsonc; defaulting to 'NotExist'.");
+                return KeyRarity.NotExist;
+        }
+    }
+
+    private static void LogUnknownCatalogKeys(
+        Dictionary<string, JsonElement>? extensionData,
+        string scopeLabel,
+        ISptLogger<KeyCatalog>? logger)
+    {
+        if (extensionData is not { Count: > 0 } || logger == null)
+        {
+            return;
+        }
+
+        string keysJoined = string.Join(", ", extensionData.Keys.OrderBy(k => k, StringComparer.Ordinal));
+        logger.Warning($"[DynamicKeyLoot] Unrecognized field(s) in {scopeLabel}: [{keysJoined}]. Check spelling against schemas/key_catalog.schema.json.");
+    }
 
     private sealed class CatalogRootDto
     {
+        [JsonPropertyName("$schema")]
+        public string? Schema { get; set; }
+
         [JsonPropertyName("schemaVersion")]
         public int SchemaVersion { get; set; }
 
         [JsonPropertyName("keys")]
         public List<CatalogEntryDto>? Keys { get; set; }
+
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? ExtensionData { get; set; }
     }
 
     private sealed class CatalogEntryDto
@@ -392,5 +357,8 @@ public sealed class KeyCatalog : IKeyCatalog
 
         [JsonPropertyName("cappedLooseSpawnMaps")]
         public List<string>? CappedLooseSpawnMaps { get; set; }
+
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? ExtensionData { get; set; }
     }
 }

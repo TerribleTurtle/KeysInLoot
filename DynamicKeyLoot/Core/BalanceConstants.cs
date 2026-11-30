@@ -123,7 +123,7 @@ public static class BalanceConstants
 
     /// <summary>
     /// Exact DI <c>TypePriority</c> (<c>1,000,000</c>) for <c>DynamicKeyLootLatePlugin</c>, running
-    /// after <c>DrakiaXYZ-LiveFleaPrices</c> (<c>OnLoadOrder.RagfairCallbacks - 2</c>) and late custom map/trader mods.
+    /// after <c>DrakiaXYZ-LiveFleaPrices</c> (<c>OnLoadOrder.PostLoad - 2</c> = <c>999,998</c>) and late custom map/trader mods.
     /// </summary>
     public const int LateLoadPriority = OnLoadOrder.PostLoad;
 

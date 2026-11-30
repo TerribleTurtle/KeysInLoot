@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using DynamicKeyLoot.Core;
 using DynamicKeyLoot.Features;
 using DynamicKeyLoot.Tests.Simulation;
-using SPTarkov.Server.Core.Helpers.Server;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
 
@@ -150,14 +149,13 @@ public sealed class EconomyAndGridTests
         var envD = snapshot.CreateFreshEnvironment();
         envD.RagfairConfig.Dynamic.GenerateBaseFleaPrices.UseHandbookPrice = true;
         var cfgZeroTrader = new ConfigProvider(
-            TestLoggerProxy.Create<ConfigProvider>(),
-            (ModHelper)RuntimeHelpers.GetUninitializedObject(typeof(ModHelper)));
-        cfgZeroTrader.OverrideInMemory(new DynamicKeyLootConfig
-        {
-            Preset = "Balanced",
-            TraderPriceMultiplier = 0.0,
-            FleaPriceMultiplier = 0.80
-        });
+            ConfigLoader.Resolve(new DynamicKeyLootConfig
+            {
+                Preset = "Balanced",
+                TraderPriceMultiplier = 0.0,
+                FleaPriceMultiplier = 0.80
+            }),
+            AppContext.BaseDirectory);
         var econD = new EconomyFeature(
             cfgZeroTrader,
             simCtx.KeyCatalog,

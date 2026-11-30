@@ -29,10 +29,11 @@
         "Hardcore",
         "Balanced",
         "Casual",
-        "Custom"
+        "Custom",
+        "Disabled"
       ],
       "default": "Balanced",
-      "description": "Built-in balance personality ('Hardcore', 'Balanced', 'Casual') or 'Custom' for full manual control."
+      "description": "Built-in balance personality ('Hardcore', 'Balanced', 'Casual'), 'Custom' for manual control, or 'Disabled' to turn the mod off."
     },
     "spawnWeightMultiplier": {
       "type": "number",
@@ -175,7 +176,10 @@
       "description": "Logs startup container grid-cap snapshots and per-raid map, party level, and active player count to the server console."
     },
     "mapMultipliers": {
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "description": "Case-insensitive per-map container key multipliers merged over built-in defaults (customs: 1.20, laboratory: 1.25, labyrinth: 1.25).",
       "additionalProperties": {
         "type": "number",
@@ -183,7 +187,10 @@
       }
     },
     "containerMultipliers": {
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "description": "Case-insensitive per-container-family multipliers (jacket/jackets, duffle/duffleBag/duffleBags, deadScav/deadScavs, filingCabinet/filingCabinetDrawer/drawer/drawers, safe/safes).",
       "propertyNames": {
         "pattern": "^([jJ][aA][cC][kK][eE][tT][sS]?|[dD][uU][fF][fF][lL][eE]([bB][aA][gG][sS]?)?|[dD][eE][aA][dD][sS][cC][aA][vV][sS]?|[fF][iI][lL][iI][nN][gG][cC][aA][bB][iI][nN][eE][tT]([dD][rR][aA][wW][eE][rR])?|[dD][rR][aA][wW][eE][rR][sS]?|[sS][aA][fF][eE][sS]?)$"
@@ -199,45 +206,53 @@
   },
   "$defs": {
     "rarityWeights": {
-      "type": "object",
-      "required": [
-        "notExist",
-        "common",
-        "rare",
-        "superRare",
-        "apex"
+      "type": [
+        "object",
+        "null"
       ],
       "additionalProperties": false,
       "properties": {
         "notExist": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "common": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "rare": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "superRare": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "apex": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         }
       }
     },
     "tierRatios": {
-      "type": "object",
-      "required": [
-        "key",
-        "keycard",
-        "safeKey",
-        "safeKeycard"
+      "type": [
+        "object",
+        "null"
       ],
       "additionalProperties": false,
       "properties": {
@@ -256,82 +271,110 @@
       }
     },
     "targetKeysPer100": {
-      "type": "object",
-      "required": [
-        "jacket",
-        "duffleBag",
-        "deadScav",
-        "filingCabinetDrawer",
-        "safe"
+      "type": [
+        "object",
+        "null"
       ],
       "additionalProperties": false,
       "properties": {
         "jacket": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "duffleBag": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "deadScav": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "filingCabinetDrawer": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "safe": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         }
       }
     },
     "levelCurve": {
-      "type": "object",
-      "required": [
-        "minLevel",
-        "fullLevel",
-        "maxLevel",
-        "rareAtMin",
-        "superRareAtMin",
-        "apexAtMin",
-        "keycardAtMin",
-        "highTierAtMax"
+      "type": [
+        "object",
+        "null"
       ],
       "additionalProperties": false,
       "properties": {
         "minLevel": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1
         },
         "fullLevel": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1
         },
         "maxLevel": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1
         },
         "rareAtMin": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "superRareAtMin": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "apexAtMin": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "keycardAtMin": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "highTierAtMax": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         }
       }
@@ -355,70 +398,121 @@
       }
     },
     "customPresetSettings": {
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "additionalProperties": false,
       "properties": {
         "fleaPriceMultiplier": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "traderPriceMultiplier": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "enableLevelScaling": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "levelCurve": {
           "$ref": "#/$defs/levelCurve"
         },
         "enableHomeMapBoost": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "homeMapBoostMultiplier": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 1.0
         },
         "enableOwnedKeyDampening": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "ownedKeyMultiplier": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0,
           "maximum": 1.0
         },
         "exemptJackpotKeysFromDampening": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "enableQuestKeyBoost": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "questKeyBoostMultiplier": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 1.0
         },
         "enableLooseKeyBoost": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "looseKeyMultiplier": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.0
         },
         "maxLooseKeyProbability": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0.01,
           "maximum": 0.95
         },
         "overrideLootDistribution": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "minCellsH": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1,
           "maximum": 14
         },
         "minCellsV": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1,
           "maximum": 14
         },
@@ -456,7 +550,10 @@
           "$ref": "#/$defs/tierRatios"
         },
         "customContainerTargets": {
-          "type": "object",
+          "type": [
+            "object",
+            "null"
+          ],
           "description": "Extra container template MongoIds to inject keys into (at N keys per 100 containers) without modifying their grids.",
           "propertyNames": {
             "pattern": "^[0-9a-fA-F]{24}$"

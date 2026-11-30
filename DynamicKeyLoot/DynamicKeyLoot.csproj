@@ -31,6 +31,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="DynamicKeyLoot.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="..\config.jsonc" LogicalName="DynamicKeyLoot.default_config.jsonc" />
     <EmbeddedResource Include="..\data\key_catalog.jsonc" LogicalName="DynamicKeyLoot.default_key_catalog.jsonc" />
     <None Include="..\config.jsonc">

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -10,7 +11,6 @@ using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
-using SPTarkov.Server.Core.Helpers.Server;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
 using SPTarkov.Server.Core.Models.Spt.Config;
@@ -33,6 +33,10 @@ public sealed class CoreAndConfigTests
         Assert.Matches(new Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$"), meta.ModGuid);
         Assert.Equal("3.0.0", meta.Version.ToString());
         Assert.Equal("~4.1.0", meta.SptVersion.ToString());
+        Assert.True(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.1.0")));
+        Assert.True(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.1.6")));
+        Assert.False(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.0.13")));
+        Assert.False(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.2.0")));
         Assert.NotNull(meta.Incompatibilities);
         Assert.Contains("DJ-KeysInLootExtended", meta.Incompatibilities!);
         Assert.Contains("MusicManiac-KeysInLoot", meta.Incompatibilities!);
@@ -123,7 +127,6 @@ public sealed class CoreAndConfigTests
         services.AddSingleton(env.RagfairConfig);
         services.AddSingleton(new ItemFilterService(env.ItemConfig));
         services.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
-        services.AddSingleton((ModHelper)RuntimeHelpers.GetUninitializedObject(typeof(ModHelper)));
         services.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
         services.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
         services.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
@@ -198,7 +201,7 @@ public sealed class CoreAndConfigTests
             string configPath = System.IO.Path.Combine(tempDir, "config.jsonc");
 
             // 1. Missing config -> writes embedded v4 Balanced default
-            var (_, freshResolved) = ConfigLoader.LoadOrMigrate(tempDir);
+            ResolvedSettings freshResolved = ConfigLoader.LoadOrMigrate(tempDir);
             Assert.True(File.Exists(configPath));
             Assert.Equal(PresetName.Balanced, freshResolved.Preset);
             Assert.True(freshResolved.Enabled);
@@ -207,7 +210,7 @@ public sealed class CoreAndConfigTests
             // 2. Legacy v3 config -> creates config.v3.backup.jsonc and writes fresh v4
             string legacyV3 = "{ \"configVersion\": 3, \"preset\": \"Casual\", \"reduceCommonKeys\": true }";
             File.WriteAllText(configPath, legacyV3, Encoding.UTF8);
-            var (_, migrated1) = ConfigLoader.LoadOrMigrate(tempDir);
+            ResolvedSettings migrated1 = ConfigLoader.LoadOrMigrate(tempDir);
             Assert.Equal(PresetName.Balanced, migrated1.Preset);
             string firstBackup = System.IO.Path.Combine(tempDir, "config.v3.backup.jsonc");
             Assert.True(File.Exists(firstBackup));
@@ -216,7 +219,7 @@ public sealed class CoreAndConfigTests
             // 3. Second v3 migration -> preserves first backup and writes timestamped backup
             string secondLegacyV3 = "{ \"configVersion\": 3, \"preset\": \"Hardcore\" }";
             File.WriteAllText(configPath, secondLegacyV3, Encoding.UTF8);
-            var (_, _) = ConfigLoader.LoadOrMigrate(tempDir);
+            _ = ConfigLoader.LoadOrMigrate(tempDir);
             Assert.Equal(legacyV3, File.ReadAllText(firstBackup, Encoding.UTF8));
             string[] allBackups = Directory.GetFiles(tempDir, "config.v3*.backup.jsonc");
             Assert.Equal(2, allBackups.Length);
@@ -277,11 +280,341 @@ public sealed class CoreAndConfigTests
                 MinCellsV = 99
             }
         });
-        Assert.Equal(BalanceConstants.DefaultSpawnWeightMultiplier, sanitized.SpawnWeightMultiplier);
-        Assert.Equal(BalanceConstants.MinMaxCombinedKeyMultiplier, sanitized.MaxCombinedKeyMultiplier);
-        Assert.Equal(BalanceConstants.MaxLooseSaturationCeiling, sanitized.MaxLooseKeyProbability);
-        Assert.Equal(BalanceConstants.MinContainerGridCells, sanitized.MinCellsH);
-        Assert.Equal(BalanceConstants.MaxContainerGridCells, sanitized.MinCellsV);
+        Assert.Equal(1.0, sanitized.SpawnWeightMultiplier);
+        Assert.Equal(1.0, sanitized.MaxCombinedKeyMultiplier);
+        Assert.Equal(0.95, sanitized.MaxLooseKeyProbability);
+        Assert.Equal(1, sanitized.MinCellsH);
+        Assert.Equal(14, sanitized.MinCellsV);
+    }
+
+    [Fact]
+    public void ConfigSchema_TestJson_ShouldAcceptPartialCustomNullsAndDisabled_AndRejectUnknownFields()
+    {
+        string schemaPath = System.IO.Path.Combine(AppContext.BaseDirectory, "schemas", "config.schema.json");
+        Assert.True(File.Exists(schemaPath));
+
+        (string Name, string Json, bool ExpectedValid)[] cases =
+        [
+            (
+                "PartialCustom",
+                """{"configVersion":4,"enabled":true,"preset":"Custom","custom":{"targetKeysPer100Containers":{"jacket":20.0},"levelCurve":{"fullLevel":18},"tierRatios":{"key":{"apex":0.1}}}}""",
+                true
+            ),
+            (
+                "NullablesAndNestedNulls",
+                """{"configVersion":4,"enabled":true,"preset":"Custom","mapMultipliers":null,"containerMultipliers":null,"custom":{"fleaPriceMultiplier":null,"levelCurve":null,"targetKeysPer100Containers":{"jacket":null},"tierRatios":{"key":null,"safeKey":{"apex":null}},"customContainerTargets":null}}""",
+                true
+            ),
+            (
+                "DisabledWithNullCustom",
+                """{"configVersion":4,"enabled":true,"preset":"Disabled","mapMultipliers":null,"containerMultipliers":null,"custom":null}""",
+                true
+            ),
+            (
+                "RejectUnknownNestedTargetKey",
+                """{"configVersion":4,"enabled":true,"preset":"Custom","custom":{"targetKeysPer100Containers":{"jackets":20.0}}}""",
+                false
+            ),
+            (
+                "RejectInvalidPreset",
+                """{"configVersion":4,"enabled":true,"preset":"Ultra"}""",
+                false
+            ),
+        ];
+
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_schema_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var caseFiles = new List<(string Name, string FilePath, bool ExpectedValid)>(cases.Length);
+            foreach (var (name, json, expected) in cases)
+            {
+                string fp = System.IO.Path.Combine(tempDir, $"{name}.json");
+                File.WriteAllText(fp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                caseFiles.Add((name, fp, expected));
+            }
+
+            string scriptPath = System.IO.Path.Combine(tempDir, "validate.ps1");
+            var sb = new StringBuilder();
+            sb.AppendLine("param([string]$SchemaPath, [string]$Dir)");
+            sb.AppendLine("Get-ChildItem -LiteralPath $Dir -Filter '*.json' | Sort-Object Name | ForEach-Object {");
+            sb.AppendLine("    $raw = [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8)");
+            sb.AppendLine("    $ok = Test-Json -Json $raw -SchemaFile $SchemaPath -ErrorAction SilentlyContinue");
+            sb.AppendLine("    Write-Output \"$($_.BaseName)=$ok\"");
+            sb.AppendLine("}");
+            File.WriteAllText(scriptPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            var psi = new ProcessStartInfo("pwsh")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-File");
+            psi.ArgumentList.Add(scriptPath);
+            psi.ArgumentList.Add(schemaPath);
+            psi.ArgumentList.Add(tempDir);
+
+            using Process proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start pwsh.");
+            string stdout = proc.StandardOutput.ReadToEnd();
+            string stderr = proc.StandardError.ReadToEnd();
+            proc.WaitForExit();
+            Assert.True(proc.ExitCode == 0, $"pwsh Test-Json runner failed (exit {proc.ExitCode}): {stderr}");
+
+            var results = stdout
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Split('=', 2))
+                .Where(parts => parts.Length == 2)
+                .ToDictionary(parts => parts[0], parts => bool.Parse(parts[1]), StringComparer.Ordinal);
+
+            foreach (var (name, _, expected) in caseFiles)
+            {
+                Assert.True(results.ContainsKey(name), $"Missing Test-Json output for '{name}'. Output:\n{stdout}");
+                Assert.Equal(expected, results[name]);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ConfigLoader_ShouldWarnOnNestedCustomTypos_AndCreateLegacyCorruptAndInvalidBackups()
+    {
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_nested_cfg_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string configPath = System.IO.Path.Combine(tempDir, "config.jsonc");
+
+            // 1. Nested [JsonExtensionData] typos across all custom sub-objects + lowercase ItemCountWeight JSON binding
+            string nestedTypoJson = """
+            {
+              "configVersion": 4,
+              "enabled": true,
+              "preset": "Custom",
+              "custom": {
+                "overrideLootDistribution": true,
+                "jacketsItemCounts": [
+                  { "count": 1, "relativeProbability": 700 },
+                  { "count": 2, "relativeProbability": 300 }
+                ],
+                "levelCurve": { "fullLevel": 20, "typoCurveField": 99 },
+                "targetKeysPer100Containers": { "jacket": 18.0, "jackets": 25.0 },
+                "tierRatios": {
+                  "typoTierGroup": {},
+                  "key": { "superrare": 0.5 },
+                  "keycard": { "typoKeycardRarity": 0.1 },
+                  "safeKey": { "typoSafeKeyRarity": 0.2 },
+                  "safeKeycard": { "typoSafeKeycardRarity": 0.3 }
+                }
+              }
+            }
+            """;
+            File.WriteAllText(configPath, nestedTypoJson, Encoding.UTF8);
+            var (logger, recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings resolved = ConfigLoader.LoadOrMigrate(tempDir, logger);
+
+            Assert.Equal(20, resolved.LevelCurve.FullLevel);
+            Assert.Equal(18.0, resolved.TargetKeysPer100.Jacket);
+            Assert.NotNull(resolved.JacketsItemCounts);
+            Assert.Equal(2, resolved.JacketsItemCounts!.Count);
+            Assert.Equal(700f, resolved.JacketsItemCounts[0].RelativeProbability);
+
+            Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoCurveField", StringComparison.Ordinal));
+            Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("jackets", StringComparison.Ordinal));
+            Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoTierGroup", StringComparison.Ordinal));
+            Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("superrare", StringComparison.Ordinal));
+            Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoKeycardRarity", StringComparison.Ordinal));
+            Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoSafeKeyRarity", StringComparison.Ordinal));
+            Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoSafeKeycardRarity", StringComparison.Ordinal));
+
+            // 2. Missing configVersion -> config.vlegacy.backup.jsonc
+            File.WriteAllText(configPath, """{ "preset": "Casual" }""", Encoding.UTF8);
+            ResolvedSettings legacyResolved = ConfigLoader.LoadOrMigrate(tempDir);
+            Assert.Equal(PresetName.Balanced, legacyResolved.Preset);
+            Assert.True(File.Exists(System.IO.Path.Combine(tempDir, "config.vlegacy.backup.jsonc")));
+
+            // 3. Malformed JSONC -> config.corrupt.backup.jsonc
+            File.WriteAllText(configPath, "{ not valid jsonc", Encoding.UTF8);
+            ResolvedSettings corruptResolved = ConfigLoader.LoadOrMigrate(tempDir);
+            Assert.Equal(PresetName.Balanced, corruptResolved.Preset);
+            Assert.True(File.Exists(System.IO.Path.Combine(tempDir, "config.corrupt.backup.jsonc")));
+
+            // 4. Valid JSON with configVersion: 4 but wrong field type -> config.v4-invalid.backup.jsonc
+            File.WriteAllText(configPath, """{ "configVersion": 4, "enabled": "not-a-boolean" }""", Encoding.UTF8);
+            ResolvedSettings invalidResolved = ConfigLoader.LoadOrMigrate(tempDir);
+            Assert.Equal(PresetName.Balanced, invalidResolved.Preset);
+            Assert.True(File.Exists(System.IO.Path.Combine(tempDir, "config.v4-invalid.backup.jsonc")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ConfigLoader_Resolve_ShouldCanonicalizeMapMultipliersAliases_AndOverrideBuiltInDefaults()
+    {
+        var resolved = ConfigLoader.Resolve(new DynamicKeyLootConfig
+        {
+            Preset = "Balanced",
+            MapMultipliers = new Dictionary<string, double>
+            {
+                ["bigmap"] = 1.0,
+                ["tarkovstreets"] = 1.4,
+                ["rezervbase"] = 1.3,
+                ["sandbox"] = 1.1,
+                ["sandbox_high"] = 1.2,
+                ["custom_mod_map"] = 1.7
+            }
+        });
+
+        Assert.Equal(1.0, resolved.MapMultipliers["customs"]);
+        Assert.False(resolved.MapMultipliers.ContainsKey("bigmap"));
+        Assert.Equal(1.0, ContainerLootFeature.ResolveMapMultiplier("bigmap", resolved.MapMultipliers));
+        Assert.Equal(1.0, ContainerLootFeature.ResolveMapMultiplier("customs", resolved.MapMultipliers));
+
+        Assert.Equal(1.4, resolved.MapMultipliers["streets"]);
+        Assert.False(resolved.MapMultipliers.ContainsKey("tarkovstreets"));
+        Assert.Equal(1.4, ContainerLootFeature.ResolveMapMultiplier("tarkovstreets", resolved.MapMultipliers));
+
+        Assert.Equal(1.3, resolved.MapMultipliers["reserve"]);
+        Assert.False(resolved.MapMultipliers.ContainsKey("rezervbase"));
+        Assert.Equal(1.3, ContainerLootFeature.ResolveMapMultiplier("rezervbase", resolved.MapMultipliers));
+
+        Assert.Equal(1.1, resolved.MapMultipliers["ground_zero"]);
+        Assert.False(resolved.MapMultipliers.ContainsKey("sandbox"));
+        Assert.Equal(1.1, ContainerLootFeature.ResolveMapMultiplier("sandbox", resolved.MapMultipliers));
+
+        Assert.Equal(1.2, resolved.MapMultipliers["ground_zero_high"]);
+        Assert.Equal(1.7, resolved.MapMultipliers["custom_mod_map"]);
+
+        var streetsLegacy = ConfigLoader.Resolve(new DynamicKeyLootConfig
+        {
+            Preset = "Balanced",
+            MapMultipliers = new Dictionary<string, double>
+            {
+                ["streets_of_tarkov"] = 1.65
+            }
+        });
+        Assert.Equal(1.65, streetsLegacy.MapMultipliers["streets"]);
+        Assert.False(streetsLegacy.MapMultipliers.ContainsKey("streets_of_tarkov"));
+        Assert.Equal(1.65, ContainerLootFeature.ResolveMapMultiplier("tarkovstreets", streetsLegacy.MapMultipliers));
+    }
+
+    [Fact]
+    public void KeyCatalog_ShouldFallbackToEmbedded_WarnOnTyposAndBadEnums_ExcludeOneRubAndGuardCycles()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_cat_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // 1. Embedded fallback when data/key_catalog.jsonc is absent on disk (zero warnings)
+            var env1 = snapshot.CreateFreshEnvironment();
+            var (logger1, recorder1) = TestLoggerProxy.CreateRecording<KeyCatalog>();
+            var emptyDirConfig = new ConfigProvider(ConfigLoader.Resolve(new DynamicKeyLootConfig()), tempDir);
+            var catEmbedded = new KeyCatalog(emptyDirConfig, env1.TemplateTable, new ItemFilterService(env1.ItemConfig), logger1);
+            catEmbedded.Hydrate();
+
+            Assert.Equal(217, catEmbedded.Keys.Count);
+            Assert.DoesNotContain(recorder1.Entries, e => e.Level == "Warning");
+
+            // 2. Disk catalog with unknown root/entry fields and invalid kind/rarity logs warnings
+            string dataDir = System.IO.Path.Combine(tempDir, "data");
+            Directory.CreateDirectory(dataDir);
+            string diskCatalogPath = System.IO.Path.Combine(dataDir, "key_catalog.jsonc");
+            string badCatalogJson = """
+            {
+              "$schema": "../schemas/key_catalog.schema.json",
+              "schemaVersion": 1,
+              "typoCatalogRoot": 42,
+              "keys": [
+                {
+                  "id": "5780cf7f2459777de4559322",
+                  "name": "Dorm room 314 marked key",
+                  "kind": "keyfob",
+                  "rarity": "mythic",
+                  "isMapEntryKey": false,
+                  "exemptFromDampening": true,
+                  "homeMaps": ["bigmap"],
+                  "questIds": [],
+                  "cappedLooseSpawnMaps": [],
+                  "typoCatalogEntryField": "oops"
+                }
+              ]
+            }
+            """;
+            File.WriteAllText(diskCatalogPath, badCatalogJson, Encoding.UTF8);
+
+            var env2 = snapshot.CreateFreshEnvironment();
+            var (logger2, recorder2) = TestLoggerProxy.CreateRecording<KeyCatalog>();
+            var catTypo = new KeyCatalog(emptyDirConfig, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), logger2);
+            catTypo.Hydrate();
+
+            Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("typoCatalogRoot", StringComparison.Ordinal));
+            Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("typoCatalogEntryField", StringComparison.Ordinal));
+            Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("keyfob", StringComparison.Ordinal));
+            Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("mythic", StringComparison.Ordinal));
+
+            // 2b. Corrupt & wrong-schemaVersion disk catalog -> warns and falls back to embedded 217-key catalog
+            File.WriteAllText(diskCatalogPath, "{ malformed catalog", Encoding.UTF8);
+            var (loggerCorrupt, recorderCorrupt) = TestLoggerProxy.CreateRecording<KeyCatalog>();
+            var catCorrupt = new KeyCatalog(emptyDirConfig, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), loggerCorrupt);
+            catCorrupt.Hydrate();
+            Assert.Equal(217, catCorrupt.Keys.Count);
+            Assert.Equal(22, catCorrupt.Keys.Count(k => k.Rarity == KeyRarity.Apex));
+            Assert.Contains(recorderCorrupt.Entries, e => e.Level == "Warning" && e.Message.Contains("Malformed", StringComparison.Ordinal));
+
+            File.WriteAllText(diskCatalogPath, """{ "schemaVersion": 99, "keys": [] }""", Encoding.UTF8);
+            var (loggerBadVer, recorderBadVer) = TestLoggerProxy.CreateRecording<KeyCatalog>();
+            var catBadVer = new KeyCatalog(emptyDirConfig, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), loggerBadVer);
+            catBadVer.Hydrate();
+            Assert.Equal(217, catBadVer.Keys.Count);
+            Assert.Contains(recorderBadVer.Entries, e => e.Level == "Warning" && e.Message.Contains("schemaVersion 99", StringComparison.Ordinal));
+
+            // 3. 1 RUB puzzle key exclusion + cyclic Parent guard (A -> B -> A, C -> C) + zero warnings on shipped catalog
+            var env3 = snapshot.CreateFreshEnvironment();
+            var puzzleKeyId = new MongoId("cccccccccccccccccccccccc");
+            var cycleA = new MongoId("ddddddddddddddddddddddd1");
+            var cycleB = new MongoId("ddddddddddddddddddddddd2");
+            var selfCycle = new MongoId("ddddddddddddddddddddddd3");
+
+            AddModdedKeyTemplate(env3.TemplateTable, puzzleKeyId, BalanceConstants.KeyMechanicalBaseclassId, "Common", hbPrice: 1.0, maxUses: 1);
+            AddModdedKeyTemplate(env3.TemplateTable, cycleA, cycleB, "Rare", hbPrice: 50_000, maxUses: 10);
+            AddModdedKeyTemplate(env3.TemplateTable, cycleB, cycleA, "Rare", hbPrice: 50_000, maxUses: 10);
+            AddModdedKeyTemplate(env3.TemplateTable, selfCycle, selfCycle, "Rare", hbPrice: 50_000, maxUses: 10);
+
+            var shippedDirConfig = new ConfigProvider(ConfigLoader.Resolve(new DynamicKeyLootConfig()), AppContext.BaseDirectory);
+            var (logger3, recorder3) = TestLoggerProxy.CreateRecording<KeyCatalog>();
+            var catGuard = new KeyCatalog(shippedDirConfig, env3.TemplateTable, new ItemFilterService(env3.ItemConfig), logger3);
+            catGuard.Hydrate();
+
+            Assert.Equal(217, catGuard.Keys.Count);
+            Assert.False(catGuard.ById.ContainsKey(puzzleKeyId));
+            Assert.False(catGuard.ById.ContainsKey(cycleA));
+            Assert.False(catGuard.ById.ContainsKey(cycleB));
+            Assert.False(catGuard.ById.ContainsKey(selfCycle));
+            Assert.DoesNotContain(recorder3.Entries, e => e.Level == "Warning");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 
     [Fact]
@@ -325,8 +658,7 @@ public sealed class CoreAndConfigTests
         AddModdedKeyTemplate(env2.TemplateTable, moddedRareId, BalanceConstants.KeyMechanicalBaseclassId, "Rare", hbPrice: 120_000, maxUses: 25);
         AddModdedKeyTemplate(env2.TemplateTable, moddedApexId, BalanceConstants.KeycardBaseclassId, "Superrare", hbPrice: 750_000, maxUses: 8);
 
-        var modHelper = (ModHelper)RuntimeHelpers.GetUninitializedObject(typeof(ModHelper));
-        var cfg = new ConfigProvider(TestLoggerProxy.Create<ConfigProvider>(), modHelper);
+        var cfg = new ConfigProvider(ConfigLoader.Resolve(new DynamicKeyLootConfig()), AppContext.BaseDirectory);
         var cat2 = new KeyCatalog(cfg, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
         cat2.Hydrate();
 

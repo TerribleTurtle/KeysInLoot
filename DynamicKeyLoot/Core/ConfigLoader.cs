@@ -4,14 +4,12 @@ using System.Text;
 using System.Text.Json;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
-using SPTarkov.Server.Core.Helpers.Server;
 using SPTarkov.Server.Core.Models.Common;
 
 namespace DynamicKeyLoot.Core;
 
 public interface IConfigProvider
 {
-    DynamicKeyLootConfig RawConfig { get; }
     ResolvedSettings Settings { get; }
     string ModDirectory { get; }
 }
@@ -24,44 +22,20 @@ public interface IConfigProvider
 [Injectable(InjectionType.Singleton)]
 public sealed class ConfigProvider : IConfigProvider
 {
-    public DynamicKeyLootConfig RawConfig { get; private set; }
-    public ResolvedSettings Settings { get; private set; }
+    public ResolvedSettings Settings { get; }
     public string ModDirectory { get; }
 
-    public ConfigProvider(ISptLogger<ConfigProvider> logger, ModHelper modHelper)
+    public ConfigProvider(ISptLogger<ConfigProvider> logger)
     {
-        string modDir = ResolveModDirectory(modHelper);
-        ModDirectory = modDir;
-        (RawConfig, Settings) = ConfigLoader.LoadOrMigrate(modDir, logger);
-    }
-
-    /// <summary>Allows in-memory test harnesses to replace the active config without touching disk.</summary>
-    public void OverrideInMemory(DynamicKeyLootConfig rawConfig, ISptLogger<ConfigProvider>? logger = null)
-    {
-        RawConfig = rawConfig;
-        Settings = ConfigLoader.Resolve(rawConfig, logger);
-    }
-
-    private static string ResolveModDirectory(ModHelper? modHelper)
-    {
-        try
-        {
-            if (modHelper != null)
-            {
-                string resolved = modHelper.GetAbsolutePathToModFolder(typeof(ConfigProvider).Assembly);
-                if (!string.IsNullOrWhiteSpace(resolved) && Directory.Exists(resolved))
-                {
-                    return resolved;
-                }
-            }
-        }
-        catch
-        {
-            // Fallback to assembly location in headless unit tests where ModHelper is uninitialized.
-        }
-
         string? asmDir = System.IO.Path.GetDirectoryName(typeof(ConfigProvider).Assembly.Location);
-        return !string.IsNullOrWhiteSpace(asmDir) ? asmDir : AppContext.BaseDirectory;
+        ModDirectory = !string.IsNullOrWhiteSpace(asmDir) ? asmDir : AppContext.BaseDirectory;
+        Settings = ConfigLoader.LoadOrMigrate(ModDirectory, logger);
+    }
+
+    internal ConfigProvider(ResolvedSettings settings, string modDirectory)
+    {
+        Settings = settings;
+        ModDirectory = modDirectory;
     }
 }
 
@@ -74,7 +48,7 @@ public static class ConfigLoader
         PropertyNameCaseInsensitive = false
     };
 
-    public static (DynamicKeyLootConfig Raw, ResolvedSettings Resolved) LoadOrMigrate(
+    public static ResolvedSettings LoadOrMigrate(
         string modDirectory,
         ISptLogger<ConfigProvider>? logger = null)
     {
@@ -84,9 +58,7 @@ public static class ConfigLoader
         if (!File.Exists(configPath))
         {
             TryWriteFileUtf8NoBom(configPath, defaultText, logger);
-            var freshRaw = JsonSerializer.Deserialize<DynamicKeyLootConfig>(defaultText, JsoncOptions)
-                           ?? new DynamicKeyLootConfig();
-            return (freshRaw, Resolve(freshRaw, logger));
+            return LoadDefault(defaultText, logger);
         }
 
         string existingText;
@@ -97,9 +69,7 @@ public static class ConfigLoader
         catch (Exception ex)
         {
             logger?.Error($"[DynamicKeyLoot] Failed reading '{configPath}': {ex.Message}. Falling back to embedded default config.");
-            var fallbackRaw = JsonSerializer.Deserialize<DynamicKeyLootConfig>(defaultText, JsoncOptions)
-                              ?? new DynamicKeyLootConfig();
-            return (fallbackRaw, Resolve(fallbackRaw, logger));
+            return LoadDefault(defaultText, logger);
         }
 
         int? detectedVersion = TryDetectConfigVersion(existingText, out bool validJson);
@@ -108,9 +78,7 @@ public static class ConfigLoader
             string backupName = CreateNonClobberingBackup(modDirectory, configPath, "corrupt", logger);
             TryWriteFileUtf8NoBom(configPath, defaultText, logger);
             logger?.Warning($"[DynamicKeyLoot] Malformed JSONC in config.jsonc; backed up to '{backupName}' and wrote fresh v{BalanceConstants.CurrentConfigVersion} config.");
-            var resetRaw = JsonSerializer.Deserialize<DynamicKeyLootConfig>(defaultText, JsoncOptions)
-                           ?? new DynamicKeyLootConfig();
-            return (resetRaw, Resolve(resetRaw, logger));
+            return LoadDefault(defaultText, logger);
         }
 
         if (detectedVersion != BalanceConstants.CurrentConfigVersion)
@@ -120,25 +88,21 @@ public static class ConfigLoader
             TryWriteFileUtf8NoBom(configPath, defaultText, logger);
             logger?.Warning(
                 $"[DynamicKeyLoot] Detected legacy config ({verLabel}); backed up to '{backupName}' and migrated to fresh configVersion {BalanceConstants.CurrentConfigVersion} (Balanced preset).");
-            var migratedRaw = JsonSerializer.Deserialize<DynamicKeyLootConfig>(defaultText, JsoncOptions)
-                              ?? new DynamicKeyLootConfig();
-            return (migratedRaw, Resolve(migratedRaw, logger));
+            return LoadDefault(defaultText, logger);
         }
 
         try
         {
             var parsed = JsonSerializer.Deserialize<DynamicKeyLootConfig>(existingText, JsoncOptions)
                          ?? new DynamicKeyLootConfig();
-            return (parsed, Resolve(parsed, logger));
+            return Resolve(parsed, logger);
         }
         catch (Exception ex)
         {
             string backupName = CreateNonClobberingBackup(modDirectory, configPath, $"v{BalanceConstants.CurrentConfigVersion}-invalid", logger);
             TryWriteFileUtf8NoBom(configPath, defaultText, logger);
             logger?.Warning($"[DynamicKeyLoot] Invalid field type in config.jsonc ({ex.Message}); backed up to '{backupName}' and restored defaults.");
-            var restoredRaw = JsonSerializer.Deserialize<DynamicKeyLootConfig>(defaultText, JsoncOptions)
-                              ?? new DynamicKeyLootConfig();
-            return (restoredRaw, Resolve(restoredRaw, logger));
+            return LoadDefault(defaultText, logger);
         }
     }
 
@@ -147,7 +111,7 @@ public static class ConfigLoader
         LogUnknownExtensionKeys(raw.ExtensionData, "root config.jsonc", logger);
         if (raw.Custom != null)
         {
-            LogUnknownExtensionKeys(raw.Custom.ExtensionData, "config.jsonc 'custom' block", logger);
+            LogCustomExtensionKeys(raw.Custom, logger);
         }
 
         bool enabled = raw.Enabled;
@@ -249,7 +213,7 @@ public static class ConfigLoader
             {
                 if (!string.IsNullOrWhiteSpace(k))
                 {
-                    mapMultipliers[k.Trim()] = SanitizeNonNegative(v, BalanceConstants.NeutralMultiplier);
+                    mapMultipliers[CanonicalizeMapSlug(k)] = SanitizeNonNegative(v, BalanceConstants.NeutralMultiplier);
                 }
             }
         }
@@ -275,7 +239,7 @@ public static class ConfigLoader
         {
             foreach (var (idStr, targetVal) in custom.CustomContainerTargets)
             {
-                if (TryParseMongoId(idStr, out var cid))
+                if (TemplateTraversal.TryParseMongoId(idStr, out var cid))
                 {
                     customTargets[cid] = SanitizeNonNegative(targetVal, 0.0);
                 }
@@ -336,6 +300,44 @@ public static class ConfigLoader
 
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
+    }
+
+    private static ResolvedSettings LoadDefault(string defaultText, ISptLogger<ConfigProvider>? logger)
+    {
+        var raw = JsonSerializer.Deserialize<DynamicKeyLootConfig>(defaultText, JsoncOptions)
+                  ?? new DynamicKeyLootConfig();
+        return Resolve(raw, logger);
+    }
+
+    private static string CanonicalizeMapSlug(string rawKey)
+    {
+        string trimmed = rawKey.Trim();
+        if (BalanceConstants.MapIdToFriendlySlug.TryGetValue(trimmed, out string? friendlySlug))
+        {
+            return friendlySlug;
+        }
+
+        if (string.Equals(trimmed, "streets_of_tarkov", StringComparison.OrdinalIgnoreCase))
+        {
+            return "streets";
+        }
+
+        return trimmed;
+    }
+
+    private static void LogCustomExtensionKeys(CustomPresetConfig custom, ISptLogger<ConfigProvider>? logger)
+    {
+        LogUnknownExtensionKeys(custom.ExtensionData, "config.jsonc 'custom' block", logger);
+        LogUnknownExtensionKeys(custom.LevelCurve?.ExtensionData, "config.jsonc 'custom.levelCurve'", logger);
+        LogUnknownExtensionKeys(custom.TargetKeysPer100Containers?.ExtensionData, "config.jsonc 'custom.targetKeysPer100Containers'", logger);
+        if (custom.TierRatios != null)
+        {
+            LogUnknownExtensionKeys(custom.TierRatios.ExtensionData, "config.jsonc 'custom.tierRatios'", logger);
+            LogUnknownExtensionKeys(custom.TierRatios.Key?.ExtensionData, "config.jsonc 'custom.tierRatios.key'", logger);
+            LogUnknownExtensionKeys(custom.TierRatios.Keycard?.ExtensionData, "config.jsonc 'custom.tierRatios.keycard'", logger);
+            LogUnknownExtensionKeys(custom.TierRatios.SafeKey?.ExtensionData, "config.jsonc 'custom.tierRatios.safeKey'", logger);
+            LogUnknownExtensionKeys(custom.TierRatios.SafeKeycard?.ExtensionData, "config.jsonc 'custom.tierRatios.safeKeycard'", logger);
+        }
     }
 
     private static int? TryDetectConfigVersion(string rawText, out bool validJson)
@@ -525,7 +527,7 @@ public static class ConfigLoader
             Apex: SanitizeNonNegative(dto.Apex ?? fallback.Apex, fallback.Apex));
     }
 
-    private static IReadOnlyList<ItemCountWeight>? SanitizeItemCounts(List<ItemCountEntryDto>? rawList)
+    private static IReadOnlyList<ItemCountWeight>? SanitizeItemCounts(List<ItemCountWeight>? rawList)
     {
         if (rawList is not { Count: > 0 })
         {
@@ -536,7 +538,10 @@ public static class ConfigLoader
         double probSum = 0.0;
         foreach (var entry in rawList)
         {
-            if (float.IsNaN(entry.RelativeProbability) || float.IsInfinity(entry.RelativeProbability) || entry.RelativeProbability < 0f)
+            if (entry == null
+                || float.IsNaN(entry.RelativeProbability)
+                || float.IsInfinity(entry.RelativeProbability)
+                || entry.RelativeProbability < 0f)
             {
                 continue;
             }
@@ -580,25 +585,6 @@ public static class ConfigLoader
                 family = ContainerFamily.Custom;
                 return false;
         }
-    }
-
-    private static bool TryParseMongoId(string? rawId, out MongoId id)
-    {
-        if (!string.IsNullOrWhiteSpace(rawId) && rawId.Trim().Length == BalanceConstants.MongoIdHexLength)
-        {
-            try
-            {
-                id = new MongoId(rawId.Trim());
-                return true;
-            }
-            catch
-            {
-                // Fall through
-            }
-        }
-
-        id = default;
-        return false;
     }
 
     private static double SanitizeNonNegative(double value, double fallback) =>

@@ -7,7 +7,6 @@ using SPTarkov.Common.Models.Logging;
 using SPTarkov.Server.Core.Generators.Loot;
 using SPTarkov.Server.Core.Helpers.InRaid;
 using SPTarkov.Server.Core.Helpers.Items;
-using SPTarkov.Server.Core.Helpers.Server;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
@@ -189,8 +188,6 @@ public sealed class RealSptRaidEngineHarness
             null!, null!, locCfg, null!, seasonalCfg, null!, rand);
 
         // Execute real DynamicKeyLoot v3.0.0 EarlyPlugin + LatePlugin
-        var modHelper = (ModHelper)RuntimeHelpers.GetUninitializedObject(typeof(ModHelper));
-        var configProvider = new ConfigProvider(TestLoggerProxy.Create<ConfigProvider>(), modHelper);
         var rawConfig = new DynamicKeyLootConfig
         {
             ConfigVersion = BalanceConstants.CurrentConfigVersion,
@@ -198,7 +195,7 @@ public sealed class RealSptRaidEngineHarness
             Preset = string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase) ? "Balanced" : presetName
         };
         configure?.Invoke(rawConfig);
-        configProvider.OverrideInMemory(rawConfig);
+        var configProvider = new ConfigProvider(ConfigLoader.Resolve(rawConfig), AppContext.BaseDirectory);
 
         var keyCatalog = new KeyCatalog(configProvider, templateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
         var snapshotProvider = new MutableRaidSnapshotProvider();

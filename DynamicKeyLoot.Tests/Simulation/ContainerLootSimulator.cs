@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using DynamicKeyLoot.Core;
 using DynamicKeyLoot.Features;
 using SPTarkov.Common.Models.Logging;
-using SPTarkov.Server.Core.Helpers.Server;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
@@ -100,9 +99,6 @@ public static class ContainerLootSimulator
         bool cacheLooseLoot = false)
     {
         InMemorySptEnvironment env = snapshot.CreateFreshEnvironment(cacheLooseLoot);
-        var modHelper = (ModHelper)RuntimeHelpers.GetUninitializedObject(typeof(ModHelper));
-        var configProvider = new ConfigProvider(TestLoggerProxy.Create<ConfigProvider>(), modHelper);
-
         var rawConfig = new DynamicKeyLootConfig
         {
             ConfigVersion = BalanceConstants.CurrentConfigVersion,
@@ -110,7 +106,7 @@ public static class ContainerLootSimulator
             Preset = string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase) ? "Balanced" : presetName
         };
         configure?.Invoke(rawConfig);
-        configProvider.OverrideInMemory(rawConfig);
+        var configProvider = new ConfigProvider(ConfigLoader.Resolve(rawConfig), AppContext.BaseDirectory);
 
         var itemFilter = new ItemFilterService(env.ItemConfig);
         var keyCatalog = new KeyCatalog(configProvider, env.TemplateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());

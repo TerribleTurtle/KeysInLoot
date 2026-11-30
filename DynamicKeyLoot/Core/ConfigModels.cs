@@ -50,8 +50,8 @@ public readonly record struct LootTarget(
     ContainerFamily ContainerFamily = ContainerFamily.Custom);
 
 public sealed record ItemCountWeight(
-    int Count,
-    float RelativeProbability);
+    [property: JsonPropertyName("count")] int Count,
+    [property: JsonPropertyName("relativeProbability")] float RelativeProbability);
 
 public sealed record LevelCurveSettings(
     int MinLevel,
@@ -172,7 +172,55 @@ public sealed record ResolvedSettings(
 // JSONC DESERIALIZATION MODELS (configVersion: 4)
 // =============================================================================
 
-public sealed class DynamicKeyLootConfig
+/// <summary>
+/// Shared nullable override fields accepted at both root <c>config.jsonc</c> and inside <c>custom</c>.
+/// </summary>
+public abstract class KeyLootOverrideOptions
+{
+    [JsonPropertyName("fleaPriceMultiplier")]
+    public double? FleaPriceMultiplier { get; set; }
+
+    [JsonPropertyName("traderPriceMultiplier")]
+    public double? TraderPriceMultiplier { get; set; }
+
+    [JsonPropertyName("enableLevelScaling")]
+    public bool? EnableLevelScaling { get; set; }
+
+    [JsonPropertyName("enableHomeMapBoost")]
+    public bool? EnableHomeMapBoost { get; set; }
+
+    [JsonPropertyName("homeMapBoostMultiplier")]
+    public double? HomeMapBoostMultiplier { get; set; }
+
+    [JsonPropertyName("enableOwnedKeyDampening")]
+    public bool? EnableOwnedKeyDampening { get; set; }
+
+    [JsonPropertyName("ownedKeyMultiplier")]
+    public double? OwnedKeyMultiplier { get; set; }
+
+    [JsonPropertyName("exemptJackpotKeysFromDampening")]
+    public bool? ExemptJackpotKeysFromDampening { get; set; }
+
+    [JsonPropertyName("enableQuestKeyBoost")]
+    public bool? EnableQuestKeyBoost { get; set; }
+
+    [JsonPropertyName("questKeyBoostMultiplier")]
+    public double? QuestKeyBoostMultiplier { get; set; }
+
+    [JsonPropertyName("enableLooseKeyBoost")]
+    public bool? EnableLooseKeyBoost { get; set; }
+
+    [JsonPropertyName("looseKeyMultiplier")]
+    public double? LooseKeyMultiplier { get; set; }
+
+    [JsonPropertyName("maxLooseKeyProbability")]
+    public double? MaxLooseKeyProbability { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+}
+
+public sealed class DynamicKeyLootConfig : KeyLootOverrideOptions
 {
     [JsonPropertyName("$schema")]
     public string? Schema { get; set; }
@@ -192,47 +240,8 @@ public sealed class DynamicKeyLootConfig
     [JsonPropertyName("maxCombinedKeyMultiplier")]
     public double MaxCombinedKeyMultiplier { get; set; } = BalanceConstants.DefaultMaxCombinedKeyMultiplier;
 
-    [JsonPropertyName("fleaPriceMultiplier")]
-    public double? FleaPriceMultiplier { get; set; }
-
-    [JsonPropertyName("traderPriceMultiplier")]
-    public double? TraderPriceMultiplier { get; set; }
-
     [JsonPropertyName("banKeysFromFence")]
     public bool BanKeysFromFence { get; set; }
-
-    [JsonPropertyName("enableLevelScaling")]
-    public bool? EnableLevelScaling { get; set; }
-
-    [JsonPropertyName("enableHomeMapBoost")]
-    public bool? EnableHomeMapBoost { get; set; }
-
-    [JsonPropertyName("homeMapBoostMultiplier")]
-    public double? HomeMapBoostMultiplier { get; set; }
-
-    [JsonPropertyName("enableOwnedKeyDampening")]
-    public bool? EnableOwnedKeyDampening { get; set; }
-
-    [JsonPropertyName("ownedKeyMultiplier")]
-    public double? OwnedKeyMultiplier { get; set; }
-
-    [JsonPropertyName("exemptJackpotKeysFromDampening")]
-    public bool? ExemptJackpotKeysFromDampening { get; set; }
-
-    [JsonPropertyName("enableQuestKeyBoost")]
-    public bool? EnableQuestKeyBoost { get; set; }
-
-    [JsonPropertyName("questKeyBoostMultiplier")]
-    public double? QuestKeyBoostMultiplier { get; set; }
-
-    [JsonPropertyName("enableLooseKeyBoost")]
-    public bool? EnableLooseKeyBoost { get; set; }
-
-    [JsonPropertyName("looseKeyMultiplier")]
-    public double? LooseKeyMultiplier { get; set; }
-
-    [JsonPropertyName("maxLooseKeyProbability")]
-    public double? MaxLooseKeyProbability { get; set; }
 
     [JsonPropertyName("protectCappedWorldKeySpawns")]
     public bool ProtectCappedWorldKeySpawns { get; set; } = true;
@@ -248,54 +257,12 @@ public sealed class DynamicKeyLootConfig
 
     [JsonPropertyName("custom")]
     public CustomPresetConfig? Custom { get; set; }
-
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
-public sealed class CustomPresetConfig
+public sealed class CustomPresetConfig : KeyLootOverrideOptions
 {
-    [JsonPropertyName("fleaPriceMultiplier")]
-    public double? FleaPriceMultiplier { get; set; }
-
-    [JsonPropertyName("traderPriceMultiplier")]
-    public double? TraderPriceMultiplier { get; set; }
-
-    [JsonPropertyName("enableLevelScaling")]
-    public bool? EnableLevelScaling { get; set; }
-
     [JsonPropertyName("levelCurve")]
     public LevelCurveDto? LevelCurve { get; set; }
-
-    [JsonPropertyName("enableHomeMapBoost")]
-    public bool? EnableHomeMapBoost { get; set; }
-
-    [JsonPropertyName("homeMapBoostMultiplier")]
-    public double? HomeMapBoostMultiplier { get; set; }
-
-    [JsonPropertyName("enableOwnedKeyDampening")]
-    public bool? EnableOwnedKeyDampening { get; set; }
-
-    [JsonPropertyName("ownedKeyMultiplier")]
-    public double? OwnedKeyMultiplier { get; set; }
-
-    [JsonPropertyName("exemptJackpotKeysFromDampening")]
-    public bool? ExemptJackpotKeysFromDampening { get; set; }
-
-    [JsonPropertyName("enableQuestKeyBoost")]
-    public bool? EnableQuestKeyBoost { get; set; }
-
-    [JsonPropertyName("questKeyBoostMultiplier")]
-    public double? QuestKeyBoostMultiplier { get; set; }
-
-    [JsonPropertyName("enableLooseKeyBoost")]
-    public bool? EnableLooseKeyBoost { get; set; }
-
-    [JsonPropertyName("looseKeyMultiplier")]
-    public double? LooseKeyMultiplier { get; set; }
-
-    [JsonPropertyName("maxLooseKeyProbability")]
-    public double? MaxLooseKeyProbability { get; set; }
 
     [JsonPropertyName("overrideLootDistribution")]
     public bool? OverrideLootDistribution { get; set; }
@@ -307,13 +274,13 @@ public sealed class CustomPresetConfig
     public int? MinCellsV { get; set; }
 
     [JsonPropertyName("jacketsItemCounts")]
-    public List<ItemCountEntryDto>? JacketsItemCounts { get; set; }
+    public List<ItemCountWeight>? JacketsItemCounts { get; set; }
 
     [JsonPropertyName("duffleBagsItemCounts")]
-    public List<ItemCountEntryDto>? DuffleBagsItemCounts { get; set; }
+    public List<ItemCountWeight>? DuffleBagsItemCounts { get; set; }
 
     [JsonPropertyName("deadScavsItemCounts")]
-    public List<ItemCountEntryDto>? DeadScavsItemCounts { get; set; }
+    public List<ItemCountWeight>? DeadScavsItemCounts { get; set; }
 
     [JsonPropertyName("targetKeysPer100Containers")]
     public TargetKeysPer100Dto? TargetKeysPer100Containers { get; set; }
@@ -323,9 +290,6 @@ public sealed class CustomPresetConfig
 
     [JsonPropertyName("customContainerTargets")]
     public Dictionary<string, double>? CustomContainerTargets { get; set; }
-
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public sealed class LevelCurveDto
@@ -353,6 +317,9 @@ public sealed class LevelCurveDto
 
     [JsonPropertyName("highTierAtMax")]
     public double? HighTierAtMax { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public sealed class RarityWeightsDto
@@ -371,6 +338,9 @@ public sealed class RarityWeightsDto
 
     [JsonPropertyName("apex")]
     public double? Apex { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public sealed class TierRatiosDto
@@ -386,6 +356,9 @@ public sealed class TierRatiosDto
 
     [JsonPropertyName("safeKeycard")]
     public RarityWeightsDto? SafeKeycard { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public sealed class TargetKeysPer100Dto
@@ -404,13 +377,7 @@ public sealed class TargetKeysPer100Dto
 
     [JsonPropertyName("safe")]
     public double? Safe { get; set; }
-}
 
-public sealed class ItemCountEntryDto
-{
-    [JsonPropertyName("count")]
-    public int Count { get; set; }
-
-    [JsonPropertyName("relativeProbability")]
-    public float RelativeProbability { get; set; }
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
