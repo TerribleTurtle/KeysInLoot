@@ -51,9 +51,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
-        "TarkovStreets",
-        "Woods",
-        "bigmap"
+        "TarkovStreets"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -178,7 +176,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "Shoreline"
+        "Lighthouse"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -672,7 +670,8 @@
       "exemptFromDampening": false,
       "homeMaps": [
         "factory4_day",
-        "factory4_night"
+        "factory4_night",
+        "bigmap"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -710,11 +709,7 @@
       "rarity": "common",
       "isMapEntryKey": false,
       "exemptFromDampening": false,
-      "homeMaps": [
-        "TarkovStreets",
-        "Woods",
-        "bigmap"
-      ],
+      "homeMaps": [],
       "questIds": [],
       "cappedLooseSpawnMaps": []
     },
@@ -739,8 +734,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "Shoreline",
-        "bigmap"
+        "Shoreline"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -796,7 +790,6 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "Interchange",
         "Shoreline"
       ],
       "questIds": [],
@@ -1557,11 +1550,7 @@
       "rarity": "rare",
       "isMapEntryKey": false,
       "exemptFromDampening": false,
-      "homeMaps": [
-        "TarkovStreets",
-        "Woods",
-        "bigmap"
-      ],
+      "homeMaps": [],
       "questIds": [
         "5c51aac186f77432ea65c552"
       ],
@@ -1588,8 +1577,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "Interchange",
-        "TarkovStreets"
+        "Interchange"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -1656,7 +1644,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
-        "laboratory"
+        "Interchange"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -1669,7 +1657,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
-        "laboratory"
+        "Interchange"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -1764,9 +1752,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "TarkovStreets",
-        "Woods",
-        "bigmap"
+        "Lighthouse"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -2299,8 +2285,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "Lighthouse",
-        "RezervBase"
+        "Lighthouse"
       ],
       "questIds": [
         "626bd75d5bef5d7d590bd415"
@@ -2404,9 +2389,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "TarkovStreets",
-        "Woods",
-        "bigmap"
+        "Shoreline"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -2555,8 +2538,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "TarkovStreets",
-        "bigmap"
+        "laboratory"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -2659,7 +2641,6 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "TarkovStreets",
         "laboratory"
       ],
       "questIds": [],
@@ -2688,7 +2669,6 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "TarkovStreets",
         "laboratory"
       ],
       "questIds": [],
@@ -2748,8 +2728,8 @@
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
-        "Sandbox",
-        "Sandbox_high"
+        "factory4_day",
+        "factory4_night"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -2805,7 +2785,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "Shoreline"
+        "Lighthouse"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -2818,7 +2798,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "Shoreline"
+        "Lighthouse"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -2831,7 +2811,7 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "Shoreline"
+        "Lighthouse"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -2884,7 +2864,8 @@
       "isMapEntryKey": false,
       "exemptFromDampening": false,
       "homeMaps": [
-        "TarkovStreets"
+        "Sandbox",
+        "Sandbox_high"
       ],
       "questIds": [],
       "cappedLooseSpawnMaps": []
@@ -2911,11 +2892,7 @@
       "rarity": "common",
       "isMapEntryKey": false,
       "exemptFromDampening": false,
-      "homeMaps": [
-        "TarkovStreets",
-        "Woods",
-        "bigmap"
-      ],
+      "homeMaps": [],
       "questIds": [],
       "cappedLooseSpawnMaps": []
     },
@@ -2954,9 +2931,7 @@
       "rarity": "common",
       "isMapEntryKey": false,
       "exemptFromDampening": false,
-      "homeMaps": [
-        "bigmap"
-      ],
+      "homeMaps": [],
       "questIds": [],
       "cappedLooseSpawnMaps": []
     },
@@ -2996,11 +2971,7 @@
       "rarity": "common",
       "isMapEntryKey": false,
       "exemptFromDampening": false,
-      "homeMaps": [
-        "TarkovStreets",
-        "Woods",
-        "bigmap"
-      ],
+      "homeMaps": [],
       "questIds": [],
       "cappedLooseSpawnMaps": []
     },

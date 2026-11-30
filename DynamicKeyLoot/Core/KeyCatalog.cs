@@ -40,17 +40,25 @@ public interface IKeyCatalog
 [Injectable(InjectionType.Singleton)]
 public sealed class KeyCatalog : IKeyCatalog
 {
+    private sealed record CatalogSnapshot(
+        IReadOnlyList<KeyDescriptor> Keys,
+        FrozenDictionary<MongoId, KeyDescriptor> ById);
+
+    private static readonly CatalogSnapshot EmptySnapshot = new([], FrozenDictionary<MongoId, KeyDescriptor>.Empty);
+
     private readonly IConfigProvider _configProvider;
     private readonly TemplateTable _templateTable;
     private readonly ItemFilterService _itemFilterService;
     private readonly ISptLogger<KeyCatalog> _logger;
 
-    private IReadOnlyList<KeyDescriptor> _keys = [];
-    private FrozenDictionary<MongoId, KeyDescriptor> _byId = FrozenDictionary<MongoId, KeyDescriptor>.Empty;
+    private CatalogSnapshot _snapshot = EmptySnapshot;
+    private Dictionary<MongoId, KeyDescriptor>? _curatedById;
+    private Dictionary<MongoId, double>? _initialHandbookPrices;
+    private volatile bool _isHydrated;
 
-    public bool IsHydrated { get; private set; }
-    public IReadOnlyList<KeyDescriptor> Keys => _keys;
-    public FrozenDictionary<MongoId, KeyDescriptor> ById => _byId;
+    public bool IsHydrated => _isHydrated;
+    public IReadOnlyList<KeyDescriptor> Keys => Volatile.Read(ref _snapshot).Keys;
+    public FrozenDictionary<MongoId, KeyDescriptor> ById => Volatile.Read(ref _snapshot).ById;
 
     public KeyCatalog(
         IConfigProvider configProvider,
@@ -66,18 +74,29 @@ public sealed class KeyCatalog : IKeyCatalog
 
     public void Hydrate()
     {
-        var curatedById = LoadCuratedEntries(_configProvider.ModDirectory, _logger);
+        Dictionary<MongoId, KeyDescriptor> curatedById = _curatedById ??= LoadCuratedEntries(_configProvider.ModDirectory, _logger);
 
-        var handbookPrices = new Dictionary<MongoId, double>();
+        var liveHandbookPrices = new Dictionary<MongoId, double>();
         if (_templateTable.Handbook?.Items != null)
         {
             foreach (var hb in _templateTable.Handbook.Items)
             {
                 if (hb.Price.HasValue)
                 {
-                    handbookPrices[hb.Id] = hb.Price.Value;
+                    liveHandbookPrices[hb.Id] = hb.Price.Value;
                 }
             }
+        }
+
+        // Preserve pre-Economy Handbook prices when traderPriceMultiplier != 1.0 so re-hydrating at PostLoad
+        // (1,000,000) never evicts keys scaled to <= 1 RUB (e.g. traderPriceMultiplier == 0.0) or demotes Apex keys.
+        bool traderPriceMutated = Math.Abs(_configProvider.Settings.TraderPriceMultiplier - BalanceConstants.NeutralMultiplier)
+                                  > BalanceConstants.PriceMultiplierNoOpTolerance;
+        Dictionary<MongoId, double>? preEconomyHandbookPrices = _initialHandbookPrices;
+        bool recordInitialPrices = preEconomyHandbookPrices == null;
+        if (recordInitialPrices)
+        {
+            preEconomyHandbookPrices = new Dictionary<MongoId, double>();
         }
 
         var items = _templateTable.Items;
@@ -105,9 +124,18 @@ public sealed class KeyCatalog : IKeyCatalog
                 continue;
             }
 
-            if (!handbookPrices.TryGetValue(id, out double hbPrice) || hbPrice <= BalanceConstants.MinTradableHandbookPriceRub)
+            bool hasPrice = traderPriceMutated && !recordInitialPrices && preEconomyHandbookPrices!.TryGetValue(id, out double hbPrice)
+                ? true
+                : liveHandbookPrices.TryGetValue(id, out hbPrice);
+
+            if (!hasPrice || hbPrice <= BalanceConstants.MinTradableHandbookPriceRub)
             {
                 continue;
+            }
+
+            if (recordInitialPrices)
+            {
+                preEconomyHandbookPrices![id] = hbPrice;
             }
 
             int liveMaxUses = tpl.Properties?.MaximumNumberOfUsage ?? BalanceConstants.DefaultFallbackMaxUses;
@@ -137,10 +165,15 @@ public sealed class KeyCatalog : IKeyCatalog
             }
         }
 
+        if (recordInitialPrices)
+        {
+            _initialHandbookPrices = preEconomyHandbookPrices;
+        }
+
         descriptors.Sort(static (a, b) => string.CompareOrdinal(a.Id.ToString(), b.Id.ToString()));
-        _keys = descriptors;
-        _byId = descriptors.ToFrozenDictionary(static k => k.Id);
-        IsHydrated = true;
+        var nextSnapshot = new CatalogSnapshot(descriptors, descriptors.ToFrozenDictionary(static k => k.Id));
+        Volatile.Write(ref _snapshot, nextSnapshot);
+        _isHydrated = true;
     }
 
     private static KeyRarity ParseVanillaRarityPvE(string? rawRarity) =>

@@ -814,7 +814,7 @@ public sealed class EconomyFeature : IStartupFeature
         double remainingFraction = (maxUses - used.Value) / (double)maxUses;
         if (remainingFraction <= 0.0)
         {
-            return 0.01;
+            return BalanceConstants.MinimumUsedKeyPriceFactor;
         }
 
         return Math.Min(remainingFraction, BalanceConstants.NeutralMultiplier);

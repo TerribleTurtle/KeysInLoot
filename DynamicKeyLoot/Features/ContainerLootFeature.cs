@@ -113,12 +113,15 @@ public sealed class ContainerLootFeature : ILocationFeature
 
                 RaidSnapshot snapshot = _snapshotProvider.Capture(mapId);
                 IReadOnlySet<MongoId> inactiveSeasonal = GetInactiveSeasonalItems();
+                HashSet<MongoId> liveCappedWorldKeys = BuildLiveSingleCopyWorldCappedKeys();
+                Dictionary<MongoId, StaticLootDetails>? clonedStaticLoot = null;
 
                 foreach (var (cid, family) in BalanceConstants.TargetContainersByTemplateId)
                 {
                     if (staticLoot.TryGetValue(cid, out StaticLootDetails? details) && details != null)
                     {
-                        ApplyContainerCalibration(
+                        clonedStaticLoot ??= new Dictionary<MongoId, StaticLootDetails>(staticLoot, staticLoot.Comparer);
+                        clonedStaticLoot[cid] = BuildCalibratedContainerView(
                             mapId,
                             cid,
                             family,
@@ -126,7 +129,8 @@ public sealed class ContainerLootFeature : ILocationFeature
                             inactiveSeasonal,
                             snapshot,
                             settings,
-                            fallbackMapKey);
+                            fallbackMapKey,
+                            liveCappedWorldKeys);
                     }
                 }
 
@@ -136,7 +140,8 @@ public sealed class ContainerLootFeature : ILocationFeature
                         && staticLoot.TryGetValue(customId, out StaticLootDetails? customDetails)
                         && customDetails != null)
                     {
-                        ApplyContainerCalibration(
+                        clonedStaticLoot ??= new Dictionary<MongoId, StaticLootDetails>(staticLoot, staticLoot.Comparer);
+                        clonedStaticLoot[customId] = BuildCalibratedContainerView(
                             mapId,
                             customId,
                             ContainerFamily.Custom,
@@ -144,7 +149,8 @@ public sealed class ContainerLootFeature : ILocationFeature
                             inactiveSeasonal,
                             snapshot,
                             settings,
-                            fallbackMapKey);
+                            fallbackMapKey,
+                            liveCappedWorldKeys);
                     }
                 }
 
@@ -153,6 +159,8 @@ public sealed class ContainerLootFeature : ILocationFeature
                     _logger.Info(
                         $"[DynamicKeyLoot] Evaluated container pools on '{mapId}' (partyLevel: {snapshot.PartyLevel?.ToString() ?? "none"}, activePlayers: {snapshot.ActivePlayers.Length}).");
                 }
+
+                return clonedStaticLoot ?? staticLoot;
             }
             catch (Exception ex)
             {
@@ -173,7 +181,34 @@ public sealed class ContainerLootFeature : ILocationFeature
         ResolvedSettings settings,
         string? fallbackMapKey = null)
     {
-        ContainerBaseline baseline = _baselines.GetValue(details, CreateBaseline);
+        StaticLootDetails calibrated = BuildCalibratedContainerView(
+            mapId,
+            containerId,
+            family,
+            details,
+            inactiveSeasonalItems,
+            snapshot,
+            settings,
+            fallbackMapKey,
+            liveCappedWorldKeys: null);
+
+        details.ItemCountDistribution = calibrated.ItemCountDistribution;
+        details.ItemDistribution = calibrated.ItemDistribution;
+    }
+
+    public StaticLootDetails BuildCalibratedContainerView(
+        string mapId,
+        MongoId containerId,
+        ContainerFamily family,
+        StaticLootDetails sourceDetails,
+        IReadOnlySet<MongoId> inactiveSeasonalItems,
+        RaidSnapshot snapshot,
+        ResolvedSettings settings,
+        string? fallbackMapKey = null,
+        IReadOnlySet<MongoId>? liveCappedWorldKeys = null)
+    {
+        ContainerBaseline baseline = _baselines.GetValue(sourceDetails, CreateBaseline);
+        IReadOnlySet<MongoId> dynamicCappedKeys = liveCappedWorldKeys ?? BuildLiveSingleCopyWorldCappedKeys();
 
         bool isCustomContainerTarget = family == ContainerFamily.Custom;
         double baseTarget = isCustomContainerTarget
@@ -201,9 +236,10 @@ public sealed class ContainerLootFeature : ILocationFeature
             }
             : null;
 
+        ItemCountDistribution[]? newCounts;
         if (countOverride is { Count: > 0 })
         {
-            details.ItemCountDistribution = countOverride
+            newCounts = countOverride
                 .Select(static c => new ItemCountDistribution
                 {
                     Count = c.Count,
@@ -213,7 +249,7 @@ public sealed class ContainerLootFeature : ILocationFeature
         }
         else if (baseline.VanillaCounts != null)
         {
-            details.ItemCountDistribution = baseline.VanillaCounts
+            newCounts = baseline.VanillaCounts
                 .Select(static c => new ItemCountDistribution
                 {
                     Count = c.Count,
@@ -222,8 +258,12 @@ public sealed class ContainerLootFeature : ILocationFeature
                 })
                 .ToArray();
         }
+        else
+        {
+            newCounts = null;
+        }
 
-        double ePost = ComputeExpectedItemCount(details.ItemCountDistribution, postGridArea);
+        double ePost = ComputeExpectedItemCount(newCounts, postGridArea);
         bool hasCustomCountOverride = settings.HasUserCustomItemCountOverride && countOverride is { Count: > 0 };
         double eCal = (hasCustomCountOverride || isCustomContainerTarget) ? eVanilla : ePost;
 
@@ -274,51 +314,62 @@ public sealed class ContainerLootFeature : ILocationFeature
             }
         }
 
-        if (eCal <= 0.0
-            || wNonKey <= 0.0
-            || effectiveTargetKeysPer100 <= 0.0
-            || settings.SpawnWeightMultiplier <= 0.0)
+        // If a container has zero calibratable slots or zero non-key items (e.g. a key-only container),
+        // restore its pristine vanilla distribution rather than emptying it.
+        if (eCal <= 0.0 || wNonKey <= 0.0)
         {
-            details.ItemDistribution = nonKeyEntries.ToArray();
-            return;
+            ItemDistribution[] restoredVanilla = baseline.VanillaItems
+                .Select(static i => new ItemDistribution
+                {
+                    Tpl = i.Tpl,
+                    RelativeProbability = i.RelativeProbability,
+                    ExtensionData = i.ExtensionData
+                })
+                .ToArray();
+
+            return sourceDetails with
+            {
+                ItemCountDistribution = newCounts ?? sourceDetails.ItemCountDistribution,
+                ItemDistribution = restoredVanilla
+            };
         }
 
         double mapMult = ResolveMapMultiplier(mapId, settings.MapMultipliers, fallbackMapKey);
-        if (mapMult <= 0.0)
-        {
-            details.ItemDistribution = nonKeyEntries.ToArray();
-            return;
-        }
-
-        ContainerWeightResult weightResult = _weightPipeline.EvaluateContainer(
-            catalogKeys,
-            family,
-            snapshot,
-            settings,
-            GetLiveLootMaxSpawnLimit);
-
-        double s0 = Math.Clamp(
-            effectiveTargetKeysPer100 / (BalanceConstants.PerHundredContainersDivisor * eCal),
-            0.0,
-            BalanceConstants.MaxContainerPerSlotKeyShare);
-        double rho0 = s0 / (BalanceConstants.NeutralMultiplier - s0);
-        double alpha = weightResult.LevelMassM1 > 0.0
-            ? (wNonKey * rho0 * settings.SpawnWeightMultiplier * mapMult) / weightResult.LevelMassM1
-            : 0.0;
-
         int keyCount = catalogKeys.Count;
         var finalKeyWeights = new double[keyCount];
         double totalModKeyWeight = 0.0;
 
-        for (int i = 0; i < keyCount; i++)
+        if (effectiveTargetKeysPer100 > 0.0
+            && settings.SpawnWeightMultiplier > 0.0
+            && mapMult > 0.0)
         {
-            double wi = Math.Clamp(alpha * weightResult.FinalWeights[i], 0.0, BalanceConstants.MaxEmittedPoolWeight);
-            finalKeyWeights[i] = wi;
-            totalModKeyWeight += EmittedWeight(wi);
+            ContainerWeightResult weightResult = _weightPipeline.EvaluateContainer(
+                catalogKeys,
+                family,
+                snapshot,
+                settings,
+                GetLiveLootMaxSpawnLimit,
+                dynamicCappedKeys);
+
+            double s0 = Math.Clamp(
+                effectiveTargetKeysPer100 / (BalanceConstants.PerHundredContainersDivisor * eCal),
+                0.0,
+                BalanceConstants.MaxContainerPerSlotKeyShare);
+            double rho0 = s0 / (BalanceConstants.NeutralMultiplier - s0);
+            double alpha = weightResult.LevelMassM1 > 0.0
+                ? (wNonKey * rho0 * settings.SpawnWeightMultiplier * mapMult) / weightResult.LevelMassM1
+                : 0.0;
+
+            for (int i = 0; i < keyCount; i++)
+            {
+                double wi = Math.Clamp(alpha * weightResult.FinalWeights[i], 0.0, BalanceConstants.MaxEmittedPoolWeight);
+                finalKeyWeights[i] = wi;
+                totalModKeyWeight += EmittedWeight(wi);
+            }
         }
 
         // Preserve focused native quest-key share floors while unowned (e.g. Customs Dead Scav Unknown key 5.193%),
-        // solving coupled <= 2-key floors simultaneously via O(1) catalog index lookup.
+        // even when container/map/global multipliers are 0 so zeroing a container or map never soft-locks quests.
         double vanillaTotalPool = wNonKey + wNativeCatalogSum;
         if (nativeCatalogWeights.Count is > 0 and <= BalanceConstants.NativeFocusedQuestPoolMaxCatalogKeys
             && vanillaTotalPool > 0.0)
@@ -329,6 +380,8 @@ public sealed class ContainerLootFeature : ILocationFeature
                 wNonKey,
                 catalogKeys,
                 snapshot,
+                settings,
+                dynamicCappedKeys,
                 finalKeyWeights,
                 ref totalModKeyWeight);
         }
@@ -346,7 +399,39 @@ public sealed class ContainerLootFeature : ILocationFeature
             }
         }
 
-        details.ItemDistribution = nonKeyEntries.ToArray();
+        return sourceDetails with
+        {
+            ItemCountDistribution = newCounts ?? sourceDetails.ItemCountDistribution,
+            ItemDistribution = nonKeyEntries.ToArray()
+        };
+    }
+
+    internal HashSet<MongoId> BuildLiveSingleCopyWorldCappedKeys()
+    {
+        var capped = new HashSet<MongoId>();
+        var limitsRoot = _locationConfig.LootMaxSpawnLimits;
+        if (limitsRoot == null)
+        {
+            return capped;
+        }
+
+        foreach (var mapLimits in limitsRoot.Values)
+        {
+            if (mapLimits == null)
+            {
+                continue;
+            }
+
+            foreach (var (tplId, limit) in mapLimits)
+            {
+                if (limit == BalanceConstants.SingleCopyWorldSpawnCap)
+                {
+                    capped.Add(tplId);
+                }
+            }
+        }
+
+        return capped;
     }
 
     public int? GetLiveLootMaxSpawnLimit(string mapKey, MongoId itemTpl)
@@ -471,6 +556,8 @@ public sealed class ContainerLootFeature : ILocationFeature
         double wNonKey,
         IReadOnlyList<KeyDescriptor> catalogKeys,
         RaidSnapshot snapshot,
+        ResolvedSettings settings,
+        IReadOnlySet<MongoId> dynamicCappedWorldKeys,
         double[] finalKeyWeights,
         ref double totalModKeyWeight)
     {
@@ -481,6 +568,11 @@ public sealed class ContainerLootFeature : ILocationFeature
 
         foreach (var (_, (desc, nativeWeight)) in nativeCatalogWeights)
         {
+            if (WeightPipeline.IsGloballyCappedWorldKey(desc, settings, GetLiveLootMaxSpawnLimit, dynamicCappedWorldKeys))
+            {
+                continue;
+            }
+
             double vanillaShare = nativeWeight / vanillaTotalPool;
             if (desc.QuestIds.Count == 0
                 || vanillaShare < BalanceConstants.MinNativeFocusedQuestVanillaShare

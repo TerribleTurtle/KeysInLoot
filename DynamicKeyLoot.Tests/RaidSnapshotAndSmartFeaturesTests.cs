@@ -372,6 +372,120 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Empty(recorder.Entries);
     }
 
+    [Fact]
+    public async Task SessionRouteTracker_And_RaidSnapshotProvider_ShouldClearLogoutOnGameStart_TruncateUnixSeconds_EvictAfter20mTtl_AndFailOpenWhenReflectionNull()
+    {
+        var hostId = new MongoId("111111111111111111111111");
+        var guestId = new MongoId("222222222222222222222222");
+        var staleGuestId = new MongoId("333333333333333333333333");
+        var key40 = new MongoId("5780cf7f2459777de4559322");
+
+        var templateTable = CreateKeyTemplateTable((key40, BalanceConstants.KeyMechanicalBaseclassId, 40));
+        DateTimeOffset baseSec = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        DateTimeOffset clockUtc = baseSec.AddMilliseconds(750); // Sub-second offset
+
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile>
+        {
+            [hostId] = CreateProfile(hostId, "host", MemberCategory.Default, level: 20, items: [], quests: []),
+            [guestId] = CreateProfile(guestId, "guest", MemberCategory.Default, level: 30, items: [], quests: []),
+            [staleGuestId] = CreateProfile(staleGuestId, "stale_guest", MemberCategory.Default, level: 40, items: [], quests: []),
+        });
+
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset>
+        {
+            [hostId] = baseSec,
+            [guestId] = baseSec, // Same Unix second as logout (before sub-second truncation bug would break +1s)
+        });
+
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => clockUtc);
+
+        var (logger, recorder) = TestLoggerProxy.CreateRecording<RaidSnapshotProvider>();
+        var provider = new RaidSnapshotProvider(saveServer, activityService, tracker, templateTable, logger);
+        provider.SetClockForTest(() => clockUtc);
+
+        // 1. Sub-second logout (baseSec + 750ms) truncates to whole Unix second (baseSec)
+        await tracker.HandleStaticAsync(
+            BalanceConstants.ClientLogoutRoute,
+            "{}",
+            guestId,
+            "{\"ok\":true}",
+            CancellationToken.None);
+        DateTimeOffset? recordedLogout = tracker.GetLastLogoutUtc(guestId);
+        Assert.Equal(baseSec, recordedLogout);
+
+        // With LastActive == baseSec (same Unix second), guest is excluded
+        await tracker.HandleStaticAsync(BalanceConstants.FikaRaidCreateRoute, "{}", hostId, "{}", CancellationToken.None);
+        RaidSnapshot excludedSnap = provider.Capture("shoreline");
+        Assert.Single(excludedSnap.ActivePlayers);
+        Assert.Equal(20, excludedSnap.PartyLevel);
+
+        // 2. /client/game/start clears guest's logout marker immediately WITHOUT clobbering _lastRaidRoute
+        object? startOut = await tracker.HandleStaticAsync(
+            BalanceConstants.ClientGameStartRoute,
+            "{}",
+            guestId,
+            "{\"started\":true}",
+            CancellationToken.None);
+        Assert.Equal("{\"started\":true}", startOut);
+        Assert.Null(tracker.GetLastLogoutUtc(guestId));
+        Assert.Equal(BalanceConstants.FikaRaidCreateRoute, tracker.GetLastRaidTrigger().Route);
+        Assert.Equal(hostId, tracker.GetLastRaidTrigger().SessionId);
+
+        RaidSnapshot rejoinedSnap = provider.Capture("shoreline");
+        Assert.Equal(2, rejoinedSnap.ActivePlayers.Length);
+        Assert.Equal(25, rejoinedSnap.PartyLevel);
+
+        // 3. 20-minute TTL eviction removes stale logout markers automatically
+        tracker.RecordRouteObservation(BalanceConstants.ClientLogoutRoute, staleGuestId, baseSec);
+        Assert.Equal(1, tracker.TrackedLogoutCountForTest);
+
+        clockUtc = baseSec.AddMinutes(BalanceConstants.FikaActiveProfileWindowMinutes);
+        Assert.Equal(baseSec, tracker.GetLastLogoutUtc(staleGuestId));
+
+        clockUtc = baseSec.AddMinutes(BalanceConstants.FikaActiveProfileWindowMinutes).AddSeconds(1);
+        Assert.Null(tracker.GetLastLogoutUtc(staleGuestId));
+        Assert.Equal(0, tracker.TrackedLogoutCountForTest);
+
+        // Also verify Record() evicts unrelated expired entries
+        DateTimeOffset t2 = clockUtc;
+        tracker.RecordRouteObservation(BalanceConstants.ClientLogoutRoute, staleGuestId, t2);
+        Assert.Equal(1, tracker.TrackedLogoutCountForTest);
+        clockUtc = t2.AddMinutes(BalanceConstants.FikaActiveProfileWindowMinutes).AddSeconds(5);
+        tracker.RecordRouteObservation(BalanceConstants.FikaRaidCreateRoute, hostId, clockUtc);
+        Assert.Equal(0, tracker.TrackedLogoutCountForTest);
+
+        // 4. Whole-Unix-second comparison in IsEligibleHumanCandidate:
+        //    logout at baseSec + 900ms vs active at baseSec + 1s -> 1s > 0s => eligible!
+        var subSecCandidate = new CandidateProfileSnapshot(
+            SessionId: guestId,
+            Username: "guest",
+            MemberCategory: 0,
+            IsInitializedHumanPmc: true,
+            Level: 30,
+            IsActiveWithinWindow: true,
+            LastActiveUtc: baseSec.AddSeconds(1),
+            LastLogoutUtc: baseSec.AddMilliseconds(900),
+            InventoryItems: [],
+            StartedQuestIds: FrozenSet<MongoId>.Empty);
+        Assert.True(RaidSnapshotProvider.IsEligibleHumanCandidate(subSecCandidate));
+
+        // 5. Reflection-null fail-open: when _activeProfiles reflection returns null, an active logout marker
+        //    must NOT permanently exclude guests, and warning is emitted once (not spammed).
+        clockUtc = baseSec.AddSeconds(5);
+        tracker.RecordRouteObservation(BalanceConstants.ClientLogoutRoute, guestId, clockUtc);
+        Assert.NotNull(tracker.GetLastLogoutUtc(guestId));
+
+        provider.SetActivityMapReaderForTest(static _ => null);
+        RaidSnapshot failOpenSnap1 = provider.Capture("shoreline");
+        RaidSnapshot failOpenSnap2 = provider.Capture("shoreline");
+
+        Assert.Equal(2, failOpenSnap1.ActivePlayers.Length);
+        Assert.Equal(25, failOpenSnap1.PartyLevel);
+        Assert.Equal(2, failOpenSnap2.ActivePlayers.Length);
+        Assert.Single(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("_activeProfiles", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(false)] // Concurrent Inventory.Items mutation
     [InlineData(true)]  // Concurrent Quests mutation

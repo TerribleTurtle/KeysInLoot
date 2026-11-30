@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using DynamicKeyLoot.Core;
 using SPTarkov.Common.Models.Logging;
@@ -18,7 +19,7 @@ public sealed class LooseLootFeature : ILocationFeature
 {
     private sealed record SpawnpointBaseline(
         double BaseSpawnProbability,
-        Dictionary<string, double> BaseRelProbByComposedKey);
+        FrozenDictionary<string, double> BaseRelProbByComposedKey);
 
     private readonly ConditionalWeakTable<LooseLoot, Spawnpoint[]> _looseLootBaselines = new();
     private readonly ConditionalWeakTable<Spawnpoint, SpawnpointBaseline> _baselines = new();
@@ -67,7 +68,7 @@ public sealed class LooseLootFeature : ILocationFeature
                 }
 
                 RaidSnapshot snapshot = _snapshotProvider.Capture(mapId);
-                TransformLooseLoot(looseLoot, snapshot, settings);
+                return BuildTransformedLooseLoot(looseLoot, snapshot, settings);
             }
             catch (Exception ex)
             {
@@ -76,6 +77,30 @@ public sealed class LooseLootFeature : ILocationFeature
 
             return looseLoot;
         });
+    }
+
+    public LooseLoot BuildTransformedLooseLoot(
+        LooseLoot looseLoot,
+        RaidSnapshot snapshot,
+        ResolvedSettings settings)
+    {
+        if (!settings.Enabled || !settings.EnableLooseKeyBoost)
+        {
+            return looseLoot;
+        }
+
+        if (looseLoot.Spawnpoints == null && !_looseLootBaselines.TryGetValue(looseLoot, out _))
+        {
+            return looseLoot;
+        }
+
+        List<Spawnpoint> retainedSpawnpoints = EvaluateLooseLootSpawnpoints(
+            looseLoot,
+            snapshot,
+            settings,
+            mutateInPlace: false);
+
+        return looseLoot with { Spawnpoints = retainedSpawnpoints };
     }
 
     public void TransformLooseLoot(
@@ -93,6 +118,19 @@ public sealed class LooseLootFeature : ILocationFeature
             return;
         }
 
+        looseLoot.Spawnpoints = EvaluateLooseLootSpawnpoints(
+            looseLoot,
+            snapshot,
+            settings,
+            mutateInPlace: true);
+    }
+
+    private List<Spawnpoint> EvaluateLooseLootSpawnpoints(
+        LooseLoot looseLoot,
+        RaidSnapshot snapshot,
+        ResolvedSettings settings,
+        bool mutateInPlace)
+    {
         Spawnpoint[] baselineSpawnpoints = _looseLootBaselines.GetValue(
             looseLoot,
             static ll => ll.Spawnpoints?.ToArray() ?? []);
@@ -128,9 +166,12 @@ public sealed class LooseLootFeature : ILocationFeature
                 continue;
             }
 
+            LooseLootItemDistribution[] sourceDists = sp.ItemDistribution as LooseLootItemDistribution[]
+                                                      ?? sp.ItemDistribution.ToArray();
+
             bool anyCatalogKey = false;
             bool allRootItemsAreCatalogKeys = true;
-            foreach (LooseLootItemDistribution dist in sp.ItemDistribution)
+            foreach (LooseLootItemDistribution dist in sourceDists)
             {
                 string? ck = dist.ComposedKey?.Key;
                 if (string.IsNullOrEmpty(ck) || !rootTplByComposedKey.TryGetValue(ck, out MongoId rootTpl))
@@ -154,37 +195,56 @@ public sealed class LooseLootFeature : ILocationFeature
                 continue;
             }
 
-            SpawnpointBaseline baseline = _baselines.GetValue(sp, static s =>
+            SpawnpointBaseline baseline = _baselines.GetValue(sp, CreateSpawnpointBaseline);
+
+            var (retain, newProb, newRelProbs) = allRootItemsAreCatalogKeys
+                ? EvaluatePureKeySpawnpoint(sp, sourceDists, rootTplByComposedKey, baseline, snapshot, settings)
+                : EvaluateMixedSpawnpoint(sp, sourceDists, rootTplByComposedKey, baseline, snapshot, settings);
+
+            if (mutateInPlace)
             {
-                var relMap = new Dictionary<string, double>(StringComparer.Ordinal);
-                foreach (LooseLootItemDistribution d in s.ItemDistribution ?? [])
+                for (int i = 0; i < sourceDists.Length; i++)
                 {
-                    if (!string.IsNullOrEmpty(d.ComposedKey?.Key))
-                    {
-                        relMap[d.ComposedKey.Key] = d.RelativeProbability ?? 0.0;
-                    }
+                    sourceDists[i].RelativeProbability = newRelProbs[i];
                 }
 
-                return new SpawnpointBaseline(s.Probability ?? 0.0, relMap);
-            });
-
-            if (allRootItemsAreCatalogKeys)
-            {
-                if (TransformPureKeySpawnpoint(sp, rootTplByComposedKey, baseline, snapshot, settings))
+                sp.Probability = newProb;
+                if (retain)
                 {
                     retainedSpawnpoints.Add(sp);
                 }
             }
-            else
+            else if (retain)
             {
-                if (TransformMixedSpawnpoint(sp, rootTplByComposedKey, baseline, snapshot, settings))
+                var clonedDists = new LooseLootItemDistribution[sourceDists.Length];
+                for (int i = 0; i < sourceDists.Length; i++)
                 {
-                    retainedSpawnpoints.Add(sp);
+                    clonedDists[i] = sourceDists[i] with { RelativeProbability = newRelProbs[i] };
                 }
+
+                retainedSpawnpoints.Add(sp with
+                {
+                    Probability = newProb,
+                    ItemDistribution = clonedDists
+                });
             }
         }
 
-        looseLoot.Spawnpoints = retainedSpawnpoints;
+        return retainedSpawnpoints;
+    }
+
+    private static SpawnpointBaseline CreateSpawnpointBaseline(Spawnpoint s)
+    {
+        var relMap = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (LooseLootItemDistribution d in s.ItemDistribution ?? [])
+        {
+            if (!string.IsNullOrEmpty(d.ComposedKey?.Key))
+            {
+                relMap[d.ComposedKey.Key] = d.RelativeProbability ?? 0.0;
+            }
+        }
+
+        return new SpawnpointBaseline(s.Probability ?? 0.0, relMap.ToFrozenDictionary(StringComparer.Ordinal));
     }
 
     /// <summary>
@@ -231,19 +291,24 @@ public sealed class LooseLootFeature : ILocationFeature
         return (cap * scaledOdds) / (BalanceConstants.NeutralMultiplier + scaledOdds);
     }
 
-    private bool TransformPureKeySpawnpoint(
+    private (bool Retain, double NewProbability, double?[] NewRelProbs) EvaluatePureKeySpawnpoint(
         Spawnpoint sp,
+        LooseLootItemDistribution[] sourceDists,
         Dictionary<string, MongoId> rootTplByComposedKey,
         SpawnpointBaseline baseline,
         RaidSnapshot snapshot,
         ResolvedSettings settings)
     {
         var catalogById = _keyCatalog.ById;
+        var newRelProbs = new double?[sourceDists.Length];
         double sumBase = 0.0;
         double sumNew = 0.0;
 
-        foreach (LooseLootItemDistribution dist in sp.ItemDistribution!)
+        for (int i = 0; i < sourceDists.Length; i++)
         {
+            LooseLootItemDistribution dist = sourceDists[i];
+            newRelProbs[i] = dist.RelativeProbability;
+
             string? ck = dist.ComposedKey?.Key;
             if (string.IsNullOrEmpty(ck)
                 || !rootTplByComposedKey.TryGetValue(ck, out MongoId rootTpl)
@@ -255,18 +320,19 @@ public sealed class LooseLootFeature : ILocationFeature
             double baseRel = baseline.BaseRelProbByComposedKey.GetValueOrDefault(ck, 0.0);
             double ruleMult = _weightPipeline.EvaluateLooseMultiplier(keyDesc, snapshot, settings);
             double newRel = baseRel * ruleMult;
-            dist.RelativeProbability = newRel;
+            newRelProbs[i] = newRel;
             sumBase += baseRel;
             sumNew += newRel;
         }
 
         if (sumNew <= 0.0)
         {
-            foreach (LooseLootItemDistribution dist in sp.ItemDistribution)
+            for (int i = 0; i < sourceDists.Length; i++)
             {
-                if (!string.IsNullOrEmpty(dist.ComposedKey?.Key))
+                string? ck = sourceDists[i].ComposedKey?.Key;
+                if (!string.IsNullOrEmpty(ck))
                 {
-                    dist.RelativeProbability = baseline.BaseRelProbByComposedKey.GetValueOrDefault(dist.ComposedKey.Key, 0.0);
+                    newRelProbs[i] = baseline.BaseRelProbByComposedKey.GetValueOrDefault(ck, 0.0);
                 }
             }
         }
@@ -277,8 +343,7 @@ public sealed class LooseLootFeature : ILocationFeature
 
         if (isGuaranteed)
         {
-            sp.Probability = baseline.BaseSpawnProbability;
-            return true;
+            return (true, baseline.BaseSpawnProbability, newRelProbs);
         }
 
         double effectiveMultiplier = settings.LooseKeyMultiplier * avgMod;
@@ -286,27 +351,30 @@ public sealed class LooseLootFeature : ILocationFeature
             baseline.BaseSpawnProbability,
             effectiveMultiplier,
             settings.MaxLooseKeyProbability);
-        sp.Probability = postProbability;
-        return postProbability > 0.0;
+        return (postProbability > 0.0, postProbability, newRelProbs);
     }
 
-    private bool TransformMixedSpawnpoint(
+    private (bool Retain, double NewProbability, double?[] NewRelProbs) EvaluateMixedSpawnpoint(
         Spawnpoint sp,
+        LooseLootItemDistribution[] sourceDists,
         Dictionary<string, MongoId> rootTplByComposedKey,
         SpawnpointBaseline baseline,
         RaidSnapshot snapshot,
         ResolvedSettings settings)
     {
         var catalogById = _keyCatalog.ById;
-        sp.Probability = baseline.BaseSpawnProbability;
+        var newRelProbs = new double?[sourceDists.Length];
 
         double wNonKeyOrig = 0.0;
         double wCatalogOrig = 0.0;
         double wRaw = 0.0;
-        var keyDists = new List<(LooseLootItemDistribution Dist, double RawWeight)>();
+        var keyDists = new List<(int Index, double RawWeight)>();
 
-        foreach (LooseLootItemDistribution dist in sp.ItemDistribution!)
+        for (int i = 0; i < sourceDists.Length; i++)
         {
+            LooseLootItemDistribution dist = sourceDists[i];
+            newRelProbs[i] = dist.RelativeProbability;
+
             string? ck = dist.ComposedKey?.Key;
             if (string.IsNullOrEmpty(ck) || !rootTplByComposedKey.TryGetValue(ck, out MongoId rootTpl))
             {
@@ -320,11 +388,11 @@ public sealed class LooseLootFeature : ILocationFeature
                 double raw = baseRel * ruleMult;
                 wCatalogOrig += baseRel;
                 wRaw += raw;
-                keyDists.Add((dist, raw));
+                keyDists.Add((i, raw));
             }
             else
             {
-                dist.RelativeProbability = baseRel;
+                newRelProbs[i] = baseRel;
                 if (baseRel > 0.0)
                 {
                     wNonKeyOrig += baseRel;
@@ -334,11 +402,12 @@ public sealed class LooseLootFeature : ILocationFeature
 
         if (wRaw <= 0.0 && wNonKeyOrig <= 0.0)
         {
-            foreach (LooseLootItemDistribution dist in sp.ItemDistribution)
+            for (int i = 0; i < sourceDists.Length; i++)
             {
-                if (!string.IsNullOrEmpty(dist.ComposedKey?.Key))
+                string? ck = sourceDists[i].ComposedKey?.Key;
+                if (!string.IsNullOrEmpty(ck))
                 {
-                    dist.RelativeProbability = baseline.BaseRelProbByComposedKey.GetValueOrDefault(dist.ComposedKey.Key, 0.0);
+                    newRelProbs[i] = baseline.BaseRelProbByComposedKey.GetValueOrDefault(ck, 0.0);
                 }
             }
 
@@ -346,29 +415,28 @@ public sealed class LooseLootFeature : ILocationFeature
                                 || baseline.BaseSpawnProbability >= BalanceConstants.GuaranteedLooseSpawnProbabilityThreshold;
             if (!isGuaranteed)
             {
-                sp.Probability = 0.0;
-                return false;
+                return (false, 0.0, newRelProbs);
             }
 
-            return true;
+            return (true, baseline.BaseSpawnProbability, newRelProbs);
         }
 
-        foreach (var (dist, raw) in keyDists)
+        foreach (var (index, raw) in keyDists)
         {
             if (wRaw <= 0.0)
             {
-                dist.RelativeProbability = 0.0;
+                newRelProbs[index] = 0.0;
             }
             else if (wRaw < wCatalogOrig)
             {
-                dist.RelativeProbability = raw;
+                newRelProbs[index] = raw;
             }
             else
             {
-                dist.RelativeProbability = raw * (wCatalogOrig / wRaw);
+                newRelProbs[index] = raw * (wCatalogOrig / wRaw);
             }
         }
 
-        return true;
+        return (true, baseline.BaseSpawnProbability, newRelProbs);
     }
 }

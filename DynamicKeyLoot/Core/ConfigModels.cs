@@ -51,7 +51,11 @@ public readonly record struct LootTarget(
 
 public sealed record ItemCountWeight(
     [property: JsonPropertyName("count")] int Count,
-    [property: JsonPropertyName("relativeProbability")] float RelativeProbability);
+    [property: JsonPropertyName("relativeProbability")] float RelativeProbability)
+{
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+}
 
 public sealed record LevelCurveSettings(
     int MinLevel,

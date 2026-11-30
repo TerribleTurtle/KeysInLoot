@@ -240,7 +240,7 @@ public sealed class RealSptRaidEngineHarness
         var earlyPlugin = new DynamicKeyLootEarlyPlugin(
             configProvider, keyCatalog, [economyFeature, gridFeature], TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
         var latePlugin = new DynamicKeyLootLatePlugin(
-            configProvider, keyCatalog, locationTable, economyFeature, [containerLootFeature, looseLootFeature],
+            configProvider, keyCatalog, locationTable, economyFeature, gridFeature, [containerLootFeature, looseLootFeature],
             TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
 
         await earlyPlugin.OnLoadAsync(CancellationToken.None);

@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Models.Common;
@@ -27,9 +28,19 @@ public sealed class ConfigProvider : IConfigProvider
 
     public ConfigProvider(ISptLogger<ConfigProvider> logger)
     {
-        string? asmDir = System.IO.Path.GetDirectoryName(typeof(ConfigProvider).Assembly.Location);
-        ModDirectory = !string.IsNullOrWhiteSpace(asmDir) ? asmDir : AppContext.BaseDirectory;
-        Settings = ConfigLoader.LoadOrMigrate(ModDirectory, logger);
+        try
+        {
+            string? asmDir = System.IO.Path.GetDirectoryName(typeof(ConfigProvider).Assembly.Location);
+            ModDirectory = !string.IsNullOrWhiteSpace(asmDir) ? asmDir : AppContext.BaseDirectory;
+            Settings = ConfigLoader.LoadOrMigrate(ModDirectory, logger);
+        }
+        catch (Exception ex)
+        {
+            ModDirectory ??= AppContext.BaseDirectory;
+            logger?.Error(
+                $"[DynamicKeyLoot] Unhandled error initializing ConfigProvider ({ex.Message}); falling back to default Balanced settings.");
+            Settings = ConfigLoader.Resolve(new DynamicKeyLootConfig(), logger);
+        }
     }
 
     internal ConfigProvider(ResolvedSettings settings, string modDirectory)
@@ -41,6 +52,8 @@ public sealed class ConfigProvider : IConfigProvider
 
 public static class ConfigLoader
 {
+    private static readonly Regex DefaultEnabledTrueRegex = new(@"(""enabled""\s*:\s*)true\b", RegexOptions.Compiled);
+
     public static readonly JsonSerializerOptions JsoncOptions = new()
     {
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -72,7 +85,7 @@ public static class ConfigLoader
             return LoadDefault(defaultText, logger);
         }
 
-        int? detectedVersion = TryDetectConfigVersion(existingText, out bool validJson);
+        int? detectedVersion = TryDetectConfigVersion(existingText, out bool validJson, out bool wasExplicitlyDisabled);
         if (!validJson)
         {
             string backupName = CreateNonClobberingBackup(modDirectory, configPath, "corrupt", logger);
@@ -85,10 +98,26 @@ public static class ConfigLoader
         {
             string verLabel = detectedVersion.HasValue ? $"v{detectedVersion.Value}" : "vlegacy";
             string backupName = CreateNonClobberingBackup(modDirectory, configPath, verLabel, logger);
-            TryWriteFileUtf8NoBom(configPath, defaultText, logger);
-            logger?.Warning(
-                $"[DynamicKeyLoot] Detected legacy config ({verLabel}); backed up to '{backupName}' and migrated to fresh configVersion {BalanceConstants.CurrentConfigVersion} (Balanced preset).");
-            return LoadDefault(defaultText, logger);
+            string migratedText = wasExplicitlyDisabled
+                ? DefaultEnabledTrueRegex.Replace(defaultText, "${1}false", count: 1)
+                : defaultText;
+            TryWriteFileUtf8NoBom(configPath, migratedText, logger);
+
+            bool isNewerUnsupported = detectedVersion.HasValue && detectedVersion.Value > BalanceConstants.CurrentConfigVersion;
+            string disabledSuffix = wasExplicitlyDisabled ? " (preserved enabled: false)" : string.Empty;
+            if (isNewerUnsupported)
+            {
+                logger?.Warning(
+                    $"[DynamicKeyLoot] Detected newer/unsupported configVersion ({verLabel}, expected v{BalanceConstants.CurrentConfigVersion}); backed up to '{backupName}' and wrote fresh configVersion {BalanceConstants.CurrentConfigVersion} (Balanced preset){disabledSuffix}.");
+            }
+            else
+            {
+                logger?.Warning(
+                    $"[DynamicKeyLoot] Detected legacy config ({verLabel}); backed up to '{backupName}' and migrated to fresh configVersion {BalanceConstants.CurrentConfigVersion} (Balanced preset){disabledSuffix}.");
+            }
+
+            ResolvedSettings migratedSettings = LoadDefault(migratedText, logger);
+            return wasExplicitlyDisabled ? migratedSettings with { Enabled = false } : migratedSettings;
         }
 
         try
@@ -241,6 +270,13 @@ public static class ConfigLoader
             {
                 if (TemplateTraversal.TryParseMongoId(idStr, out var cid))
                 {
+                    if (BalanceConstants.TargetContainersByTemplateId.TryGetValue(cid, out ContainerFamily builtInFamily))
+                    {
+                        logger?.Warning(
+                            $"[DynamicKeyLoot] Ignoring built-in container template '{cid}' ({builtInFamily}) in custom.customContainerTargets; adjust built-in containers via custom.targetKeysPer100Containers or containerMultipliers instead.");
+                        continue;
+                    }
+
                     customTargets[cid] = SanitizeNonNegative(targetVal, 0.0);
                 }
                 else
@@ -330,6 +366,9 @@ public static class ConfigLoader
         LogUnknownExtensionKeys(custom.ExtensionData, "config.jsonc 'custom' block", logger);
         LogUnknownExtensionKeys(custom.LevelCurve?.ExtensionData, "config.jsonc 'custom.levelCurve'", logger);
         LogUnknownExtensionKeys(custom.TargetKeysPer100Containers?.ExtensionData, "config.jsonc 'custom.targetKeysPer100Containers'", logger);
+        LogItemCountExtensionKeys(custom.JacketsItemCounts, "config.jsonc 'custom.jacketsItemCounts'", logger);
+        LogItemCountExtensionKeys(custom.DuffleBagsItemCounts, "config.jsonc 'custom.duffleBagsItemCounts'", logger);
+        LogItemCountExtensionKeys(custom.DeadScavsItemCounts, "config.jsonc 'custom.deadScavsItemCounts'", logger);
         if (custom.TierRatios != null)
         {
             LogUnknownExtensionKeys(custom.TierRatios.ExtensionData, "config.jsonc 'custom.tierRatios'", logger);
@@ -340,8 +379,28 @@ public static class ConfigLoader
         }
     }
 
-    private static int? TryDetectConfigVersion(string rawText, out bool validJson)
+    private static void LogItemCountExtensionKeys(
+        List<ItemCountWeight>? list,
+        string scopeLabel,
+        ISptLogger<ConfigProvider>? logger)
     {
+        if (list is not { Count: > 0 } || logger == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            LogUnknownExtensionKeys(list[i]?.ExtensionData, $"{scopeLabel}[{i}]", logger);
+        }
+    }
+
+    private static int? TryDetectConfigVersion(
+        string rawText,
+        out bool validJson,
+        out bool wasExplicitlyDisabled)
+    {
+        wasExplicitlyDisabled = false;
         var docOpts = new JsonDocumentOptions
         {
             CommentHandling = JsonCommentHandling.Skip,
@@ -358,6 +417,18 @@ public static class ConfigLoader
             }
 
             validJson = true;
+            if (doc.RootElement.TryGetProperty("enabled", out var enabledEl)
+                && enabledEl.ValueKind == JsonValueKind.False)
+            {
+                wasExplicitlyDisabled = true;
+            }
+            else if (doc.RootElement.TryGetProperty("preset", out var presetEl)
+                     && presetEl.ValueKind == JsonValueKind.String
+                     && string.Equals(presetEl.GetString()?.Trim(), "Disabled", StringComparison.OrdinalIgnoreCase))
+            {
+                wasExplicitlyDisabled = true;
+            }
+
             if (doc.RootElement.TryGetProperty("configVersion", out var verEl)
                 && verEl.ValueKind == JsonValueKind.Number
                 && verEl.TryGetInt32(out int ver))

@@ -770,6 +770,157 @@ public sealed class CoreAndConfigTests
         Assert.Equal(8, cat2.ById[moddedApexId].MaxUses);
     }
 
+    [Fact]
+    public void KeyCatalog_HomeMaps_ShouldUseValidMapIds_AndMatchVerifiedDoorUnlockLocations()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var env = snapshot.CreateFreshEnvironment();
+        var cfg = new ConfigProvider(ConfigLoader.Resolve(new DynamicKeyLootConfig()), AppContext.BaseDirectory);
+        var (logger, recorder) = TestLoggerProxy.CreateRecording<KeyCatalog>();
+        var catalog = new KeyCatalog(cfg, env.TemplateTable, new ItemFilterService(env.ItemConfig), logger);
+        catalog.Hydrate();
+
+        Assert.Equal(217, catalog.Keys.Count);
+        Assert.DoesNotContain(recorder.Entries, e => e.Level == "Warning");
+
+        // Every homeMap slug across all 217 keys must match a known EFT location ID
+        foreach (KeyDescriptor key in catalog.Keys)
+        {
+            foreach (string mapSlug in key.HomeMaps)
+            {
+                Assert.True(
+                    BalanceConstants.MapIdToFriendlySlug.ContainsKey(mapSlug),
+                    $"Catalog key '{key.Name}' ({key.Id}) references unknown homeMap '{mapSlug}'.");
+            }
+
+            if (key.IsMapEntryKey)
+            {
+                Assert.Empty(key.HomeMaps);
+            }
+        }
+
+        // Verified door/container unlock map invariants (Wave 1.1 audit)
+        (string Id, string[] ExpectedMaps)[] expectedMappings =
+        [
+            ("63a3a93f8a56922e82001f5d", ["TarkovStreets"]),                             // Abandoned factory marked key
+            ("61a6446f4b5f8b70f451b166", ["Lighthouse"]),                                // Cold storage room key
+            ("5448ba0b4bdc2d02308b456c", ["factory4_day", "factory4_night", "bigmap"]),  // Factory emergency exit key
+            ("59136f6f86f774447a1ed173", []),                                            // Folding car key
+            ("5a0f045e86f7745b0f0d0e42", ["Shoreline"]),                                 // Gas station safe key
+            ("5d8e15b686f774445103b190", ["Shoreline"]),                                 // HEP station storage room key
+            ("62a09ec84f842e1bd12da3f2", []),                                            // Missam forklift key
+            ("5ad5d64486f774079b080af8", ["Interchange"]),                               // NecrusPharm pharmacy key
+            ("5e42c81886f7742a01529f57", ["Interchange"]),                               // Object #11SR keycard
+            ("5e42c83786f7742a021fdf3c", ["Interchange"]),                               // Object #21WS keycard
+            ("61aa5aed32a4743c3453d319", ["Lighthouse"]),                                // Police truck cabin key
+            ("62987c658081af308d7558c6", ["Lighthouse"]),                                // Radar station commandant room key
+            ("5a0eb38b86f774153b320eb0", ["Shoreline"]),                                 // SMW car key
+            ("5c1f79a086f7746ed066fb8f", ["laboratory"]),                                // TerraGroup Labs arsenal storage room key
+            ("5c1e2a1e86f77431ea0ea84c", ["laboratory"]),                                // TerraGroup Labs manager's office room key
+            ("5c1e2d1f86f77431e9280bee", ["laboratory"]),                                // TerraGroup Labs weapon testing area key
+            ("66acd6702b17692df20144c0", ["factory4_day", "factory4_night"]),            // TerraGroup storage room keycard
+            ("61aa5b7db225ac1ead7957c1", ["Lighthouse"]),                                // USEC cottage first safe key
+            ("66265d7be65f224b2e17c6aa", ["Lighthouse"]),                                // USEC cottage room key
+            ("61aa5ba8018e9821b7368da9", ["Lighthouse"]),                                // USEC cottage second safe key
+            ("6581998038c79576a2569e11", ["Sandbox", "Sandbox_high"]),                   // Unity Credit Bank cash register key
+            ("5913651986f774432f15d132", []),                                            // VAZ car key
+            ("59148f8286f7741b951ea113", []),                                            // Weapon safe key
+            ("591ae8f986f77406f854be45", []),                                            // Yotota car key
+        ];
+
+        foreach (var (idStr, expectedMaps) in expectedMappings)
+        {
+            var id = new MongoId(idStr);
+            Assert.True(catalog.ById.TryGetValue(id, out KeyDescriptor? key), $"Missing key '{idStr}' in catalog.");
+            Assert.Equal(
+                expectedMaps.OrderBy(static m => m, StringComparer.OrdinalIgnoreCase),
+                key!.HomeMaps.OrderBy(static m => m, StringComparer.OrdinalIgnoreCase),
+                StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void ConfigLoader_Wave1BoundaryHardening_ShouldHandleNewerVersion_PreserveDisabled_WarnBuiltInTargets_AndItemCountTypos()
+    {
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_w14_cfg_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string configPath = System.IO.Path.Combine(tempDir, "config.jsonc");
+
+            // 1. configVersion > 4 logs "newer/unsupported" (NOT "legacy")
+            File.WriteAllText(configPath, """{ "configVersion": 5, "enabled": true, "preset": "Balanced" }""", Encoding.UTF8);
+            var (v5Logger, v5Recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings v5Migrated = ConfigLoader.LoadOrMigrate(tempDir, v5Logger);
+            Assert.True(v5Migrated.Enabled);
+            Assert.True(File.Exists(System.IO.Path.Combine(tempDir, "config.v5.backup.jsonc")));
+            Assert.Contains(v5Recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("newer/unsupported", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(v5Recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("legacy", StringComparison.OrdinalIgnoreCase));
+
+            // 2. Migrating an explicitly disabled older config preserves enabled: false in memory AND on disk
+            File.WriteAllText(configPath, """{ "configVersion": 3, "enabled": false, "preset": "Hardcore" }""", Encoding.UTF8);
+            var (v3DisabledLogger, v3DisabledRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings v3Disabled = ConfigLoader.LoadOrMigrate(tempDir, v3DisabledLogger);
+            Assert.False(v3Disabled.Enabled);
+            Assert.Contains(v3DisabledRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("enabled: false", StringComparison.Ordinal));
+            // Re-loading the written disk file stays disabled
+            ResolvedSettings reloadedDisabled = ConfigLoader.LoadOrMigrate(tempDir);
+            Assert.False(reloadedDisabled.Enabled);
+
+            // 2b. Migrating a legacy config with preset: "Disabled" also preserves enabled: false
+            File.WriteAllText(configPath, """{ "configVersion": 2, "preset": "Disabled" }""", Encoding.UTF8);
+            ResolvedSettings v2Disabled = ConfigLoader.LoadOrMigrate(tempDir);
+            Assert.False(v2Disabled.Enabled);
+
+            // 3. Built-in container ID in custom.customContainerTargets logs warning & is ignored; non-built-in ID accepted
+            //    and ItemCountWeight unknown JSON properties log [JsonExtensionData] warnings!
+            string customTypoJson = $$"""
+            {
+              "configVersion": 4,
+              "enabled": true,
+              "preset": "Custom",
+              "custom": {
+                "overrideLootDistribution": true,
+                "jacketsItemCounts": [
+                  { "count": 1, "relativeProbability": 700, "typoJacketCountField": 123 }
+                ],
+                "duffleBagsItemCounts": [
+                  { "count": 2, "relativeProbability": 100, "typoDuffleCountField": true }
+                ],
+                "deadScavsItemCounts": [
+                  { "count": 1, "relativeProbability": 100, "typoDeadScavCountField": "bad" }
+                ],
+                "customContainerTargets": {
+                  "{{BalanceConstants.StandardJacketTemplateId}}": 20.0,
+                  "{{BalanceConstants.ExcludedCashOnlyTellerSafeBankId}}": 7.5
+                }
+              }
+            }
+            """;
+            File.WriteAllText(configPath, customTypoJson, Encoding.UTF8);
+            var (customLogger, customRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings customResolved = ConfigLoader.LoadOrMigrate(tempDir, customLogger);
+
+            Assert.False(customResolved.CustomContainerTargets.ContainsKey(BalanceConstants.StandardJacketTemplateId));
+            Assert.Equal(7.5, customResolved.CustomContainerTargets[BalanceConstants.ExcludedCashOnlyTellerSafeBankId]);
+            Assert.Contains(customRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains(BalanceConstants.StandardJacketTemplateId.ToString(), StringComparison.Ordinal));
+            Assert.Contains(customRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoJacketCountField", StringComparison.Ordinal));
+            Assert.Contains(customRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoDuffleCountField", StringComparison.Ordinal));
+            Assert.Contains(customRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoDeadScavCountField", StringComparison.Ordinal));
+
+            // 4. Unused MongoIdHexLength removed & EconomyFeature MinimumUsedKeyPriceFactor constant present
+            Assert.Null(typeof(BalanceConstants).GetField("MongoIdHexLength", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static));
+            Assert.Equal(0.01, BalanceConstants.MinimumUsedKeyPriceFactor);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static void AddModdedKeyTemplate(
         SPTarkov.Server.Core.Models.Spt.Tables.TemplateTable table,
         MongoId id,

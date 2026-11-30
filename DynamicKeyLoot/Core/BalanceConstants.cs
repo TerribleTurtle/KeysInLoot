@@ -189,9 +189,6 @@ public static class BalanceConstants
     /// <summary>Maximum parent-chain hops when walking <c>TemplateItem.Parent</c> to guard against cyclic modded templates.</summary>
     public const int MaxTemplateParentTraversalDepth = 32;
 
-    /// <summary>Exact character length (<c>24</c> hex digits) of an EFT/SPT <c>MongoId</c> string.</summary>
-    public const int MongoIdHexLength = 24;
-
     /// <summary>Minimum valid PMC / party level (<c>1</c>).</summary>
     public const int MinPlayerLevel = 1;
 
@@ -267,6 +264,12 @@ public static class BalanceConstants
     public const double MinimumPositiveScaledPriceRub = 1.0;
 
     /// <summary>
+    /// Minimum durability price factor (<c>0.01</c> = 1%) applied to fully depleted used keys when estimating
+    /// proportional NPC Flea offer prices.
+    /// </summary>
+    public const double MinimumUsedKeyPriceFactor = 0.01;
+
+    /// <summary>
     /// Floating-point tolerance used to detect default <c>1.0x</c> price multipliers (<c>|m - 1.0| &lt;= 1e-9</c>),
     /// allowing <c>EconomyFeature</c> to perform zero startup mutations and keep Cultist Circle <c>400k RUB</c>
     /// Handbook thresholds 100% untouched.
@@ -313,6 +316,9 @@ public static class BalanceConstants
 
     /// <summary>FIKA co-op raid creation route observed by <c>SessionRouteTracker</c>.</summary>
     public const string FikaRaidCreateRoute = "/fika/raid/create";
+
+    /// <summary>Client game start route observed by <c>SessionRouteTracker</c> to clear prior logout markers on re-login.</summary>
+    public const string ClientGameStartRoute = "/client/game/start";
 
     /// <summary>Client logout route observed by <c>SessionRouteTracker</c> to exclude logged-out squadmates immediately.</summary>
     public const string ClientLogoutRoute = "/client/game/logout";

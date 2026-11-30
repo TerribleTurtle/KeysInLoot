@@ -41,8 +41,8 @@ public interface IRaidSnapshotProvider
 }
 
 /// <summary>
-/// Pass-through singleton static router (<c>TypePriority = 0</c>) observing only
-/// <c>/client/match/local/start</c>, <c>/fika/raid/create</c>, and <c>/client/game/logout</c>
+/// Pass-through singleton static router (<c>TypePriority = 0</c>) observing
+/// <c>/client/match/local/start</c>, <c>/fika/raid/create</c>, <c>/client/game/start</c>, and <c>/client/game/logout</c>
 /// so <see cref="RaidSnapshotProvider"/> can distinguish solo non-Headless raids from FIKA co-op squads.
 /// </summary>
 [Injectable(InjectionType.Singleton, TypePriority = BalanceConstants.SessionRouterTypePriority)]
@@ -70,6 +70,11 @@ public sealed class SessionRouteTracker : StaticRouter
     public DateTimeOffset? GetLastLogoutUtc(MongoId sessionId) =>
         _state.GetLastLogoutUtc(sessionId);
 
+    internal DateTimeOffset? GetLastLogoutUtc(MongoId sessionId, DateTimeOffset nowUtc) =>
+        _state.GetLastLogoutUtc(sessionId, nowUtc);
+
+    internal int TrackedLogoutCountForTest => _state.TrackedLogoutCount;
+
     internal void RecordRouteObservation(string url, MongoId sessionId, DateTimeOffset? timestampUtc = null) =>
         _state.Record(url, sessionId, timestampUtc);
 
@@ -85,6 +90,7 @@ public sealed class SessionRouteTracker : StaticRouter
     [
         CreateObserverRoute(BalanceConstants.LocalRaidStartRoute, state, logger),
         CreateObserverRoute(BalanceConstants.FikaRaidCreateRoute, state, logger),
+        CreateObserverRoute(BalanceConstants.ClientGameStartRoute, state, logger),
         CreateObserverRoute(BalanceConstants.ClientLogoutRoute, state, logger),
     ];
 
@@ -110,6 +116,8 @@ public sealed class SessionRouteTracker : StaticRouter
 
     private sealed class TrackerState
     {
+        private static readonly TimeSpan LogoutMarkerTtl = TimeSpan.FromMinutes(BalanceConstants.FikaActiveProfileWindowMinutes);
+
         private readonly Lock _sync = new();
         private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _lastLogoutUtcBySession = new();
         private Func<DateTimeOffset> _utcNow = static () => DateTimeOffset.UtcNow;
@@ -117,6 +125,8 @@ public sealed class SessionRouteTracker : StaticRouter
         private string? _lastRaidRoute;
         private MongoId? _lastRaidSessionId;
         private DateTimeOffset? _lastRaidRouteUtc;
+
+        public int TrackedLogoutCount => _lastLogoutUtcBySession.Count;
 
         public (string? Route, MongoId? SessionId, DateTimeOffset? TimestampUtc) GetLastRaidTrigger()
         {
@@ -126,15 +136,39 @@ public sealed class SessionRouteTracker : StaticRouter
             }
         }
 
-        public DateTimeOffset? GetLastLogoutUtc(MongoId sessionId) =>
-            _lastLogoutUtcBySession.TryGetValue(sessionId, out var ts) ? ts : null;
+        public DateTimeOffset? GetLastLogoutUtc(MongoId sessionId, DateTimeOffset? nowUtc = null)
+        {
+            if (!_lastLogoutUtcBySession.TryGetValue(sessionId, out var ts))
+            {
+                return null;
+            }
+
+            DateTimeOffset current = nowUtc ?? _utcNow();
+            if ((current - ts) > LogoutMarkerTtl)
+            {
+                _lastLogoutUtcBySession.TryRemove(new KeyValuePair<MongoId, DateTimeOffset>(sessionId, ts));
+                return null;
+            }
+
+            return ts;
+        }
 
         public void Record(string url, MongoId sessionId, DateTimeOffset? timestampUtc = null)
         {
             DateTimeOffset now = timestampUtc ?? _utcNow();
+            EvictExpiredLogouts(now);
+
             if (string.Equals(url, BalanceConstants.ClientLogoutRoute, StringComparison.OrdinalIgnoreCase))
             {
-                _lastLogoutUtcBySession[sessionId] = now;
+                // Truncate to whole Unix seconds to match SPT ProfileActivityService.LastActive precision.
+                _lastLogoutUtcBySession[sessionId] = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds());
+                return;
+            }
+
+            if (string.Equals(url, BalanceConstants.ClientGameStartRoute, StringComparison.OrdinalIgnoreCase))
+            {
+                // Clear any prior logout marker when the player logs back into the game.
+                _lastLogoutUtcBySession.TryRemove(sessionId, out _);
                 return;
             }
 
@@ -164,6 +198,17 @@ public sealed class SessionRouteTracker : StaticRouter
             }
 
             _lastLogoutUtcBySession.Clear();
+        }
+
+        private void EvictExpiredLogouts(DateTimeOffset nowUtc)
+        {
+            foreach (KeyValuePair<MongoId, DateTimeOffset> entry in _lastLogoutUtcBySession)
+            {
+                if ((nowUtc - entry.Value) > LogoutMarkerTtl)
+                {
+                    _lastLogoutUtcBySession.TryRemove(entry);
+                }
+            }
         }
     }
 }
@@ -199,6 +244,8 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
     private readonly Lock _keyCacheLock = new();
     private CachedKeyTemplates? _cachedKeyTemplates;
     private Func<DateTimeOffset> _utcNow = static () => DateTimeOffset.UtcNow;
+    private Func<ProfileActivityService, ConcurrentDictionary<MongoId, ProfileActivityData>?> _activityMapReader = TryReadActivityDictionary;
+    private int _loggedMissingActiveProfilesWarning;
 
     private sealed record CachedKeyTemplates(
         Dictionary<MongoId, TemplateItem> Source,
@@ -220,6 +267,10 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
     }
 
     internal void SetClockForTest(Func<DateTimeOffset> utcNow) => _utcNow = utcNow;
+
+    internal void SetActivityMapReaderForTest(
+        Func<ProfileActivityService, ConcurrentDictionary<MongoId, ProfileActivityData>?> reader) =>
+        _activityMapReader = reader;
 
     public RaidSnapshot Capture(string mapId)
     {
@@ -282,7 +333,14 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                 return RaidSnapshot.Empty(mapId);
             }
 
-            var activityMap = TryReadActivityDictionary(_profileActivityService);
+            var activityMap = _activityMapReader(_profileActivityService);
+            bool canVerifyActivityTimestamp = activityMap != null;
+            if (!canVerifyActivityTimestamp && Interlocked.Exchange(ref _loggedMissingActiveProfilesWarning, 1) == 0)
+            {
+                _logger.Warning(
+                    "[DynamicKeyLoot] Could not read ProfileActivityService._activeProfiles; failing open on logout-vs-activity timestamp comparison.");
+            }
+
             MongoId[] keyTemplateIds = GetOrBuildKeyTemplateIds(_templateTable.Items);
             Dictionary<MongoId, int?> keyMaxUsesByTpl = BuildKeyMaxUsesLookup(_templateTable.Items, keyTemplateIds);
             var candidates = new List<CandidateProfileSnapshot>(targetSessions.Count);
@@ -306,8 +364,12 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                     lastActiveUtc = DateTimeOffset.FromUnixTimeSeconds(actData.LastActive);
                 }
 
-                DateTimeOffset? logoutUtc = _routeTracker.GetLastLogoutUtc(sessionId);
-                if (logoutUtc.HasValue && (!lastActiveUtc.HasValue || logoutUtc.Value >= lastActiveUtc.Value))
+                // Fail open when _activeProfiles reflection returns null so guests are never permanently excluded.
+                DateTimeOffset? rawLogoutUtc = _routeTracker.GetLastLogoutUtc(sessionId, nowUtc);
+                DateTimeOffset? logoutUtc = canVerifyActivityTimestamp ? rawLogoutUtc : null;
+                if (logoutUtc.HasValue
+                    && (!lastActiveUtc.HasValue
+                        || logoutUtc.Value.ToUnixTimeSeconds() >= lastActiveUtc.Value.ToUnixTimeSeconds()))
                 {
                     continue;
                 }
@@ -447,7 +509,8 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
 
         if (candidate.LastLogoutUtc.HasValue)
         {
-            if (!candidate.LastActiveUtc.HasValue || candidate.LastLogoutUtc.Value >= candidate.LastActiveUtc.Value)
+            if (!candidate.LastActiveUtc.HasValue
+                || candidate.LastLogoutUtc.Value.ToUnixTimeSeconds() >= candidate.LastActiveUtc.Value.ToUnixTimeSeconds())
             {
                 return false;
             }

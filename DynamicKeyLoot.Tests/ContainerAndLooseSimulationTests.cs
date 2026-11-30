@@ -505,7 +505,8 @@ public sealed class ContainerAndLooseSimulationTests
         ownsUnknown = true;
         StaticLootDetails raid2CachedDs = cachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
         StaticLootDetails raid2FreshDs = uncachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
-        Assert.Same(raid1CachedDs, raid2CachedDs);
+        Assert.NotSame(raid1CachedDs, raid2CachedDs);
+        Assert.Equal(raid1Share, ShareOf(raid1CachedDs, unknownKeyId), precision: 9);
         double raid2Share = ShareOf(raid2CachedDs, unknownKeyId);
         Assert.True(raid2Share < 0.003, $"Raid 2 owned Unknown key floor should release, got {raid2Share:P3}");
         Assert.Equal(ShareOf(raid2FreshDs, unknownKeyId), raid2Share, precision: 9);
@@ -513,7 +514,9 @@ public sealed class ContainerAndLooseSimulationTests
         ownsUnknown = false;
         StaticLootDetails raid3CachedDs = cachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
         StaticLootDetails raid3FreshDs = uncachedUnkCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
-        Assert.Same(raid1CachedDs, raid3CachedDs);
+        Assert.NotSame(raid1CachedDs, raid3CachedDs);
+        Assert.NotSame(raid2CachedDs, raid3CachedDs);
+        Assert.Equal(raid2Share, ShareOf(raid2CachedDs, unknownKeyId), precision: 9);
         double raid3Share = ShareOf(raid3CachedDs, unknownKeyId);
         Assert.True(raid3Share >= 0.0519, $"Raid 3 unowned Unknown key share floor must recover on cached StaticLootDetails, got {raid3Share:P3}");
         Assert.Equal(ShareOf(raid3FreshDs, unknownKeyId), raid3Share, precision: 9);
@@ -912,5 +915,229 @@ public sealed class ContainerAndLooseSimulationTests
         var recoveredCustoms = harness.SimulateWholeRaids("bigmap", raidCount: 10, tracked);
         Assert.True(recoveredCustoms.ContainerStats[BalanceConstants.StandardDeadScavTemplateId].RandomKeysPer100SpawnedContainers > 5.0);
         Assert.DoesNotContain(harness.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
+    }
+
+    [Fact]
+    public async Task ContainerAndLooseLoot_ConcurrentSharedCachedLazyLoad_ShouldNeverMutateBaselinesOrRaceAcrossThreads()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        FrozenSet<MongoId> allKeys = FrozenSet<MongoId>.Empty;
+        int callCounter = 0;
+
+        var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            cfg =>
+            {
+                cfg.EnableOwnedKeyDampening = true;
+                cfg.OwnedKeyMultiplier = 0.0;
+                cfg.ExemptJackpotKeysFromDampening = false;
+            },
+            mapId =>
+            {
+                int n = Interlocked.Increment(ref callCounter);
+                bool owned = (n & 1) == 0;
+                int lvl = owned ? 42 : 1;
+                return new RaidSnapshot(
+                    mapId,
+                    lvl,
+                    [new PlayerRaidState(lvl, FrozenSet<MongoId>.Empty, owned ? allKeys : FrozenSet<MongoId>.Empty)]);
+            },
+            cacheLooseLoot: true,
+            cacheStaticLoot: true);
+
+        allKeys = ctx.KeyCatalog.Keys.Select(static k => k.Id).ToFrozenSet();
+
+        Location shoreline = ctx.Environment.LocationTable.Shoreline!;
+        // Capture pristine underlying cached objects via reflection on LazyLoad<T> would couple to SPT internals;
+        // instead wrap explicit shared cached objects with fresh LazyLoad instances registered with our features.
+        var pristineEnv = snapshot.CreateFreshEnvironment(cacheLooseLoot: false);
+        Dictionary<MongoId, StaticLootDetails> sharedStaticDict = pristineEnv.LocationTable.Shoreline!.StaticLoot!.Value!;
+        LooseLoot sharedLoose = pristineEnv.LocationTable.Shoreline!.LooseLoot!.Value!;
+
+        StaticLootDetails origJacket = sharedStaticDict[BalanceConstants.StandardJacketTemplateId];
+        ItemDistribution[] origJacketItems = origJacket.ItemDistribution!.ToArray();
+        ItemCountDistribution[] origJacketCounts = origJacket.ItemCountDistribution!.ToArray();
+        Spawnpoint[] origLooseSpawnpoints = sharedLoose.Spawnpoints!.ToArray();
+        double?[] origLooseProbs = origLooseSpawnpoints.Select(static sp => sp.Probability).ToArray();
+        double?[][] origLooseRelProbs = origLooseSpawnpoints
+            .Select(static sp => (sp.ItemDistribution ?? []).Select(static d => d.RelativeProbability).ToArray())
+            .ToArray();
+
+        var sharedLoc = (Location)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Location));
+        typeof(Location).GetProperty("Base")!.SetValue(sharedLoc, shoreline.Base);
+        typeof(Location).GetProperty("StaticLoot")!.SetValue(
+            sharedLoc,
+            new SPTarkov.Server.Core.Utils.Json.LazyLoad<Dictionary<MongoId, StaticLootDetails>>(() => sharedStaticDict, false));
+        typeof(Location).GetProperty("LooseLoot")!.SetValue(
+            sharedLoc,
+            new SPTarkov.Server.Core.Utils.Json.LazyLoad<LooseLoot>(() => sharedLoose, false));
+
+        ctx.ContainerLootFeature.Register("Shoreline", sharedLoc, "shoreline");
+        ctx.LooseLootFeature.Register("Shoreline", sharedLoc, "shoreline");
+
+        // Hammer both shared LazyLoad<T>.Value transformers concurrently across 16 tasks x 20 iterations
+        Task[] workers = Enumerable.Range(0, 16).Select(_ => Task.Run(() =>
+        {
+            for (int iter = 0; iter < 20; iter++)
+            {
+                Dictionary<MongoId, StaticLootDetails> staticView = sharedLoc.StaticLoot!.Value!;
+                Assert.False(ReferenceEquals(staticView, sharedStaticDict));
+                StaticLootDetails jacketView = staticView[BalanceConstants.StandardJacketTemplateId];
+                Assert.False(ReferenceEquals(jacketView, origJacket));
+                Assert.NotEmpty(jacketView.ItemDistribution!);
+
+                LooseLoot looseView = sharedLoc.LooseLoot!.Value!;
+                Assert.False(ReferenceEquals(looseView, sharedLoose));
+                Assert.Equal(sharedLoose.SpawnpointCount, looseView.SpawnpointCount);
+                Assert.Equal(sharedLoose.SpawnpointsForced, looseView.SpawnpointsForced);
+                Spawnpoint[] viewSp = looseView.Spawnpoints!.ToArray();
+                Assert.DoesNotContain(viewSp, static sp => sp.Template?.IsAlwaysSpawn != true && (sp.Probability ?? 0.0) <= 0.0);
+            }
+        })).ToArray();
+
+        await Task.WhenAll(workers);
+
+        // Verify the shared cached StaticLoot & LooseLoot baselines were NEVER mutated in place
+        Assert.Same(origJacket, sharedStaticDict[BalanceConstants.StandardJacketTemplateId]);
+        Assert.Equal(origJacketItems.Length, origJacket.ItemDistribution!.Count());
+        Assert.Equal(origJacketCounts.Length, origJacket.ItemCountDistribution!.Count());
+
+        Spawnpoint[] postLooseSpawnpoints = sharedLoose.Spawnpoints!.ToArray();
+        Assert.Equal(origLooseSpawnpoints.Length, postLooseSpawnpoints.Length);
+        for (int i = 0; i < origLooseSpawnpoints.Length; i++)
+        {
+            Assert.Same(origLooseSpawnpoints[i], postLooseSpawnpoints[i]);
+            Assert.Equal(origLooseProbs[i], postLooseSpawnpoints[i].Probability);
+            double?[] currentRel = (postLooseSpawnpoints[i].ItemDistribution ?? []).Select(static d => d.RelativeProbability).ToArray();
+            Assert.Equal(origLooseRelProbs[i], currentRel);
+        }
+    }
+
+    [Fact]
+    public async Task ContainerLootFeature_ZeroMultipliers_ShouldPreserveNativeQuestFloors_AndRestoreKeyOnlyContainers()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+
+        // 1. Zeroing containerMultipliers["deadScav"], mapMultipliers["customs"], or spawnWeightMultiplier must preserve
+        //    Customs Dead Scav's Unknown key (~5.193% native quest floor) while unowned, injecting 0 other keys!
+        (string Label, Action<DynamicKeyLootConfig> Configure)[] zeroCases =
+        [
+            ("ZeroDeadScav", cfg => cfg.ContainerMultipliers = new Dictionary<string, double> { ["deadScav"] = 0.0 }),
+            ("ZeroCustomsMap", cfg => cfg.MapMultipliers = new Dictionary<string, double> { ["customs"] = 0.0 }),
+            ("ZeroGlobalSpawnMult", cfg => cfg.SpawnWeightMultiplier = 0.0),
+        ];
+
+        foreach (var (label, configure) in zeroCases)
+        {
+            bool ownsUnknownKey = false;
+            var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+                snapshot,
+                "Balanced",
+                configure,
+                mapId => new RaidSnapshot(
+                    mapId,
+                    10,
+                    [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, ownsUnknownKey ? FrozenSet.Create(unknownKeyId) : FrozenSet<MongoId>.Empty)]));
+
+            // Unowned: Unknown key preserved at exact vanilla ~5.193% share, ZERO other catalog keys present
+            StaticLootDetails unownedDeadScav = ctx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+            ItemDistribution[] unownedItems = unownedDeadScav.ItemDistribution!.ToArray();
+            ItemDistribution[] unownedCatalogKeys = unownedItems.Where(d => ctx.KeyCatalog.ById.ContainsKey(d.Tpl)).ToArray();
+
+            Assert.True(
+                unownedCatalogKeys.Length == 1 && unownedCatalogKeys[0].Tpl == unknownKeyId,
+                $"[{label}] Expected only Unknown key to remain in Customs Dead Scav, found {unownedCatalogKeys.Length} key(s).");
+
+            double totalW = unownedItems.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+            double unknownShare = (unownedCatalogKeys[0].RelativeProbability ?? 0f) / totalW;
+            Assert.True(unknownShare >= 0.050 && unknownShare <= 0.055, $"[{label}] Expected ~5.193% Unknown key share, got {unknownShare:P4}");
+
+            // Owned: floor releases cleanly -> 0 catalog keys remain
+            ownsUnknownKey = true;
+            StaticLootDetails ownedDeadScav = ctx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+            Assert.DoesNotContain(ownedDeadScav.ItemDistribution!, d => ctx.KeyCatalog.ById.ContainsKey(d.Tpl));
+        }
+
+        // 2. Key-only container (wNonKey == 0) and zero-slot container (eCal == 0) must restore vanilla items rather than emptying!
+        var baseCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
+        var dorm314 = new MongoId("5780cf7f2459777de4559322");
+        var keyOnlyDetails = new StaticLootDetails
+        {
+            ItemCountDistribution = [new ItemCountDistribution { Count = 1, RelativeProbability = 100f }],
+            ItemDistribution = [new ItemDistribution { Tpl = dorm314, RelativeProbability = 10f }]
+        };
+        StaticLootDetails restoredKeyOnly = baseCtx.ContainerLootFeature.BuildCalibratedContainerView(
+            "bigmap",
+            BalanceConstants.StandardJacketTemplateId,
+            ContainerFamily.Jacket,
+            keyOnlyDetails,
+            FrozenSet<MongoId>.Empty,
+            RaidSnapshot.Empty("bigmap"),
+            baseCtx.ConfigProvider.Settings);
+
+        ItemDistribution onlyItem = Assert.Single(restoredKeyOnly.ItemDistribution!);
+        Assert.Equal(dorm314, onlyItem.Tpl);
+        Assert.Equal(10f, onlyItem.RelativeProbability);
+
+        var zeroCountDetails = new StaticLootDetails
+        {
+            ItemCountDistribution = [new ItemCountDistribution { Count = 0, RelativeProbability = 100f }],
+            ItemDistribution =
+            [
+                new ItemDistribution { Tpl = BalanceConstants.RoubleTemplateId, RelativeProbability = 90f },
+                new ItemDistribution { Tpl = dorm314, RelativeProbability = 10f }
+            ]
+        };
+        StaticLootDetails restoredZeroCount = baseCtx.ContainerLootFeature.BuildCalibratedContainerView(
+            "bigmap",
+            BalanceConstants.StandardJacketTemplateId,
+            ContainerFamily.Jacket,
+            zeroCountDetails,
+            FrozenSet<MongoId>.Empty,
+            RaidSnapshot.Empty("bigmap"),
+            baseCtx.ConfigProvider.Settings);
+        Assert.Equal(2, restoredZeroCount.ItemDistribution!.Count());
+        Assert.Contains(restoredZeroCount.ItemDistribution!, d => d.Tpl == dorm314 && d.RelativeProbability == 10f);
+    }
+
+    [Fact]
+    public async Task ContainerLootFeature_DynamicCapOneLimit_ShouldProtectUnlistedModdedKeysAndNativeQuestFloors()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var dorm314 = new MongoId("5780cf7f2459777de4559322");
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+
+        var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            snapshotFactory: mapId => new RaidSnapshot(mapId, 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]));
+
+        // Neither dorm314 nor unknownKey is in catalog CappedLooseSpawnMaps by default
+        Assert.Empty(ctx.KeyCatalog.ById[dorm314].CappedLooseSpawnMaps);
+        Assert.Empty(ctx.KeyCatalog.ById[unknownKeyId].CappedLooseSpawnMaps);
+
+        // Dynamically mark both as cap=1 in live LocationConfig.LootMaxSpawnLimits
+        ctx.Environment.LocationConfig.LootMaxSpawnLimits["woods"] = new Dictionary<MongoId, int> { [dorm314] = 1 };
+        ctx.Environment.LocationConfig.LootMaxSpawnLimits["bigmap"] = new Dictionary<MongoId, int> { [unknownKeyId] = 1 };
+
+        // 1. WeightPipeline excludes dorm314 dynamically from container pools
+        StaticLootDetails woodsJacket = ctx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId];
+        Assert.DoesNotContain(woodsJacket.ItemDistribution!, d => d.Tpl == dorm314);
+
+        // 2. ApplyFocusedNativeQuestFloors ALSO respects dynamic cap=1 and excludes Unknown key from Customs Dead Scav
+        StaticLootDetails customsDeadScav = ctx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+        Assert.DoesNotContain(customsDeadScav.ItemDistribution!, d => d.Tpl == unknownKeyId);
+
+        // 3. Raising limits above 1 dynamically unlocks both keys immediately on the next raid evaluation
+        ctx.Environment.LocationConfig.LootMaxSpawnLimits["woods"][dorm314] = 2;
+        ctx.Environment.LocationConfig.LootMaxSpawnLimits["bigmap"][unknownKeyId] = 2;
+
+        StaticLootDetails unlockedWoodsJacket = ctx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId];
+        Assert.Contains(unlockedWoodsJacket.ItemDistribution!, d => d.Tpl == dorm314 && d.RelativeProbability > 0f);
+
+        StaticLootDetails unlockedDeadScav = ctx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId];
+        Assert.Contains(unlockedDeadScav.ItemDistribution!, d => d.Tpl == unknownKeyId && d.RelativeProbability > 0f);
     }
 }

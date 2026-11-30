@@ -22,12 +22,20 @@ namespace DynamicKeyLoot.Features;
 [Injectable(InjectionType.Singleton)]
 public sealed class ContainerGridFeature : IStartupFeature
 {
+    private sealed record GridAreaSnapshot(
+        FrozenDictionary<MongoId, int> VanillaAreas,
+        FrozenDictionary<MongoId, int> PostAreas);
+
+    private static readonly GridAreaSnapshot EmptySnapshot = new(
+        FrozenDictionary<MongoId, int>.Empty,
+        FrozenDictionary<MongoId, int>.Empty);
+
     private readonly IConfigProvider _configProvider;
     private readonly TemplateTable _templateTable;
     private readonly ISptLogger<ContainerGridFeature> _logger;
+    private readonly HashSet<MongoId> _resizedByMod = [];
 
-    private FrozenDictionary<MongoId, int> _vanillaGridAreas = FrozenDictionary<MongoId, int>.Empty;
-    private FrozenDictionary<MongoId, int> _postGridAreas = FrozenDictionary<MongoId, int>.Empty;
+    private GridAreaSnapshot _snapshot = EmptySnapshot;
 
     public int Order => BalanceConstants.ContainerGridFeatureOrder;
 
@@ -46,6 +54,7 @@ public sealed class ContainerGridFeature : IStartupFeature
         ResolvedSettings settings = _configProvider.Settings;
         var vanillaAreas = new Dictionary<MongoId, int>();
         var postAreas = new Dictionary<MongoId, int>();
+        _resizedByMod.Clear();
 
         // Snapshot all 9 built-in target containers + any CustomContainerTargets
         foreach (var (cid, family) in BalanceConstants.TargetContainersByTemplateId)
@@ -81,6 +90,10 @@ public sealed class ContainerGridFeature : IStartupFeature
 
             gridProps.CellsH = newH;
             gridProps.CellsV = newV;
+            if (gridExpanded)
+            {
+                _resizedByMod.Add(cid);
+            }
 
             int maxConfiguredCount = GetMaxConfiguredItemCount(family, settings);
             int newCap = gridExpanded
@@ -114,18 +127,64 @@ public sealed class ContainerGridFeature : IStartupFeature
             }
         }
 
-        _vanillaGridAreas = vanillaAreas.ToFrozenDictionary();
-        _postGridAreas = postAreas.ToFrozenDictionary();
+        Volatile.Write(ref _snapshot, new GridAreaSnapshot(vanillaAreas.ToFrozenDictionary(), postAreas.ToFrozenDictionary()));
 
         if (settings.DebugLogs)
         {
-            _logger.Info($"[DynamicKeyLoot] Snapshot container grid areas for {_postGridAreas.Count} container templates (overrideLootDistribution: {settings.OverrideLootDistribution}).");
+            _logger.Info($"[DynamicKeyLoot] Snapshot container grid areas for {postAreas.Count} container templates (overrideLootDistribution: {settings.OverrideLootDistribution}).");
+        }
+    }
+
+    /// <summary>
+    /// Non-destructive <c>PostLoad</c> (<c>1,000,000</c>) refresh that captures late-mod (<c>500,001..999,999</c>)
+    /// container grid resizes and late-added <c>customContainerTargets</c> without re-expanding templates or
+    /// clobbering pre-mod vanilla areas for containers resized by Dynamic Key Loot during <see cref="Apply"/>.
+    /// </summary>
+    public void RefreshPostLoad()
+    {
+        ResolvedSettings settings = _configProvider.Settings;
+        if (!settings.Enabled)
+        {
+            return;
+        }
+
+        GridAreaSnapshot current = Volatile.Read(ref _snapshot);
+        var vanillaAreas = new Dictionary<MongoId, int>(current.VanillaAreas);
+        var postAreas = new Dictionary<MongoId, int>(current.PostAreas);
+
+        int updatedCount = 0;
+        foreach (MongoId cid in BalanceConstants.TargetContainersByTemplateId.Keys)
+        {
+            if (RefreshSingleContainer(cid, vanillaAreas, postAreas))
+            {
+                updatedCount++;
+            }
+        }
+
+        foreach (MongoId customId in settings.CustomContainerTargets.Keys)
+        {
+            if (BalanceConstants.TargetContainersByTemplateId.ContainsKey(customId))
+            {
+                continue;
+            }
+
+            if (RefreshSingleContainer(customId, vanillaAreas, postAreas))
+            {
+                updatedCount++;
+            }
+        }
+
+        Volatile.Write(ref _snapshot, new GridAreaSnapshot(vanillaAreas.ToFrozenDictionary(), postAreas.ToFrozenDictionary()));
+
+        if (settings.DebugLogs && updatedCount > 0)
+        {
+            _logger.Info($"[DynamicKeyLoot] Refreshed {updatedCount} container grid area(s) at PostLoad.");
         }
     }
 
     public int GetVanillaGridArea(MongoId containerId)
     {
-        if (_vanillaGridAreas.TryGetValue(containerId, out int cached))
+        if (Volatile.Read(ref _snapshot).VanillaAreas.TryGetValue(containerId, out int cached))
         {
             return cached;
         }
@@ -135,12 +194,45 @@ public sealed class ContainerGridFeature : IStartupFeature
 
     public int GetPostGridArea(MongoId containerId)
     {
-        if (_postGridAreas.TryGetValue(containerId, out int cached))
+        if (Volatile.Read(ref _snapshot).PostAreas.TryGetValue(containerId, out int cached))
         {
             return cached;
         }
 
         return ReadLiveContainerGridArea(containerId);
+    }
+
+    private bool RefreshSingleContainer(
+        MongoId containerId,
+        Dictionary<MongoId, int> vanillaAreas,
+        Dictionary<MongoId, int> postAreas)
+    {
+        if (!_templateTable.Items.TryGetValue(containerId, out TemplateItem? tpl)
+            || tpl.Properties?.Grids?.FirstOrDefault()?.Properties is not { } gp)
+        {
+            return false;
+        }
+
+        int liveH = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gp.CellsH ?? BalanceConstants.DefaultFallbackGridDimension);
+        int liveV = Math.Max(BalanceConstants.DefaultFallbackGridDimension, gp.CellsV ?? BalanceConstants.DefaultFallbackGridDimension);
+        int liveArea = liveH * liveV;
+
+        bool changed = !postAreas.TryGetValue(containerId, out int prevPost) || prevPost != liveArea;
+
+        // Only containers whose grid DynamicKeyLoot itself expanded in Apply() must retain their frozen pre-mod vanilla area.
+        // Containers never resized by DynamicKeyLoot (or newly discovered at PostLoad) reflect live external/late-mod areas.
+        if (!_resizedByMod.Contains(containerId) || !vanillaAreas.ContainsKey(containerId))
+        {
+            if (!vanillaAreas.TryGetValue(containerId, out int prevVanilla) || prevVanilla != liveArea)
+            {
+                changed = true;
+            }
+
+            vanillaAreas[containerId] = liveArea;
+        }
+
+        postAreas[containerId] = liveArea;
+        return changed;
     }
 
     private int ReadLiveContainerGridArea(MongoId containerId)

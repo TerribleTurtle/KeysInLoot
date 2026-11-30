@@ -799,6 +799,7 @@ public sealed class EconomyAndGridTests
             disabledCatalog,
             disabledEnv.LocationTable,
             disabledEcon,
+            disabledGrid,
             [disabledLocationSpy],
             TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
 
@@ -901,6 +902,7 @@ public sealed class EconomyAndGridTests
             catalog,
             env.LocationTable,
             econ,
+            grid,
             [throwingLocation, recordingLocation, containerLoot],
             lateLogger);
 
@@ -980,6 +982,7 @@ public sealed class EconomyAndGridTests
             keyCatalog,
             env.LocationTable,
             econ,
+            grid,
             [],
             TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
 
@@ -1098,6 +1101,7 @@ public sealed class EconomyAndGridTests
             keyCatalog,
             env.LocationTable,
             econ,
+            grid,
             [],
             TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
 
@@ -1213,7 +1217,7 @@ public sealed class EconomyAndGridTests
         RagfairPriceService priceSvcA = CreateRealRagfairPriceService(envA);
         priceSvcA.Load();
         await new DynamicKeyLootPostRagfairPlugin(cfgA, econA, TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>()).OnLoadAsync(CancellationToken.None);
-        await new DynamicKeyLootLatePlugin(cfgA, catA, envA.LocationTable, econA, [], TestLoggerProxy.Create<DynamicKeyLootLatePlugin>()).OnLoadAsync(CancellationToken.None);
+        await new DynamicKeyLootLatePlugin(cfgA, catA, envA.LocationTable, econA, gridA, [], TestLoggerProxy.Create<DynamicKeyLootLatePlugin>()).OnLoadAsync(CancellationToken.None);
 
         Assert.Equal(EconomyFeature.ScalePriceValue(origDorm308Hb, 0.50), envA.TemplateTable.Handbook.Items.First(h => h.Id == Dorm308KeyId).Price!.Value);
         Assert.Equal(EconomyFeature.ScalePriceValue(origDorm308Hb, 0.80), priceSvcA.GetFleaPriceForItem(Dorm308KeyId));
@@ -1244,9 +1248,10 @@ public sealed class EconomyAndGridTests
         RagfairPriceService priceSvcB = CreateRealRagfairPriceService(envB);
         priceSvcB.Load();
         await new DynamicKeyLootPostRagfairPlugin(cfgB, econB, TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>()).OnLoadAsync(CancellationToken.None);
-        await new DynamicKeyLootLatePlugin(cfgB, catB, envB.LocationTable, econB, [], TestLoggerProxy.Create<DynamicKeyLootLatePlugin>()).OnLoadAsync(CancellationToken.None);
+        await new DynamicKeyLootLatePlugin(cfgB, catB, envB.LocationTable, econB, gridB, [], TestLoggerProxy.Create<DynamicKeyLootLatePlugin>()).OnLoadAsync(CancellationToken.None);
 
         Assert.Equal(0.0, envB.TemplateTable.Handbook.Items.First(h => h.Id == Dorm308KeyId).Price!.Value);
+        Assert.Equal(217, catB.Keys.Count);
         Assert.Equal(EconomyFeature.ScalePriceValue(origDorm308Hb, 0.80), priceSvcB.GetFleaPriceForItem(Dorm308KeyId));
         Assert.Equal(EconomyFeature.ScalePriceValue(origColdHb, 0.80), priceSvcB.GetFleaPriceForItem(ColdStorageKeyId));
         Assert.Equal(EconomyFeature.ScalePriceValue(origLabsFlea, 0.80), priceSvcB.GetFleaPriceForItem(LabsAccessCardId));
@@ -1289,12 +1294,181 @@ public sealed class EconomyAndGridTests
 
         // 900,100 + 1,000,000
         await new DynamicKeyLootPostRagfairPlugin(cfgC, econC, TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>()).OnLoadAsync(CancellationToken.None);
-        await new DynamicKeyLootLatePlugin(cfgC, catC, envC.LocationTable, econC, [], TestLoggerProxy.Create<DynamicKeyLootLatePlugin>()).OnLoadAsync(CancellationToken.None);
+        await new DynamicKeyLootLatePlugin(cfgC, catC, envC.LocationTable, econC, gridC, [], TestLoggerProxy.Create<DynamicKeyLootLatePlugin>()).OnLoadAsync(CancellationToken.None);
 
         Assert.Equal(720_000.0, envC.TemplateTable.Prices[Dorm314MarkedKeyId]);
         Assert.Equal(720_000.0, dorm314OfferC.SummaryCost);
         Assert.Equal(EconomyFeature.ScalePriceValue(origDorm308Hb, 0.80), envC.TemplateTable.Prices[Dorm308KeyId]);
         Assert.Equal(EconomyFeature.ScalePriceValue(origDorm308Hb, 0.80), dorm308OfferC.SummaryCost);
+    }
+
+    [Fact]
+    public async Task LatePlugin_PostLoad_ShouldRehydrateLateKeysAndDurability_RefreshGridsNonDestructively_AndWarnUnmatchedMaps()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var env = snapshot.CreateFreshEnvironment();
+
+        var lateModdedKeyId = new MongoId("eeeeeeeeeeeeeeeeeeeeeee1");
+        var lateCustomContainerId = new MongoId("eeeeeeeeeeeeeeeeeeeeeee2");
+
+        var configProvider = new ConfigProvider(
+            ConfigLoader.Resolve(new DynamicKeyLootConfig
+            {
+                Preset = "Custom",
+                MapMultipliers = new Dictionary<string, double>
+                {
+                    ["labs"] = 2.0,
+                    ["factory"] = 1.5,
+                    ["customs"] = 1.25,
+                    ["custom_late_map"] = 1.4
+                },
+                Custom = new CustomPresetConfig
+                {
+                    OverrideLootDistribution = true,
+                    MinCellsH = 3,
+                    MinCellsV = 3,
+                    CustomContainerTargets = new Dictionary<string, double>
+                    {
+                        [lateCustomContainerId.ToString()] = 10.0
+                    }
+                }
+            }),
+            AppContext.BaseDirectory);
+
+        var keyCatalog = new KeyCatalog(
+            configProvider,
+            env.TemplateTable,
+            new ItemFilterService(env.ItemConfig),
+            TestLoggerProxy.Create<KeyCatalog>());
+        var econ = new EconomyFeature(
+            configProvider,
+            keyCatalog,
+            env.TemplateTable,
+            env.TradersTable,
+            env.TraderConfig,
+            env.RagfairConfig,
+            CreateRealRagfairOfferService(env),
+            TestLoggerProxy.Create<EconomyFeature>());
+        var grid = new ContainerGridFeature(
+            configProvider,
+            env.TemplateTable,
+            TestLoggerProxy.Create<ContainerGridFeature>());
+
+        var earlyPlugin = new DynamicKeyLootEarlyPlugin(
+            configProvider,
+            keyCatalog,
+            [econ, grid],
+            TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
+
+        // 499,900: EarlyPlugin hydrates 217 keys and expands 2x2 Jacket -> 3x3
+        await earlyPlugin.OnLoadAsync(CancellationToken.None);
+        Assert.Equal(217, keyCatalog.Keys.Count);
+        Assert.Equal(4, grid.GetVanillaGridArea(BalanceConstants.StandardJacketTemplateId));
+        Assert.Equal(9, grid.GetPostGridArea(BalanceConstants.StandardJacketTemplateId));
+        Assert.Equal(4, grid.GetVanillaGridArea(BalanceConstants.FilingCabinetDrawerTemplateId));
+        Assert.Equal(4, grid.GetPostGridArea(BalanceConstants.FilingCabinetDrawerTemplateId));
+
+        // 500,001..999,999: Simulate late mods adding a key, editing key durability, resizing grids, adding a custom container & map
+        var lateKeyItem = (TemplateItem)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItem));
+        typeof(TemplateItem).GetProperty("Id")!.SetValue(lateKeyItem, lateModdedKeyId);
+        typeof(TemplateItem).GetProperty("Parent")!.SetValue(lateKeyItem, BalanceConstants.KeyMechanicalBaseclassId);
+        typeof(TemplateItem).GetProperty("Type")!.SetValue(lateKeyItem, "Item");
+        typeof(TemplateItem).GetProperty("Name")!.SetValue(lateKeyItem, "LateModdedKey");
+        var lateKeyProps = (TemplateItemProperties)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItemProperties));
+        typeof(TemplateItemProperties).GetProperty("RarityPvE")!.SetValue(lateKeyProps, "Rare");
+        typeof(TemplateItemProperties).GetProperty("QuestItem")!.SetValue(lateKeyProps, false);
+        lateKeyProps.MaximumNumberOfUsage = 12;
+        typeof(TemplateItem).GetProperty("Properties")!.SetValue(lateKeyItem, lateKeyProps);
+        env.TemplateTable.Items[lateModdedKeyId] = lateKeyItem;
+
+        var lateHb = (HandbookItem)RuntimeHelpers.GetUninitializedObject(typeof(HandbookItem));
+        typeof(HandbookItem).GetProperty("Id")!.SetValue(lateHb, lateModdedKeyId);
+        typeof(HandbookItem).GetProperty("Price")!.SetValue(lateHb, 150_000.0);
+        env.TemplateTable.Handbook.Items.Add(lateHb);
+
+        // Late durability edit on curated Dorm314 marked key
+        env.TemplateTable.Items[Dorm314MarkedKeyId].Properties!.MaximumNumberOfUsage = 77;
+
+        // Late grid edit on untouched Filing Cabinet (2x2 -> 3x3) and Duffle Bag (4x4 -> 5x4)
+        GridProperties drawerGrid = env.TemplateTable.Items[BalanceConstants.FilingCabinetDrawerTemplateId].Properties!.Grids!.First().Properties!;
+        drawerGrid.CellsH = 3;
+        drawerGrid.CellsV = 3;
+        GridProperties duffleGrid = env.TemplateTable.Items[BalanceConstants.StandardDuffleBagTemplateId].Properties!.Grids!.First().Properties!;
+        duffleGrid.CellsH = 5;
+        duffleGrid.CellsV = 4;
+
+        // Late-added custom container (3x4 = 12)
+        var customGridProps = (GridProperties)RuntimeHelpers.GetUninitializedObject(typeof(GridProperties));
+        customGridProps.CellsH = 3;
+        customGridProps.CellsV = 4;
+        var customGrid = (Grid)RuntimeHelpers.GetUninitializedObject(typeof(Grid));
+        typeof(Grid).GetProperty("Properties")!.SetValue(customGrid, customGridProps);
+        var customTplProps = (TemplateItemProperties)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItemProperties));
+        typeof(TemplateItemProperties).GetProperty("Grids")!.SetValue(customTplProps, new[] { customGrid });
+        var customTpl = (TemplateItem)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItem));
+        typeof(TemplateItem).GetProperty("Id")!.SetValue(customTpl, lateCustomContainerId);
+        typeof(TemplateItem).GetProperty("Properties")!.SetValue(customTpl, customTplProps);
+        env.TemplateTable.Items[lateCustomContainerId] = customTpl;
+
+        // Late modded map matching "custom_late_map"
+        var lateMapBase = (LocationBase)RuntimeHelpers.GetUninitializedObject(typeof(LocationBase));
+        typeof(LocationBase).GetProperty("Id")!.SetValue(lateMapBase, "custom_late_map");
+        var lateMapLoc = (Location)RuntimeHelpers.GetUninitializedObject(typeof(Location));
+        typeof(Location).GetProperty("Base")!.SetValue(lateMapLoc, lateMapBase);
+        typeof(Location).GetProperty("StaticLoot")!.SetValue(
+            lateMapLoc,
+            new LazyLoad<Dictionary<MongoId, StaticLootDetails>>(() => new Dictionary<MongoId, StaticLootDetails>(), false));
+        env.LocationTable.GetDictionary()["custom_late_map"] = lateMapLoc;
+
+        var (lateLogger, lateRecorder) = TestLoggerProxy.CreateRecording<DynamicKeyLootLatePlugin>();
+        var latePlugin = new DynamicKeyLootLatePlugin(
+            configProvider,
+            keyCatalog,
+            env.LocationTable,
+            econ,
+            grid,
+            [],
+            lateLogger);
+
+        // 1,000,000: LatePlugin re-hydrates catalog, refreshes grids non-destructively, and validates mapMultipliers
+        await latePlugin.OnLoadAsync(CancellationToken.None);
+
+        // Catalog picked up late modded key + late durability override
+        Assert.Equal(218, keyCatalog.Keys.Count);
+        Assert.True(keyCatalog.ById.TryGetValue(lateModdedKeyId, out KeyDescriptor? lateDesc));
+        Assert.Equal(KeyRarity.Rare, lateDesc!.Rarity);
+        Assert.Equal(12, lateDesc.MaxUses);
+        Assert.Equal(77, keyCatalog.ById[Dorm314MarkedKeyId].MaxUses);
+
+        // Jacket (expanded by DKL in Apply): pre-DKL vanilla area 4 preserved, post area 9 preserved, template not mutated again
+        Assert.Equal(4, grid.GetVanillaGridArea(BalanceConstants.StandardJacketTemplateId));
+        Assert.Equal(9, grid.GetPostGridArea(BalanceConstants.StandardJacketTemplateId));
+        Assert.Equal((3, 3, 9), ContainerLootSimulator.ReadContainerGridLimits(env.TemplateTable, BalanceConstants.StandardJacketTemplateId));
+
+        // Untouched built-in containers resized by late mods update both vanilla & post area
+        Assert.Equal(9, grid.GetVanillaGridArea(BalanceConstants.FilingCabinetDrawerTemplateId));
+        Assert.Equal(9, grid.GetPostGridArea(BalanceConstants.FilingCabinetDrawerTemplateId));
+        Assert.Equal(20, grid.GetVanillaGridArea(BalanceConstants.StandardDuffleBagTemplateId));
+        Assert.Equal(20, grid.GetPostGridArea(BalanceConstants.StandardDuffleBagTemplateId));
+
+        // Late-added custom container captured
+        Assert.Equal(12, grid.GetVanillaGridArea(lateCustomContainerId));
+        Assert.Equal(12, grid.GetPostGridArea(lateCustomContainerId));
+
+        // If a late mod further resizes a DKL-expanded Jacket (3x3 -> 4x4), RefreshPostLoad updates post area while keeping vanilla area = 4
+        GridProperties jacketGrid = env.TemplateTable.Items[BalanceConstants.StandardJacketTemplateId].Properties!.Grids!.First().Properties!;
+        jacketGrid.CellsH = 4;
+        jacketGrid.CellsV = 4;
+        grid.RefreshPostLoad();
+        Assert.Equal(4, grid.GetVanillaGridArea(BalanceConstants.StandardJacketTemplateId));
+        Assert.Equal(16, grid.GetPostGridArea(BalanceConstants.StandardJacketTemplateId));
+
+        // Unmatched mapMultipliers ("labs", "factory") warn; valid vanilla & loaded modded maps do not
+        Assert.Equal(2, lateRecorder.Entries.Count(e => e.Level == "Warning"));
+        Assert.Contains(lateRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("entry 'labs'", StringComparison.Ordinal));
+        Assert.Contains(lateRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("entry 'factory'", StringComparison.Ordinal));
+        Assert.DoesNotContain(lateRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("entry 'customs'", StringComparison.Ordinal));
+        Assert.DoesNotContain(lateRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("entry 'custom_late_map'", StringComparison.Ordinal));
     }
 
     private static void ConfigureRealisticSpt416RagfairConfig(RagfairConfig ragfairConfig, bool useHandbookPrice)

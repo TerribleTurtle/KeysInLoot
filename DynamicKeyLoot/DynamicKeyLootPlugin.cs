@@ -104,8 +104,11 @@ public sealed class DynamicKeyLootPostRagfairPlugin(
 
 /// <summary>
 /// Late post-load phase (<c>1,000,000</c> = <see cref="OnLoadOrder.PostLoad"/>):
-/// reconciles late Flea/Trader price mods (when custom price multipliers <c>!= 1.0</c>) and registers
-/// per-map <see cref="ILocationFeature"/> transformers across all vanilla and modded maps.
+/// re-hydrates <see cref="IKeyCatalog"/> and refreshes <see cref="ContainerGridFeature"/> to pick up
+/// late-loaded modded keys, durability edits, and container grid resizes (<c>500,001..999,999</c>),
+/// reconciles late Flea/Trader price mods (when custom price multipliers <c>!= 1.0</c>), warns on
+/// <c>mapMultipliers</c> keys matching zero loaded locations, and registers per-map
+/// <see cref="ILocationFeature"/> transformers across all vanilla and modded maps.
 /// </summary>
 [Injectable(TypePriority = BalanceConstants.LateLoadPriority)]
 public sealed class DynamicKeyLootLatePlugin(
@@ -113,6 +116,7 @@ public sealed class DynamicKeyLootLatePlugin(
     IKeyCatalog keyCatalog,
     LocationTable locationTable,
     EconomyFeature economyFeature,
+    ContainerGridFeature gridFeature,
     IEnumerable<ILocationFeature> locationFeatures,
     ISptLogger<DynamicKeyLootLatePlugin> logger) : IOnLoad
 {
@@ -126,9 +130,22 @@ public sealed class DynamicKeyLootLatePlugin(
                 return Task.CompletedTask;
             }
 
-            if (!keyCatalog.IsHydrated)
+            try
             {
                 keyCatalog.Hydrate();
+            }
+            catch (Exception ex)
+            {
+                logger.Error($"[DynamicKeyLoot] Error during PostLoad key catalog re-hydration: {ex}");
+            }
+
+            try
+            {
+                gridFeature.RefreshPostLoad();
+            }
+            catch (Exception ex)
+            {
+                logger.Error($"[DynamicKeyLoot] Error during PostLoad container grid refresh: {ex}");
             }
 
             try
@@ -142,6 +159,7 @@ public sealed class DynamicKeyLootLatePlugin(
 
             IOrderedEnumerable<ILocationFeature> orderedFeatures = locationFeatures.OrderBy(static f => f.Order);
             int mapCount = 0;
+            var loadedMapSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var (mapKey, location) in locationTable.GetDictionary())
             {
@@ -153,6 +171,9 @@ public sealed class DynamicKeyLootLatePlugin(
                 string resolvedMapId = !string.IsNullOrWhiteSpace(location.Base?.Id)
                     ? location.Base.Id
                     : mapKey;
+
+                CollectMatchableMapSlugs(loadedMapSlugs, resolvedMapId);
+                CollectMatchableMapSlugs(loadedMapSlugs, mapKey);
 
                 foreach (ILocationFeature feature in orderedFeatures)
                 {
@@ -169,6 +190,18 @@ public sealed class DynamicKeyLootLatePlugin(
                 mapCount++;
             }
 
+            if (mapCount > 0 && settings.MapMultipliers.Count > 0)
+            {
+                foreach (string configuredMapKey in settings.MapMultipliers.Keys.OrderBy(static k => k, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!loadedMapSlugs.Contains(configuredMapKey))
+                    {
+                        logger.Warning(
+                            $"[DynamicKeyLoot] mapMultipliers entry '{configuredMapKey}' in config.jsonc did not match any loaded location in LocationTable (check spelling or use a valid slug like 'customs', 'factory_day', 'laboratory', or a loaded modded map ID).");
+                    }
+                }
+            }
+
             logger.Success(
                 $"[DynamicKeyLoot] Ready v{BalanceConstants.ModVersion} (preset: {settings.Preset}, catalog: {keyCatalog.Keys.Count} keys/keycards across {mapCount} locations).");
         }
@@ -178,5 +211,23 @@ public sealed class DynamicKeyLootLatePlugin(
         }
 
         return Task.CompletedTask;
+    }
+
+    private static void CollectMatchableMapSlugs(HashSet<string> slugs, string rawId)
+    {
+        if (string.IsNullOrWhiteSpace(rawId))
+        {
+            return;
+        }
+
+        slugs.Add(rawId);
+        if (BalanceConstants.MapIdToFriendlySlug.TryGetValue(rawId, out string? friendlySlug))
+        {
+            slugs.Add(friendlySlug);
+            if (string.Equals(friendlySlug, "streets", StringComparison.OrdinalIgnoreCase))
+            {
+                slugs.Add("streets_of_tarkov");
+            }
+        }
     }
 }
