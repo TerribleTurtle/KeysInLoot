@@ -173,7 +173,7 @@
     "debugLogs": {
       "type": "boolean",
       "default": false,
-      "description": "Logs startup container grid-cap snapshots and per-raid map, party level, and active player count to the server console."
+      "description": "Logs startup container grid-area snapshots and per-raid map, party level, and active player count to the server console."
     },
     "mapMultipliers": {
       "type": [

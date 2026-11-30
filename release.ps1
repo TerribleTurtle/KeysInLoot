@@ -216,6 +216,32 @@ if ($PackageOnly) {
     exit 0
 }
 
+Write-Host "Verifying clean git working tree and pushed HEAD against origin/main..."
+$dirtyStatus = @(& git @("-C", $repoRoot, "status", "--porcelain"))
+if ($LASTEXITCODE -ne 0) {
+    throw "git status failed with exit code $LASTEXITCODE"
+}
+if ($dirtyStatus.Count -gt 0) {
+    $preview = ($dirtyStatus | Select-Object -First 10) -join "; "
+    throw "Refusing to publish GitHub Release from a dirty working tree: $preview"
+}
+
+& git @("-C", $repoRoot, "fetch", "origin", "main", "--quiet")
+if ($LASTEXITCODE -ne 0) {
+    throw "git fetch origin main failed with exit code $LASTEXITCODE"
+}
+$localHead = (& git @("-C", $repoRoot, "rev-parse", "HEAD")).Trim()
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($localHead)) {
+    throw "Failed to resolve local HEAD commit SHA."
+}
+$originMain = (& git @("-C", $repoRoot, "rev-parse", "origin/main")).Trim()
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($originMain)) {
+    throw "Failed to resolve origin/main commit SHA."
+}
+if ($localHead -ne $originMain) {
+    throw "Refusing to publish GitHub Release: local HEAD ($localHead) does not match origin/main ($originMain). Push main first."
+}
+
 $tempDir = if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
 $notesFile = [System.IO.Path]::Combine($tempDir, "DynamicKeyLoot_release_notes_${version}_$([Guid]::NewGuid().ToString('N')).md")
 $hasCustomNotes = $false

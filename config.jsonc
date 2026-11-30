@@ -81,7 +81,7 @@
   // Automatically unlocks if you use a mod that raises or removes LootMaxSpawnLimits.
   "protectCappedWorldKeySpawns": true,
 
-  // Logs startup container grid-cap snapshots and per-raid map, party level, and active player count.
+  // Logs startup container grid-area snapshots and per-raid map, party level, and active player count.
   "debugLogs": false,
 
   // ==========================================================================

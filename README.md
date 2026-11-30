@@ -11,10 +11,10 @@ In vanilla Tarkov, nearly a third of all keys and keycards have a **0% chance** 
 ## Install
 
 1. Download `DynamicKeyLoot-<Version>.zip` from [Releases](https://github.com/TerribleTurtle/DynamicKeyLoot/releases).
-2. Extract it directly into your SPT root folder (`<SPT_Root>/user/mods/DynamicKeyLoot/`).
+2. Extract it directly into your SPT server folder (`<SPT_Root>/SPT_Runtime/`), placing the mod at `<SPT_Root>/SPT_Runtime/user/mods/DynamicKeyLoot/`.
    - **Playing on Fika?** Install on the **server host only**—clients and Headless machines do not need this mod installed.
 
-*Upgrading from 2.x (`KeysInLootExtended`) or an older 3.x build?* Delete any old `user/mods/KeysInLootExtended` folder first. If an older `config.jsonc` is present, the mod automatically backs it up without overwriting previous backups (`config.vlegacy.backup.jsonc` for 2.x configs or `config.v<N>.backup.jsonc` for versioned configs) and writes a fresh v4 config on **Balanced**.
+*Upgrading from 2.x (`KeysInLootExtended`) or an older 3.x build?* Delete any old `SPT_Runtime/user/mods/KeysInLootExtended` folder first. If an older `config.jsonc` is present, the mod automatically backs it up without overwriting previous backups (`config.vlegacy.backup.jsonc` for 2.x configs or `config.v<N>.backup.jsonc` for versioned configs) and writes a fresh v4 config on **Balanced**.
 
 ## Pick a Preset
 
@@ -53,7 +53,7 @@ All everyday dials sit at the top of `config.jsonc` and work on **any** preset (
 | `protectCappedWorldKeySpawns` | `true` | Keeps `LootMaxSpawnLimits == 1` world keys (*Relaxation*, *Skybridge*, *Labs residential*) out of containers globally. |
 | `mapMultipliers` | `{ customs: 1.20, laboratory: 1.25, labyrinth: 1.25 }` | Case-insensitive per-map container multipliers (`bigmap`/`customs`, `tarkovstreets`/`streets`, etc.). |
 | `containerMultipliers` | `{}` | Optional per-family multipliers (`jacket`, `duffleBag`, `deadScav`, `filingCabinetDrawer`, `safe`, plus `drawer`/`duffle`/`safes`). |
-| `debugLogs` | `false` | Logs startup container grid-cap snapshots and per-raid map, party level, and active player count. |
+| `debugLogs` | `false` | Logs startup container grid-area snapshots and per-raid map, party level, and active player count. |
 
 ---
 
@@ -65,7 +65,7 @@ All everyday dials sit at the top of `config.jsonc` and work on **any** preset (
 **Compatible With (SPT 4.1):**
 - **SVM (Server Value Modifier):** Respects SVM key durability changes, loot multipliers, and custom container grid sizes without overwriting or shrinking them.
 - **Live Flea Prices & Cultist Circle Improvements:** Default `1.0x` key pricing leaves live Flea prices and `350k`/`400k` Cultist Circle sacrifice values untouched (and syncs cleanly if you set custom price multipliers).
-- **Item Limits Begone:** Automatically unlocks single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*) inside containers when SPT's world spawn limits are raised or removed.
+- **Item Limits Begone & Custom Spawn Limits:** Fully compatible with **Item Limits Begone** for carrying and listing multiple keys; single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*) also unlock automatically inside containers whenever `LocationConfig.LootMaxSpawnLimits` is raised or removed in `configs/location.json` or via loot-limit mods.
 - **Gilded Key Storage:** Keys stored inside Gilded Key Storage cases (as well as Keytools, Docs Cases, and SICC Cases) are detected normally for anti-dupe and active quest checks.
 - **WTT-CommonLib & Custom Content/Map Mods:** Automatically picks up custom keys added by `4.1` trader/content packs and applies loot rules to custom maps.
 - **AI, Spawning & UI Mods:** Zero overlap with **SAIN**, **BigBrain**, **Waypoints**, **Questing Bots**, **Acid's Bot Placement / Progressive Bot System**, **UI Fixes**, **MoreCheckmarks**, **Item Valuation**, or **Dynamic Maps** (never touches bot loadouts, AI, or client UI).
@@ -118,14 +118,15 @@ When a raid generates loot on map `m`:
    - **Active Quest Boost:** Multiplies `w2_i` by `questKeyBoostMultiplier` iff at least one active human squadmate has a linked quest `Started` AND lacks a usable copy (evaluated per player so owned siblings on multi-key quests are not over-boosted).
    - **Stack Ceiling (No Re-Normalization):** `stackedMult_i = clamp(LevelMult_i * ownedMult_i * questMult_i, 0, maxCombinedKeyMultiplier)` (`15.0` default), giving `w3_i = w2_i * (stackedMult_i / LevelMult_i)`. Pool mass is intentionally *not* re-normalized after Stage 3 so owning most standard keys genuinely reduces duplicate clutter.
 5. **Live Container Self-Calibration & Native Quest Floor:**
-   - Measures active `W_nonKey` (excluding inactive seasonal items and `LootableItemBlacklist`) and expected item draws `E_cal[N]` (`E_post[N]` on built-in presets; `E_vanilla[N]` on `custom.*ItemCounts` and `customContainerTargets`).
+   - Caches pristine `(VanillaCounts, VanillaItems)` per `StaticLootDetails` instance (`ConditionalWeakTable`) so cached map pools remain multi-raid idempotent, then measures active `W_nonKey` (excluding inactive seasonal items and `LootableItemBlacklist`) and expected item draws `E_cal[N]` bounded by container grid area `CellsH * CellsV` (`E_post[N]` on built-in presets; `E_vanilla[N]` on `custom.*ItemCounts` and `customContainerTargets`).
    - Computes per-slot key share `s0 = clamp((targetKeysPer100 * containerMult) / (100 * E_cal[N]), 0, 0.50)`, odds `rho0 = s0 / (1 - s0)`, and `alpha = (W_nonKey * rho0 * spawnWeightMultiplier * mapMultiplier) / M1`, emitting `W_i = clamp(alpha * w3_i, 0, 1e30)` when `W_i > 1e-9`.
-   - **Focused Native Quest Floor:** When an incoming vanilla container pool contains `<= 2` cataloged keys and a native quest key holds `>= 1%` share (specifically Customs `Dead Scav`, where `Unknown key` is the sole key at `5.193%`), its native share floor is preserved while unowned and released once an unused copy is owned.
+   - **Focused Native Quest Floor:** When an incoming vanilla container pool contains `<= 2` cataloged keys and any native quest key holds `>= 1%` share (such as Customs `Dead Scav`, where `Unknown key` is the sole key at `5.193%`), unowned native quest-key floors are solved simultaneously (`wRest * share_k / (1 - sumShares)`) and released once an unused copy is owned.
 
 ### 4. Monotone Odds-Saturated World Loose Key Spawns (`LooseLootFeature`)
-Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.ComposedKey` (tracking pristine baselines via `ConditionalWeakTable<Spawnpoint, SpawnpointBaseline>` so cached `Spawnpoint` instances never compound across raids):
+Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.ComposedKey` (tracking pristine `Spawnpoint[]` and per-spawnpoint baselines via `ConditionalWeakTable` so cached `LooseLoot` instances never compound across raids):
 - **Guaranteed Spawns (`IsAlwaysSpawn == true` or `baseProb >= 1.0`):** Outer `Probability` stays untouched; relative key weights scale by smart rules (restoring baseline weights if `0.0` dampening zeroes all entries).
 - **Non-Guaranteed Pure Key Spots:** Let `m = looseKeyMultiplier * avgMod` and `cap = clamp(maxLooseKeyProbability, 0.01, 0.95)`:
+  - If `m <= 0` or `baseProb <= 0` (e.g. `ownedKeyMultiplier == 0.0` on owned keys): omitted from the raid's active spawnpoint list (while restoring baseline relative weights) so SPT's `ProbabilityObjectArray.DrawAndRemove` never draws a `0/0` empty pool.
   - If `baseProb >= cap` (such as `36.1%` Customs Dorms Machinery or `48.1%` Shoreline hooks) and `m > 1`: **left `100%` untouched**.
   - If `baseProb < cap` and `m > 1`: mapped via smooth odds-saturation `odds = baseProb / (cap - baseProb)`, `newProb = (cap * m * odds) / (1 + m * odds)`—lifting `0.06%` dead hooks into findable `~0.24%–0.5%` territory while strictly preserving Shoreline's `6% < 13%` room hierarchy without flattening hooks into identical cap clones.
 - **Mixed Valuable Spots (Giving Tree, Marked Rooms):** Outer `Probability` and non-key weights stay `100%` untouched, clamping total cataloged key weight `<= W_catKey_orig` (**`0.00%` GPU, LedX, or QuestItem loss**).
@@ -152,9 +153,9 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
 <summary><strong>Custom Mode, Economy Reconciliation & JSON Schemas</strong></summary>
 
 - **IDE Autocomplete & Validation:** Both `config.jsonc` and `data/key_catalog.jsonc` ship with Draft 2020-12 JSON Schemas (`schemas/config.schema.json`, `schemas/key_catalog.schema.json`), and unrecognized keys trigger explicit startup console warnings via `[JsonExtensionData]`.
-- **Two-Phase Custom Price Reconciliation (`EconomyFeature`):**
+- **Three-Phase Custom Price Reconciliation (`EconomyFeature`):**
   - When `fleaPriceMultiplier` and `traderPriceMultiplier` are `1.0` (all built-in presets), `EconomyFeature` performs **zero** database mutations.
-  - When overridden (`!= 1.0`), `EarlyPlugin` (`499,900`) scales `Handbook.Items`, `TemplateTable.Prices`, and pure-currency (`RUB`/`USD`/`EUR`) root `TradersTable` key offers (such as Therapist LL4's `166,500 RUB` Labs access keycard, leaving item barters untouched), and `LatePlugin` (`1,000,000`) reconciles `UseHandbookPrice` vs. `DrakiaXYZ-LiveFleaPrices` (`RagfairCallbacks - 2`) and active simulated NPC Flea offers without double-scaling.
+  - When overridden (`!= 1.0`), `EarlyPlugin` (`499,900`) scales `Handbook.Items`, `TemplateTable.Prices`, and pure-currency (`RUB`/`USD`/`EUR`) root `TradersTable` key offers (such as Therapist LL4's `166,500 RUB` Labs access keycard, leaving item barters untouched); `PostRagfairPlugin` (`900,100`) snapshots post-`RagfairCallbacks` Flea prices before `DrakiaXYZ-LiveFleaPrices` (`OnLoadOrder.PostLoad - 2` = `999,998`); and `LatePlugin` (`1,000,000`) reconciles `UseHandbookPrice` vs. `LiveFleaPrices`, late trader cash offers, and simulated NPC Flea offer currency requirements (`Requirements`, `SummaryCost`, `RequirementsCost`, leaving Handbook `ItemsCost` untouched) without double-scaling.
 - **`customContainerTargets`:** Add extra 24-hex container template IDs (such as Shturman's Stash or modded crates) mapped to target `keys/100` inside `"custom"` without modifying their grid dimensions.
 
 </details>
@@ -172,7 +173,7 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
   ```
 - **Run Optional Live `SPT_Data` & Whole-Raid `LocationLootGenerator` Parity Check (Read-Only):**
   ```powershell
-  $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Data"
+  $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Runtime\SPT_Data"
   dotnet test .\DynamicKeyLoot.Tests\DynamicKeyLoot.Tests.csproj -c Release
   ```
 - **Deterministic Release Packaging:** `.\release.ps1 -PackageOnly` validates `config.jsonc` and `data/key_catalog.jsonc` against their Draft 2020-12 JSON Schemas, runs the Release test suite, builds cleanly, enforces the 5-file staging allowlist, and verifies `DynamicKeyLoot-<Version>.zip`.
