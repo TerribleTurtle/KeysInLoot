@@ -51,7 +51,7 @@ Everyday settings sit at the top of `config.jsonc` and work on **any** preset (`
 | `debugLogs` | `false` | Logs startup grid snapshots and per-raid map, party level, and active player count. |
 
 <details>
-<summary><strong>Advanced Smart-Rule & Safety Overrides (10 settings)</strong></summary>
+<summary><strong>Advanced Smart-Rule & Safety Overrides (14 settings)</strong></summary>
 
 | Setting | Default | What It Does |
 | :--- | :---: | :--- |

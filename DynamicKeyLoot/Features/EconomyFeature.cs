@@ -33,6 +33,7 @@ public sealed class EconomyFeature : IStartupFeature
     private readonly ISptLogger<EconomyFeature> _logger;
 
     private readonly HashSet<MongoId> _scaledTraderAssortIds = [];
+    private readonly HashSet<MongoId> _scaledHandbookIds = [];
     private readonly Dictionary<MongoId, double> _originalFleaPrices = [];
     private readonly Dictionary<MongoId, double> _originalHandbookPrices = [];
     private readonly Dictionary<MongoId, double> _earlyWrittenFleaPrices = [];
@@ -148,6 +149,7 @@ public sealed class EconomyFeature : IStartupFeature
         _appliedEarlyTraderMult = traderMult;
         _originalFleaPrices.Clear();
         _originalHandbookPrices.Clear();
+        _scaledHandbookIds.Clear();
         _earlyWrittenFleaPrices.Clear();
         _earlyPostTraderHandbookPrices.Clear();
         _postRagfairPrices.Clear();
@@ -194,7 +196,7 @@ public sealed class EconomyFeature : IStartupFeature
 
         if (!IsIdentityMultiplier(traderMult))
         {
-            ScaleHandbookPrices(_templateTable.Handbook?.Items, _keyCatalog.ById, traderMult);
+            ScaleHandbookPrices(_templateTable.Handbook?.Items, _keyCatalog.ById, traderMult, _scaledHandbookIds);
             int scaledAssorts = ScalePureCurrencyTraderKeyOffers(_tradersTable, _keyCatalog.ById, traderMult, _scaledTraderAssortIds);
             _logger.Info(
                 $"[DynamicKeyLoot] Scaled Handbook key prices and {scaledAssorts} cash trader key offer(s) by {traderMult:0.###}x.");
@@ -252,13 +254,54 @@ public sealed class EconomyFeature : IStartupFeature
     public void ReconcilePostLoad()
     {
         ResolvedSettings settings = _configProvider.Settings;
-        if (!settings.Enabled || !_earlyPassExecuted)
+        if (!settings.Enabled)
+        {
+            return;
+        }
+
+        if (settings.BanKeysFromFence && _traderConfig.Fence?.Blacklist != null)
+        {
+            int lateFenceAdded = 0;
+            foreach (KeyDescriptor key in _keyCatalog.Keys)
+            {
+                if (_traderConfig.Fence.Blacklist.Add(key.Id))
+                {
+                    lateFenceAdded++;
+                }
+            }
+
+            if (lateFenceAdded > 0)
+            {
+                _logger.Info($"[DynamicKeyLoot] Added {lateFenceAdded} late-loaded key(s) to Fence blacklist at PostLoad.");
+            }
+        }
+
+        if (!_earlyPassExecuted)
         {
             return;
         }
 
         double fleaMult = _appliedEarlyFleaMult;
         double traderMult = _appliedEarlyTraderMult;
+
+        if (_templateTable.Handbook?.Items != null)
+        {
+            foreach (HandbookItem entry in _templateTable.Handbook.Items)
+            {
+                if (!entry.Price.HasValue || !_keyCatalog.ById.ContainsKey(entry.Id))
+                {
+                    continue;
+                }
+
+                _originalHandbookPrices.TryAdd(entry.Id, entry.Price.Value);
+                if (!IsIdentityMultiplier(traderMult) && _scaledHandbookIds.Add(entry.Id))
+                {
+                    entry.Price = ScalePriceValue(entry.Price.Value, traderMult);
+                }
+
+                _earlyPostTraderHandbookPrices.TryAdd(entry.Id, entry.Price.Value);
+            }
+        }
 
         if (!IsIdentityMultiplier(traderMult))
         {
@@ -392,7 +435,8 @@ public sealed class EconomyFeature : IStartupFeature
     public static void ScaleHandbookPrices(
         List<HandbookItem>? handbookItems,
         IReadOnlyDictionary<MongoId, KeyDescriptor> catalogById,
-        double traderMultiplier)
+        double traderMultiplier,
+        ISet<MongoId>? alreadyScaledIds = null)
     {
         if (handbookItems == null || IsIdentityMultiplier(traderMultiplier))
         {
@@ -401,7 +445,9 @@ public sealed class EconomyFeature : IStartupFeature
 
         foreach (HandbookItem entry in handbookItems)
         {
-            if (entry.Price.HasValue && catalogById.ContainsKey(entry.Id))
+            if (entry.Price.HasValue
+                && catalogById.ContainsKey(entry.Id)
+                && (alreadyScaledIds == null || alreadyScaledIds.Add(entry.Id)))
             {
                 entry.Price = ScalePriceValue(entry.Price.Value, traderMultiplier);
             }

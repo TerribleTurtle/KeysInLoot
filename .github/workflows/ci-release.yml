@@ -137,10 +137,6 @@ jobs:
               throw "Failed to read release body for '$($env:RELEASE_TAG)'"
           }
           $bodyText = ((@($currentBody) -join "`n") -replace "`r`n", "`n")
-          if ($bodyText -match "virustotal\.com") {
-              Write-Host "Release body already contains VirusTotal analysis link."
-              exit 0
-          }
           $links = @()
           foreach ($entry in ($env:VT_ANALYSIS -split ",")) {
               $parts = $entry -split "=", 2
@@ -152,8 +148,9 @@ jobs:
           if ($links.Count -eq 0) {
               exit 0
           }
+          $cleanBody = [regex]::Replace($bodyText, '(?s)\r?\n*🛡\uFE0F? \[VirusTotal GitHub Action\].*$', '').TrimEnd()
           $vtSection = "`n`n🛡 [VirusTotal GitHub Action](https://github.com/crazy-max/ghaction-virustotal) analysis:`n" + ($links -join "`n")
-          $updatedBody = $bodyText.TrimEnd() + $vtSection + "`n"
+          $updatedBody = $cleanBody + $vtSection + "`n"
           $tempBody = Join-Path ([System.IO.Path]::GetTempPath()) "dkl_vt_notes_$([Guid]::NewGuid().ToString('N')).md"
           try {
               [System.IO.File]::WriteAllText($tempBody, $updatedBody, [System.Text.UTF8Encoding]::new($false))

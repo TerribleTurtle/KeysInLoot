@@ -1471,6 +1471,116 @@ public sealed class EconomyAndGridTests
         Assert.DoesNotContain(lateRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("entry 'custom_late_map'", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task EconomyFeature_PostLoad_ShouldBlacklistLateKeysOnFence_AndScaleLateHandbookAndMissingFleaPricesWithoutDoubleScaling()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+
+        static void RegisterLateKey(
+            InMemorySptEnvironment env,
+            MongoId id,
+            string name,
+            double handbookPrice,
+            double? fleaPrice)
+        {
+            var item = (TemplateItem)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItem));
+            typeof(TemplateItem).GetProperty("Id")!.SetValue(item, id);
+            typeof(TemplateItem).GetProperty("Parent")!.SetValue(item, BalanceConstants.KeyMechanicalBaseclassId);
+            typeof(TemplateItem).GetProperty("Type")!.SetValue(item, "Item");
+            typeof(TemplateItem).GetProperty("Name")!.SetValue(item, name);
+            var props = (TemplateItemProperties)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItemProperties));
+            typeof(TemplateItemProperties).GetProperty("RarityPvE")!.SetValue(props, "Rare");
+            typeof(TemplateItemProperties).GetProperty("QuestItem")!.SetValue(props, false);
+            props.MaximumNumberOfUsage = 20;
+            typeof(TemplateItem).GetProperty("Properties")!.SetValue(item, props);
+            env.TemplateTable.Items[id] = item;
+
+            var hb = (HandbookItem)RuntimeHelpers.GetUninitializedObject(typeof(HandbookItem));
+            typeof(HandbookItem).GetProperty("Id")!.SetValue(hb, id);
+            typeof(HandbookItem).GetProperty("Price")!.SetValue(hb, handbookPrice);
+            env.TemplateTable.Handbook.Items.Add(hb);
+
+            if (fleaPrice.HasValue)
+            {
+                env.TemplateTable.Prices[id] = fleaPrice.Value;
+            }
+        }
+
+        // Case 1: banKeysFromFence == true with default 1.0x prices (no early price pass executed)
+        var envFenceOnly = snapshot.CreateFreshEnvironment();
+        var lateFenceKeyId = new MongoId("eeeeeeeeeeeeeeeeeeeeeee3");
+        var cfgFenceOnly = new ConfigProvider(
+            ConfigLoader.Resolve(new DynamicKeyLootConfig
+            {
+                Preset = "Balanced",
+                BanKeysFromFence = true
+            }),
+            AppContext.BaseDirectory);
+        var catFenceOnly = new KeyCatalog(cfgFenceOnly, envFenceOnly.TemplateTable, new ItemFilterService(envFenceOnly.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
+        var econFenceOnly = new EconomyFeature(cfgFenceOnly, catFenceOnly, envFenceOnly.TemplateTable, envFenceOnly.TradersTable, envFenceOnly.TraderConfig, envFenceOnly.RagfairConfig, CreateRealRagfairOfferService(envFenceOnly), TestLoggerProxy.Create<EconomyFeature>());
+        var gridFenceOnly = new ContainerGridFeature(cfgFenceOnly, envFenceOnly.TemplateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+
+        await new DynamicKeyLootEarlyPlugin(cfgFenceOnly, catFenceOnly, [econFenceOnly, gridFenceOnly], TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>()).OnLoadAsync(CancellationToken.None);
+        Assert.DoesNotContain(lateFenceKeyId, envFenceOnly.TraderConfig.Fence.Blacklist);
+
+        RegisterLateKey(envFenceOnly, lateFenceKeyId, "LateFenceOnlyKey", handbookPrice: 12_000.0, fleaPrice: null);
+        await new DynamicKeyLootLatePlugin(cfgFenceOnly, catFenceOnly, envFenceOnly.LocationTable, econFenceOnly, gridFenceOnly, [], TestLoggerProxy.Create<DynamicKeyLootLatePlugin>()).OnLoadAsync(CancellationToken.None);
+
+        Assert.Contains(lateFenceKeyId, envFenceOnly.TraderConfig.Fence.Blacklist);
+        Assert.Equal(12_000.0, envFenceOnly.TemplateTable.Handbook.Items.First(h => h.Id == lateFenceKeyId).Price!.Value);
+
+        // Case 2: traderPriceMultiplier = 0.50, fleaPriceMultiplier = 0.80, banKeysFromFence = true
+        var envScaled = snapshot.CreateFreshEnvironment();
+        ConfigureRealisticSpt416RagfairConfig(envScaled.RagfairConfig, useHandbookPrice: true);
+        double origDorm308Hb = envScaled.TemplateTable.Handbook.Items.First(h => h.Id == Dorm308KeyId).Price!.Value;
+
+        var lateNoFleaKeyId = new MongoId("eeeeeeeeeeeeeeeeeeeeeee4");
+        var lateWithFleaKeyId = new MongoId("eeeeeeeeeeeeeeeeeeeeeee5");
+
+        var cfgScaled = new ConfigProvider(
+            ConfigLoader.Resolve(new DynamicKeyLootConfig
+            {
+                Preset = "Balanced",
+                BanKeysFromFence = true,
+                TraderPriceMultiplier = 0.50,
+                FleaPriceMultiplier = 0.80
+            }),
+            AppContext.BaseDirectory);
+        var catScaled = new KeyCatalog(cfgScaled, envScaled.TemplateTable, new ItemFilterService(envScaled.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
+        var econScaled = new EconomyFeature(cfgScaled, catScaled, envScaled.TemplateTable, envScaled.TradersTable, envScaled.TraderConfig, envScaled.RagfairConfig, CreateRealRagfairOfferService(envScaled), TestLoggerProxy.Create<EconomyFeature>());
+        var gridScaled = new ContainerGridFeature(cfgScaled, envScaled.TemplateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+
+        await new DynamicKeyLootEarlyPlugin(cfgScaled, catScaled, [econScaled, gridScaled], TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>()).OnLoadAsync(CancellationToken.None);
+
+        // Late mod adds keys after RagfairCallbacks (e.g. 950,000)
+        RagfairPriceService priceSvc = CreateRealRagfairPriceService(envScaled);
+        priceSvc.Load();
+        await new DynamicKeyLootPostRagfairPlugin(cfgScaled, econScaled, TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>()).OnLoadAsync(CancellationToken.None);
+
+        RegisterLateKey(envScaled, lateNoFleaKeyId, "LateNoFleaKey", handbookPrice: 700_000.0, fleaPrice: null);
+        RegisterLateKey(envScaled, lateWithFleaKeyId, "LateWithFleaKey", handbookPrice: 100_000.0, fleaPrice: 140_000.0);
+
+        await new DynamicKeyLootLatePlugin(cfgScaled, catScaled, envScaled.LocationTable, econScaled, gridScaled, [], TestLoggerProxy.Create<DynamicKeyLootLatePlugin>()).OnLoadAsync(CancellationToken.None);
+
+        // Fence blacklist includes both late keys
+        Assert.Contains(lateNoFleaKeyId, envScaled.TraderConfig.Fence.Blacklist);
+        Assert.Contains(lateWithFleaKeyId, envScaled.TraderConfig.Fence.Blacklist);
+
+        // Early key was NOT double-scaled at PostLoad
+        Assert.Equal(EconomyFeature.ScalePriceValue(origDorm308Hb, 0.50), envScaled.TemplateTable.Handbook.Items.First(h => h.Id == Dorm308KeyId).Price!.Value);
+
+        // Late keys have Handbook scaled once (0.50x) and Flea prices scaled once (0.80x from unscaled Handbook/Flea base)
+        Assert.Equal(350_000.0, envScaled.TemplateTable.Handbook.Items.First(h => h.Id == lateNoFleaKeyId).Price!.Value);
+        Assert.Equal(560_000.0, envScaled.TemplateTable.Prices[lateNoFleaKeyId]);
+        Assert.Equal(50_000.0, envScaled.TemplateTable.Handbook.Items.First(h => h.Id == lateWithFleaKeyId).Price!.Value);
+        Assert.Equal(112_000.0, envScaled.TemplateTable.Prices[lateWithFleaKeyId]);
+
+        // Re-running Hydrate() after PostLoad Handbook scaling preserves 700k Apex tier on lateNoFleaKeyId
+        Assert.Equal(KeyRarity.Apex, catScaled.ById[lateNoFleaKeyId].Rarity);
+        catScaled.Hydrate();
+        Assert.Equal(KeyRarity.Apex, catScaled.ById[lateNoFleaKeyId].Rarity);
+    }
+
     private static void ConfigureRealisticSpt416RagfairConfig(RagfairConfig ragfairConfig, bool useHandbookPrice)
     {
         GenerateFleaPrices gen = ragfairConfig.Dynamic.GenerateBaseFleaPrices;

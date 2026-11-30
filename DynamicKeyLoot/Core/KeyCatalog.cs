@@ -89,15 +89,10 @@ public sealed class KeyCatalog : IKeyCatalog
         }
 
         // Preserve pre-Economy Handbook prices when traderPriceMultiplier != 1.0 so re-hydrating at PostLoad
-        // (1,000,000) never evicts keys scaled to <= 1 RUB (e.g. traderPriceMultiplier == 0.0) or demotes Apex keys.
+        // (1,000,000) or later never evicts keys scaled to <= 1 RUB or demotes Apex keys.
         bool traderPriceMutated = Math.Abs(_configProvider.Settings.TraderPriceMultiplier - BalanceConstants.NeutralMultiplier)
                                   > BalanceConstants.PriceMultiplierNoOpTolerance;
-        Dictionary<MongoId, double>? preEconomyHandbookPrices = _initialHandbookPrices;
-        bool recordInitialPrices = preEconomyHandbookPrices == null;
-        if (recordInitialPrices)
-        {
-            preEconomyHandbookPrices = new Dictionary<MongoId, double>();
-        }
+        Dictionary<MongoId, double> preEconomyHandbookPrices = _initialHandbookPrices ?? new Dictionary<MongoId, double>();
 
         var items = _templateTable.Items;
         var descriptors = new List<KeyDescriptor>(curatedById.Count + BalanceConstants.UncuratedModdedKeyCapacitySlack);
@@ -124,7 +119,7 @@ public sealed class KeyCatalog : IKeyCatalog
                 continue;
             }
 
-            bool hasPrice = traderPriceMutated && !recordInitialPrices && preEconomyHandbookPrices!.TryGetValue(id, out double hbPrice)
+            bool hasPrice = traderPriceMutated && preEconomyHandbookPrices.TryGetValue(id, out double hbPrice)
                 ? true
                 : liveHandbookPrices.TryGetValue(id, out hbPrice);
 
@@ -133,10 +128,7 @@ public sealed class KeyCatalog : IKeyCatalog
                 continue;
             }
 
-            if (recordInitialPrices)
-            {
-                preEconomyHandbookPrices![id] = hbPrice;
-            }
+            preEconomyHandbookPrices.TryAdd(id, hbPrice);
 
             int liveMaxUses = tpl.Properties?.MaximumNumberOfUsage ?? BalanceConstants.DefaultFallbackMaxUses;
 
@@ -165,10 +157,7 @@ public sealed class KeyCatalog : IKeyCatalog
             }
         }
 
-        if (recordInitialPrices)
-        {
-            _initialHandbookPrices = preEconomyHandbookPrices;
-        }
+        _initialHandbookPrices = preEconomyHandbookPrices;
 
         descriptors.Sort(static (a, b) => string.CompareOrdinal(a.Id.ToString(), b.Id.ToString()));
         var nextSnapshot = new CatalogSnapshot(descriptors, descriptors.ToFrozenDictionary(static k => k.Id));
