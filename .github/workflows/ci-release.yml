@@ -37,7 +37,13 @@ jobs:
       - name: Validate Schemas, Test & Verify Release Package
         shell: pwsh
         run: |
-          ./release.ps1 -PackageOnly
+          $ErrorActionPreference = "Stop"
+          if ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF.StartsWith("refs/tags/")) {
+              $releaseTag = $env:GITHUB_REF.Substring("refs/tags/".Length)
+              ./release.ps1 -PackageOnly -TagName $releaseTag
+          } else {
+              ./release.ps1 -PackageOnly
+          }
           Remove-Item -Path "KeysInLoot-*.zip" -Force
 
   release:
@@ -88,10 +94,25 @@ jobs:
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
+          $alternateTag = if ($releaseTag.StartsWith("v")) { $releaseTag.Substring(1) } else { "v$releaseTag" }
+          $prevAltEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          try {
+              $ghAltOutput = (& gh @("release", "view", $alternateTag, "--repo", $env:GITHUB_REPOSITORY) 2>&1 | Out-String)
+              $ghAltExit = $LASTEXITCODE
+          } finally {
+              $ErrorActionPreference = $prevAltEap
+          }
+          if ($ghAltExit -eq 0) {
+              throw "Refusing to publish '$releaseTag': a GitHub Release already exists under alternate tag '$alternateTag'."
+          } elseif ($ghAltOutput -notmatch "(?i)release not found") {
+              throw "gh release view '$alternateTag' failed (exit $ghAltExit): $($ghAltOutput.Trim())"
+          }
+
           $prevEap = $ErrorActionPreference
           $ErrorActionPreference = "Continue"
           try {
-              $ghViewOutput = (& gh @("release", "view", $releaseTag) 2>&1 | Out-String)
+              $ghViewOutput = (& gh @("release", "view", $releaseTag, "--repo", $env:GITHUB_REPOSITORY) 2>&1 | Out-String)
               $ghViewExit = $LASTEXITCODE
           } finally {
               $ErrorActionPreference = $prevEap
@@ -128,6 +149,7 @@ jobs:
         with:
           vt_api_key: ${{ secrets.VT_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          update_release_body: false
           files: |
             KeysInLoot-${{ steps.package.outputs.version }}.zip
 
@@ -140,7 +162,7 @@ jobs:
           VT_ANALYSIS: ${{ steps.vt.outputs.analysis }}
         run: |
           $ErrorActionPreference = "Stop"
-          $currentBody = & gh @("release", "view", $env:RELEASE_TAG, "--json", "body", "--jq", ".body")
+          $currentBody = & gh @("release", "view", $env:RELEASE_TAG, "--repo", $env:GITHUB_REPOSITORY, "--json", "body", "--jq", ".body")
           if ($LASTEXITCODE -ne 0) {
               throw "Failed to read release body for '$($env:RELEASE_TAG)'"
           }
@@ -162,7 +184,7 @@ jobs:
           $tempBody = Join-Path ([System.IO.Path]::GetTempPath()) "kil_vt_notes_$([Guid]::NewGuid().ToString('N')).md"
           try {
               [System.IO.File]::WriteAllText($tempBody, $updatedBody, [System.Text.UTF8Encoding]::new($false))
-              & gh @("release", "edit", $env:RELEASE_TAG, "--notes-file", $tempBody)
+              & gh @("release", "edit", $env:RELEASE_TAG, "--repo", $env:GITHUB_REPOSITORY, "--notes-file", $tempBody)
               if ($LASTEXITCODE -ne 0) {
                   throw "Failed to append VirusTotal analysis link to release '$($env:RELEASE_TAG)'"
               }

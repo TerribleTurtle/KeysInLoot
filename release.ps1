@@ -2,7 +2,8 @@
 param(
     [switch]$Overwrite,
     [switch]$PackageOnly,
-    [string]$TagName
+    [string]$TagName,
+    [string]$BumpVersion
 )
 $ErrorActionPreference = "Stop"
 
@@ -14,13 +15,135 @@ if ([string]::IsNullOrWhiteSpace($repoRoot)) {
 $csprojPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot", "KeysInLoot.csproj")
 $testCsprojPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot.Tests", "KeysInLoot.Tests.csproj")
 $pluginPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot", "KeysInLootPlugin.cs")
+$constantsPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot", "Core", "BalanceConstants.cs")
 $changelogPath = [System.IO.Path]::Combine($repoRoot, "CHANGELOG.md")
+$readmePath = [System.IO.Path]::Combine($repoRoot, "README.md")
+$bugReportTemplatePath = [System.IO.Path]::Combine($repoRoot, ".github", "ISSUE_TEMPLATE", "bug_report.yml")
 $distRootPath = [System.IO.Path]::Combine($repoRoot, "dist")
 $distModPath = [System.IO.Path]::Combine($distRootPath, "SPT_Runtime", "user", "mods", "KeysInLoot")
 $configJsoncPath = [System.IO.Path]::Combine($repoRoot, "config.jsonc")
 $catalogJsoncPath = [System.IO.Path]::Combine($repoRoot, "data", "key_catalog.jsonc")
 $configSchemaPath = [System.IO.Path]::Combine($repoRoot, "schemas", "config.schema.json")
 $catalogSchemaPath = [System.IO.Path]::Combine($repoRoot, "schemas", "key_catalog.schema.json")
+
+$semverPattern = '^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$'
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+function Update-VersionedFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string]$Pattern,
+        [Parameter(Mandatory = $true)][string]$Replacement,
+        [Parameter(Mandatory = $true)][string]$Description,
+        [int]$MinMatches = 1
+    )
+
+    if (-not (Test-Path -LiteralPath $FilePath)) {
+        throw "Required versioned file not found: '$FilePath'"
+    }
+
+    $content = [System.IO.File]::ReadAllText($FilePath, [System.Text.Encoding]::UTF8)
+    $matchCount = [regex]::Matches($content, $Pattern).Count
+    if ($matchCount -lt $MinMatches) {
+        throw "Failed to update $Description in '$FilePath': expected at least $MinMatches match(es), found $matchCount."
+    }
+
+    $updated = [regex]::Replace($content, $Pattern, $Replacement)
+    [System.IO.File]::WriteAllText($FilePath, $updated, $utf8NoBom)
+}
+
+if (-not [string]::IsNullOrWhiteSpace($BumpVersion)) {
+    if ($Overwrite -or $PackageOnly -or -not [string]::IsNullOrWhiteSpace($TagName)) {
+        throw "-BumpVersion cannot be combined with -Overwrite, -PackageOnly, or -TagName."
+    }
+
+    $newVersion = $BumpVersion.Trim()
+    if ($newVersion.StartsWith("v", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Pass bare SemVer to -BumpVersion without a leading 'v' (e.g. '2.0.1', not '$newVersion')."
+    }
+    if ($newVersion -notmatch $semverPattern) {
+        throw "Invalid SemVer '$newVersion' for -BumpVersion (expected X.Y.Z or X.Y.Z-prerelease, e.g. '2.0.1')."
+    }
+
+    if (-not (Test-Path -LiteralPath $changelogPath)) {
+        throw "Required CHANGELOG.md not found at '$changelogPath'."
+    }
+    $existingChangelog = [System.IO.File]::ReadAllText($changelogPath, [System.Text.Encoding]::UTF8)
+    $escapedNewVer = [regex]::Escape($newVersion)
+    if ($existingChangelog -match "(?m)^## \[$escapedNewVer\](?:\s|$)") {
+        throw "CHANGELOG.md already contains a section for '## [$newVersion]'. Refusing to duplicate release notes."
+    }
+
+    Write-Host "Bumping KeysInLoot version to $newVersion across all version-bearing files..."
+
+    # 1. KeysInLoot.csproj (<Version> -> AssemblyVersion, FileVersion, InformationalVersion, zip name, CI tag match)
+    Update-VersionedFile `
+        -FilePath $csprojPath `
+        -Pattern '(<Version>)[^<]+(</Version>)' `
+        -Replacement "`${1}$newVersion`${2}" `
+        -Description "<Version>"
+
+    # 2. BalanceConstants.cs (ModVersion -> ModMetadata.Version IL for SPT Server, Forge DllMetadataReader, updaters & console log)
+    Update-VersionedFile `
+        -FilePath $constantsPath `
+        -Pattern '(public const string ModVersion\s*=\s*")[^"]+(";)' `
+        -Replacement "`${1}$newVersion`${2}" `
+        -Description "BalanceConstants.ModVersion"
+
+    # 3. README.md (download archive name and startup console log examples)
+    Update-VersionedFile `
+        -FilePath $readmePath `
+        -Pattern 'KeysInLoot-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.zip' `
+        -Replacement "KeysInLoot-$newVersion.zip" `
+        -Description "README download archive filename"
+    Update-VersionedFile `
+        -FilePath $readmePath `
+        -Pattern '\[KeysInLoot\] Ready v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?' `
+        -Replacement "[KeysInLoot] Ready v$newVersion" `
+        -Description "README console banner version" `
+        -MinMatches 2
+
+    # 4. Bug report issue template (mod-version placeholder only)
+    Update-VersionedFile `
+        -FilePath $bugReportTemplatePath `
+        -Pattern '(?s)(id:\s*mod-version\b.*?placeholder:\s*")[^"]+(")' `
+        -Replacement "`${1}$newVersion`${2}" `
+        -Description "bug_report.yml mod-version placeholder"
+
+    # 5. CHANGELOG.md (prepend a new, isolated section above previous releases)
+    $eol = if ($existingChangelog.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $sectionHeaderRegex = [regex]::new('(?m)^## \[')
+    $firstHeadingMatch = $sectionHeaderRegex.Match($existingChangelog)
+    if (-not $firstHeadingMatch.Success) {
+        throw "Could not find an existing '## [...]' release heading in '$changelogPath'."
+    }
+    $newSection = @(
+        "## [$newVersion]"
+        ""
+        "> **SPT ``4.1.x`` (``.NET 10``) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**"
+        "> Extract ``KeysInLoot-$newVersion.zip`` directly into your SPT root folder (the folder containing ``EscapeFromTarkov.exe`` and ``SPT_Runtime/``, creating ``SPT_Runtime/user/mods/KeysInLoot/``)."
+        ""
+        "### Changes"
+        "<!-- TODO: Replace this line with accurate release notes for $newVersion before releasing -->"
+        ""
+        ""
+    ) -join $eol
+    $updatedChangelog = $existingChangelog.Substring(0, $firstHeadingMatch.Index) + $newSection + $existingChangelog.Substring($firstHeadingMatch.Index)
+    [System.IO.File]::WriteAllText($changelogPath, $updatedChangelog, $utf8NoBom)
+
+    Write-Host "Updated version to $newVersion in:"
+    Write-Host "  - KeysInLoot/KeysInLoot.csproj (<Version>)"
+    Write-Host "  - KeysInLoot/Core/BalanceConstants.cs (ModVersion / ModMetadata.Version)"
+    Write-Host "  - README.md (download zip & Ready v$newVersion banner)"
+    Write-Host "  - .github/ISSUE_TEMPLATE/bug_report.yml (mod-version placeholder)"
+    Write-Host "  - CHANGELOG.md (prepended separate ## [$newVersion] section)"
+    Write-Host ""
+    Write-Host "Next steps:"
+    Write-Host "  1. Fill in accurate release notes under '## [$newVersion]' in CHANGELOG.md (remove the TODO marker)."
+    Write-Host "  2. Run '.\release.ps1 -PackageOnly' to validate schemas, version sync, tests, DLL metadata, and zip."
+    Write-Host "  3. Commit and push to main, then publish via '.\release.ps1', 'git tag $newVersion && git push origin $newVersion', or CI workflow_dispatch."
+    exit 0
+}
 
 function ConvertFrom-JsoncToPureJson {
     param([Parameter(Mandatory = $true)][string]$FilePath)
@@ -75,6 +198,10 @@ $version = if ($null -ne $versionNode) { $versionNode.InnerText.Trim() } else { 
 if ([string]::IsNullOrWhiteSpace($version)) {
     throw "Could not find <Version> in $csprojPath"
 }
+if ($version -notmatch $semverPattern) {
+    throw "KeysInLoot.csproj <Version> '$version' is not valid SemVer (expected X.Y.Z or X.Y.Z-prerelease)."
+}
+$coreVersion = $matches[1]
 
 Write-Host "Verifying ModMetadata.Version in $pluginPath..."
 $pluginSource = Get-Content -LiteralPath $pluginPath -Raw -Encoding UTF8
@@ -85,7 +212,6 @@ $rawVersionExpr = $matches[1].Trim()
 if ($rawVersionExpr -match '^"([^"]+)"$') {
     $metadataVersion = $matches[1].Trim()
 } elseif ($rawVersionExpr -eq 'BalanceConstants.ModVersion') {
-    $constantsPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot", "Core", "BalanceConstants.cs")
     $constantsSource = Get-Content -LiteralPath $constantsPath -Raw -Encoding UTF8
     if ($constantsSource -notmatch 'ModVersion\s*=\s*"([^"]+)"') {
         throw "Could not resolve BalanceConstants.ModVersion in $constantsPath"
@@ -96,7 +222,7 @@ if ($rawVersionExpr -match '^"([^"]+)"$') {
 }
 
 if ($metadataVersion -ne $version) {
-    throw "Version mismatch: KeysInLoot.csproj <Version> is '$version', whereas ModMetadata.Version is '$metadataVersion'."
+    throw "Version mismatch: KeysInLoot.csproj <Version> is '$version', whereas ModMetadata.Version is '$metadataVersion'. Run '.\release.ps1 -BumpVersion $version' to synchronize all version-bearing files."
 }
 
 $releaseTag = if ([string]::IsNullOrWhiteSpace($TagName)) { $version } else { $TagName.Trim() }
@@ -105,21 +231,61 @@ if ($normalizedTag -ne $version) {
     throw "Release tag '$releaseTag' does not match project <Version> '$version'."
 }
 
-Write-Host "Verifying CHANGELOG.md contains release notes for [$version]..."
+Write-Host "Verifying README.md and bug report template version references match $version..."
+if (-not (Test-Path -LiteralPath $readmePath)) {
+    throw "Required README.md not found at '$readmePath'."
+}
+$readmeText = [System.IO.File]::ReadAllText($readmePath, [System.Text.Encoding]::UTF8)
+$readmeZipMatches = [regex]::Matches($readmeText, 'KeysInLoot-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.zip')
+if ($readmeZipMatches.Count -eq 0) {
+    throw "README.md does not reference 'KeysInLoot-$version.zip'."
+}
+foreach ($m in $readmeZipMatches) {
+    if ($m.Groups[1].Value -ne $version) {
+        throw "README.md references stale archive '$($m.Value)' (expected 'KeysInLoot-$version.zip')."
+    }
+}
+$readmeBannerMatches = [regex]::Matches($readmeText, '\[KeysInLoot\] Ready v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)')
+if ($readmeBannerMatches.Count -eq 0) {
+    throw "README.md does not reference '[KeysInLoot] Ready v$version'."
+}
+foreach ($m in $readmeBannerMatches) {
+    if ($m.Groups[1].Value -ne $version) {
+        throw "README.md references stale console banner '$($m.Value)' (expected '[KeysInLoot] Ready v$version')."
+    }
+}
+
+if (Test-Path -LiteralPath $bugReportTemplatePath) {
+    $bugReportText = [System.IO.File]::ReadAllText($bugReportTemplatePath, [System.Text.Encoding]::UTF8)
+    $bugVerMatch = [regex]::Match($bugReportText, '(?s)id:\s*mod-version\b.*?placeholder:\s*"([^"]+)"')
+    if (-not $bugVerMatch.Success) {
+        throw "Could not parse mod-version placeholder in '$bugReportTemplatePath'."
+    }
+    if ($bugVerMatch.Groups[1].Value -ne $version) {
+        throw "Bug report template mod-version placeholder is '$($bugVerMatch.Groups[1].Value)' (expected '$version')."
+    }
+}
+
+Write-Host "Verifying CHANGELOG.md contains isolated release notes for [$version]..."
 if (-not (Test-Path -LiteralPath $changelogPath)) {
     throw "Required CHANGELOG.md not found at '$changelogPath'."
 }
 $changelogLines = Get-Content -LiteralPath $changelogPath -Encoding UTF8
 $inVersion = $false
+$matchedHeadingCount = 0
 $changelogNotes = @()
 foreach ($line in $changelogLines) {
     if ($line -match "^## \[([^\]]+)\]") {
         $matchedVersion = $matches[1].Trim()
         if ($matchedVersion -eq $version) {
+            $matchedHeadingCount++
+            if ($matchedHeadingCount -gt 1) {
+                throw "CHANGELOG.md contains duplicate headings for '## [$version]'."
+            }
             $inVersion = $true
             continue
         } elseif ($inVersion) {
-            break
+            $inVersion = $false
         }
     }
     if ($inVersion) {
@@ -131,8 +297,17 @@ while ($firstNoteIdx -lt $changelogNotes.Count -and [string]::IsNullOrWhiteSpace
 $lastNoteIdx = $changelogNotes.Count - 1
 while ($lastNoteIdx -ge $firstNoteIdx -and [string]::IsNullOrWhiteSpace($changelogNotes[$lastNoteIdx])) { $lastNoteIdx-- }
 $changelogNotes = if ($firstNoteIdx -le $lastNoteIdx) { $changelogNotes[$firstNoteIdx..$lastNoteIdx] } else { @() }
-if ($changelogNotes.Count -eq 0) {
+if ($matchedHeadingCount -eq 0 -or $changelogNotes.Count -eq 0) {
     throw "CHANGELOG.md does not contain non-empty release notes under heading '## [$version]'."
+}
+$changelogNotesText = $changelogNotes -join "`n"
+if ($changelogNotesText -match '<!--\s*TODO\b') {
+    throw "CHANGELOG.md section '## [$version]' still contains a TODO placeholder. Write accurate release notes for $version before packaging or releasing."
+}
+foreach ($m in [regex]::Matches($changelogNotesText, 'KeysInLoot-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.zip')) {
+    if ($m.Groups[1].Value -ne $version) {
+        throw "CHANGELOG.md section '## [$version]' references stale archive '$($m.Value)' (expected 'KeysInLoot-$version.zip')."
+    }
 }
 
 if (-not $PackageOnly) {
@@ -251,6 +426,22 @@ if ($seenEntries.Count -ne $expectedEntries.Count) {
     throw "Incomplete staging tree in dist; missing required files: $missing"
 }
 
+$builtDllPath = [System.IO.Path]::Combine($distModPath, "KeysInLoot.dll")
+Write-Host "Verifying compiled DLL PE version metadata in $builtDllPath..."
+$builtAsmVersion = [System.Reflection.AssemblyName]::GetAssemblyName($builtDllPath).Version
+if ($null -eq $builtAsmVersion -or "$($builtAsmVersion.Major).$($builtAsmVersion.Minor).$($builtAsmVersion.Build)" -ne $coreVersion) {
+    throw "Built DLL AssemblyVersion '$builtAsmVersion' does not match project version '$version' (core '$coreVersion')."
+}
+$builtFileVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($builtDllPath)
+$builtFileCore = "$($builtFileVer.FileMajorPart).$($builtFileVer.FileMinorPart).$($builtFileVer.FileBuildPart)"
+if ($builtFileCore -ne $coreVersion) {
+    throw "Built DLL FileVersion '$($builtFileVer.FileVersion)' does not match project version '$version' (core '$coreVersion')."
+}
+$builtProductVer = if ($null -ne $builtFileVer.ProductVersion) { $builtFileVer.ProductVersion.Trim() } else { "" }
+if ($builtProductVer -ne $version -and -not $builtProductVer.StartsWith("$version+", [System.StringComparison]::Ordinal)) {
+    throw "Built DLL ProductVersion/InformationalVersion '$builtProductVer' does not match project version '$version'."
+}
+
 $zipName = "KeysInLoot-$version.zip"
 $zipPath = [System.IO.Path]::Combine($repoRoot, $zipName)
 if (Test-Path -LiteralPath $zipPath) {
@@ -327,6 +518,21 @@ try {
     [System.IO.File]::WriteAllLines($notesFile, [string[]]$changelogNotes, $utf8NoBom)
 
     Write-Host "Checking GitHub Releases for tag '$releaseTag'..."
+    $alternateTag = if ($releaseTag.StartsWith("v")) { $releaseTag.Substring(1) } else { "v$releaseTag" }
+    $prevAltEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $ghAltOutput = (& gh @("release", "view", $alternateTag) 2>&1 | Out-String)
+        $ghAltExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevAltEap
+    }
+    if ($ghAltExit -eq 0) {
+        throw "Refusing to publish '$releaseTag': a GitHub Release already exists under alternate tag '$alternateTag'. Keep one consistent tag per version."
+    } elseif ($ghAltOutput -notmatch "(?i)release not found") {
+        throw "gh release view '$alternateTag' failed (exit $ghAltExit): $($ghAltOutput.Trim())"
+    }
+
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
@@ -380,8 +586,8 @@ try {
             }
         }
     } else {
-        Write-Host "Creating new GitHub Release '$releaseTag'..."
-        & gh @("release", "create", $releaseTag, $zipPath, "--title", $releaseTag, "--notes-file", $notesFile)
+        Write-Host "Creating new GitHub Release '$releaseTag' (target commit $localHead)..."
+        & gh @("release", "create", $releaseTag, $zipPath, "--title", $releaseTag, "--target", $localHead, "--notes-file", $notesFile)
         if ($LASTEXITCODE -ne 0) {
             throw "gh release create failed with exit code $LASTEXITCODE"
         }

@@ -42,7 +42,8 @@ public sealed class CoreAndConfigTests
         Assert.Equal("MusicManiac", meta.Author);
         Assert.Matches(new Regex("^[A-Za-z0-9]+$"), meta.Author);
         Assert.Equal("https://github.com/TerribleTurtle/KeysInLoot", meta.Url);
-        Assert.Equal("2.0.0", meta.Version.ToString());
+        Assert.Matches(new Regex("^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"), BalanceConstants.ModVersion);
+        Assert.Equal(BalanceConstants.ModVersion, meta.Version.ToString());
         Assert.Equal("~4.1.0", meta.SptVersion.ToString());
         Assert.True(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.1.0")));
         Assert.True(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.1.6")));
@@ -56,12 +57,24 @@ public sealed class CoreAndConfigTests
         Assert.Contains("Solethia", meta.Contributors!);
         Assert.Contains("TerribleTurtle", meta.Contributors!);
 
-        Version? asmVer = typeof(ModMetadata).Assembly.GetName().Version;
+        Assembly modAssembly = typeof(ModMetadata).Assembly;
+        Version? asmVer = modAssembly.GetName().Version;
         Assert.NotNull(asmVer);
-        Assert.Equal(2, asmVer!.Major);
-        Assert.Equal(0, asmVer.Minor);
-        Assert.Equal(0, asmVer.Build);
-        Assert.Equal(BalanceConstants.ModVersion, $"{asmVer.Major}.{asmVer.Minor}.{asmVer.Build}");
+        Assert.Equal(meta.Version.Major, asmVer!.Major);
+        Assert.Equal(meta.Version.Minor, asmVer.Minor);
+        Assert.Equal(meta.Version.Patch, asmVer.Build);
+
+        string expectedFileVersion = $"{meta.Version.Major}.{meta.Version.Minor}.{meta.Version.Patch}.0";
+        AssemblyFileVersionAttribute? fileVerAttr = modAssembly.GetCustomAttribute<AssemblyFileVersionAttribute>();
+        Assert.NotNull(fileVerAttr);
+        Assert.Equal(expectedFileVersion, fileVerAttr!.Version);
+
+        AssemblyInformationalVersionAttribute? infoVerAttr = modAssembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+        Assert.NotNull(infoVerAttr);
+        string infoVer = infoVerAttr!.InformationalVersion;
+        Assert.True(
+            infoVer == BalanceConstants.ModVersion || infoVer.StartsWith(BalanceConstants.ModVersion + "+", StringComparison.Ordinal),
+            $"AssemblyInformationalVersion '{infoVer}' must match BalanceConstants.ModVersion '{BalanceConstants.ModVersion}'.");
     }
 
     [Fact]

@@ -59,11 +59,9 @@
   // Must be true or false (not null).
   "protectCappedWorldKeySpawns": true,
 
-  // When true (with enabled: true), logs startup container grid details plus a compact (<= 25-line)
-  // read-only pre-raid loot receipt per raid (session/squad mode, active smart rules, container &
-  // loose stats, and top spawned keys using PMC nicknames only—never account usernames).
-  // When false, registers zero Harmony hooks or diagnostic observers and never loads 0Harmony.dll.
-  // Must be true or false (not null).
+  // Logs startup container grid details plus a compact (<= 25-line) pre-raid loot receipt per
+  // raid (session mode, active rules, container & loose stats, and spawned keys).
+  // Only attaches loot logging when true. Must be true or false (not null).
   "debugLogs": false,
 
   // ==========================================================================
