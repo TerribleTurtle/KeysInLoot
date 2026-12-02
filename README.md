@@ -14,7 +14,7 @@ In vanilla Tarkov, nearly a third of all keys have a `0%` chance to spawn in con
 
 - **Containers adapt to your progression:** Jackets, Filing Cabinets, Duffle Bags, Safes, and Dead Scavs shift key quality upward with your PMC level, tilt toward keys for the map you are raiding, trim duplicates of standard keys you already own, and boost unowned active quest keys.
 - **Revives dead world key spawns:** Lifts ultra-low `0.05%–0.3%` static world key spawns into realistic territory without turning generous spots (Customs Machinery, Shoreline Resort spawns) into guaranteed clones or lowering GPU/LedX mixed spawns (`0.00%` valuable loss).
-- **Protects quest keys & `1`-per-raid world keys:** Keeps Customs Dead Scav's guaranteed baseline chance for the `Unknown key` while you do not own it (even if multipliers are set to `0`) and keeps single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*) out of containers globally so containers never consume their world spawn.
+- **Protects quest keys & `1`-per-raid world keys:** Protects vanilla quest key spawns (even if multipliers are set to `0`) and keeps single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*) out of containers globally so containers never consume their world spawn.
 - **Built for Solo & FIKA Co-op:** Server-only install (`0` client downloads) that isolates solo raids automatically and combines human players active on the server in the last 20 minutes during player-hosted and Headless FIKA co-op raids (ignoring Headless hosts and logged-out players).
 
 ---
