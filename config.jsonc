@@ -24,7 +24,7 @@
   //       ~1 in 10 Jackets (10.0/100), ~1 in 21 Drawers (4.8/100), ~1 in 40 Duffles & Safes
   //       (2.5/100), ~1 in 50 Dead Scavs (2.0/100). 2x rarer top keys, full odds at Level 32,
   //       owned duplicates kept for Therapist sales & Cultist Circle sacrifices, 2x active
-  //       quest boost, 2.2x local-map boost, 3x world spawns (up to 15%).
+  //       quest boost, 2.2x local-map boost (for No-Flea target farming), 3x world spawns (up to 15%).
   //   - "Casual" (Higher Drop Rates):
   //       ~1 in 4 Jackets (28.0/100; adds a 28% chance for 2-item Jacket rolls), ~1 in 11
   //       Drawers (9.5/100), ~1 in 13 Duffles & Safes (8.0/100), ~1 in 17 Dead Scavs (6.0/100).
@@ -77,7 +77,7 @@
   // true/false, or null for preset default (true on Hardcore/Balanced/Casual).
   "enableLevelScaling": null,
 
-  // homeMapBoostMultiplier: >= 1.0 (null = preset: 2.2 Hardcore, 1.6 Balanced, 3.0 Casual).
+  // homeMapBoostMultiplier: >= 1.0 (null = preset: 1.6 Balanced [subtle], 2.2 Hardcore [No-Flea target farming], 3.0 Casual).
   "enableHomeMapBoost": null,
   "homeMapBoostMultiplier": null,
 

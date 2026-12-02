@@ -59,7 +59,7 @@ What it changes:
 How those columns work:
 - **Full Rarity By:** Total keys found per 100 containers stays flat from Level 1 onward. High-end keys (Marked keys, rare loot rooms, keycards) start rarer and reach full drop rates at this PMC level. `Casual` also unlocks Colored Keycards in all containers instead of Safes only.
 - **Owned Duplicates:** Reduces repeat drops of standard multi-use keys already in your stash. `Hardcore` leaves duplicates enabled so No-Flea players still get spare keys for Therapist sales and Cultist Circle sacrifices.
-- **Quest & Map Boost:** Boosts unowned keys needed for active quests you have accepted, and favors keys that unlock doors on the map you are raiding.
+- **Quest & Map Boost:** Boosts unowned keys needed for active quests you have accepted, and favors keys that unlock doors on the map you are raiding. `Hardcore` uses a stronger map boost (`2.2x` vs. `Balanced`'s subtle `1.6x`) so No-Flea players can target-farm keys by raiding the specific map they need.
 - **Loose World Spawns:** Lifts `0.05%–0.3%` static world key spawns toward the listed cap and applies level, quest, and owned-key rules to non-guaranteed spots. Spots already at `>= 15%` are never boosted higher (early-level rarity and anti-duplicate rules still apply if non-guaranteed), and mixed GPU/LedX spawns are left untouched.
 - **Self-found option:** Turn on `banKeysFromFlea` or `banKeysFromFence` in `config.jsonc` if you want to find keys in raid without turning off the rest of the Flea Market.
 
@@ -86,7 +86,7 @@ The everyday settings sit at the top of `config.jsonc` and work on every preset.
 | :--- | :---: | :--- |
 | `maxCombinedKeyMultiplier` | `15.0` | Cap on stacked per-key multipliers (`Level * AntiDupe * Quest <= 15.0x`). |
 | `enableLevelScaling` | `null` | Scales tier rarity by PMC/party level without lowering Level-1 total key counts. |
-| `enableHomeMapBoost` / `homeMapBoostMultiplier` | `null` | Favors keys that unlock doors on the current map (`1.6x` Balanced, `2.2x` Hardcore, `3.0x` Casual). |
+| `enableHomeMapBoost` / `homeMapBoostMultiplier` | `null` | Favors keys that unlock doors on the current map (`1.6x` subtle nudge on Balanced, `2.2x` on Hardcore for No-Flea target farming, `3.0x` on Casual). |
 | `enableOwnedKeyDampening` / `ownedKeyMultiplier` | `null` | Cuts repeat drops of standard keys you own in usable condition. Uses a `0.0–1.0` decimal (`0.65` Balanced = 35% fewer, `0.45` Casual = 55% fewer, `1.0` Hardcore = Off, `0.0` removes them). |
 | `exemptJackpotKeysFromDampening` | `null` | `1`-use keys are always spared. When enabled, also spares all 13 Keycards, 29 `1..10`-use keys, Chekannaya 15, and `<=10`-use modded keys from anti-duplicate reduction. |
 | `enableQuestKeyBoost` / `questKeyBoostMultiplier` | `null` | Boosts unowned door keys required by active quests you have accepted (`3.0x` Balanced, `2.0x` Hardcore, `4.0x` Casual). |
@@ -116,7 +116,7 @@ The everyday settings sit at the top of `config.jsonc` and work on every preset.
 
 - **Is this safe to add or remove mid-wipe?** Yes. Loot tables change in memory per raid, so nothing custom gets written to your player profile.
 - **How do I tell if it's running?** Look for `[DynamicKeyLoot] Ready v3.0.0 ...` in the SPT server console at startup, or set `"debugLogs": true` in `config.jsonc` to print per-raid map and party-level info.
-- **What happens if I make a typo in `config.jsonc`?** Your file stays untouched on disk so you don't lose edits. The server prints a warning and falls back to `Balanced` defaults in memory.
+- **What happens if I make a typo in `config.jsonc`?** Your file stays untouched on disk so you don't lose edits. The server prints a startup warning for broken syntax, unrecognized keys, out-of-range or whole-number percentage values, and Section 3 overrides on `"Custom"`—falling back to `Balanced` defaults in memory if the file cannot be parsed.
 - **Does this lower GPU, LedX, or Hideout barter spawns?** No. Container key weights calibrate against the active non-key pool (`Casual` adds occasional 2-item Jacket rolls so higher key rates stay additive), and mixed valuable world spawns (Giving Tree, Marked Rooms) keep `100%` of their non-key share.
 - **Found a bug or mod conflict?** Open a report with the [Bug Report Form](https://github.com/TerribleTurtle/DynamicKeyLoot/issues/new?template=bug_report.yml).
 
@@ -204,7 +204,7 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
 <details>
 <summary><strong>Custom Mode, Flea/Fence Blacklists & JSON Schemas</strong></summary>
 
-- **IDE Autocomplete & Validation:** `config.jsonc` and `data/key_catalog.jsonc` ship with Draft 2020-12 JSON Schemas (`schemas/config.schema.json`, `schemas/key_catalog.schema.json`). Unrecognized keys log startup warnings via `[JsonExtensionData]`.
+- **IDE Autocomplete & Validation:** `config.jsonc` and `data/key_catalog.jsonc` ship with Draft 2020-12 JSON Schemas (`schemas/config.schema.json`, `schemas/key_catalog.schema.json`). Startup warnings catch unrecognized keys (`[JsonExtensionData]`), clamped out-of-range or percentage values, and non-null Section 3 fields overriding `"preset": "Custom"`.
 - **Opt-In Flea & Fence Blacklisting (`EconomyFeature`):**
   - With default settings (`banKeysFromFlea: false`, `banKeysFromFence: false`), `EconomyFeature` makes zero database or config edits.
   - When `banKeysFromFlea: true`, `EarlyPlugin` (`499,900`) and `LatePlugin` (`1,000,000`) add all cataloged and late-loaded keys and keycards to `RagfairConfig.Dynamic.Blacklist.Custom` and set `TemplateItem.Properties.CanSellOnRagfair = false`. When `banKeysFromFence: true`, both phases sync those keys into `TraderConfig.Fence.Blacklist`.

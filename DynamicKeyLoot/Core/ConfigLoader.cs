@@ -118,11 +118,22 @@ public static class ConfigLoader
         PresetDefinition baseDef = BalanceConstants.GetPresetDefinition(preset);
         CustomPresetConfig? custom = preset == PresetName.Custom ? (raw.Custom ?? new CustomPresetConfig()) : null;
 
-        double spawnMult = SanitizeNonNegative(raw.SpawnWeightMultiplier, BalanceConstants.DefaultSpawnWeightMultiplier);
+        if (preset == PresetName.Custom)
+        {
+            LogCustomSection3Overrides(raw, logger);
+        }
+
+        double spawnMult = SanitizeNonNegative(
+            raw.SpawnWeightMultiplier,
+            BalanceConstants.DefaultSpawnWeightMultiplier,
+            "spawnWeightMultiplier",
+            logger);
         double maxCombined = SanitizeFinite(
             raw.MaxCombinedKeyMultiplier,
             BalanceConstants.DefaultMaxCombinedKeyMultiplier,
-            min: BalanceConstants.MinMaxCombinedKeyMultiplier);
+            min: BalanceConstants.MinMaxCombinedKeyMultiplier,
+            fieldName: "maxCombinedKeyMultiplier",
+            logger: logger);
 
         return new ResolvedSettings(
             Enabled: raw.Enabled,
@@ -134,12 +145,12 @@ public static class ConfigLoader
             Economy: new EconomySettings(
                 BanKeysFromFlea: raw.BanKeysFromFlea,
                 BanKeysFromFence: raw.BanKeysFromFence),
-            Distribution: ResolveContainerDistribution(preset, custom, baseDef.Distribution),
-            SmartRules: ResolveSmartRules(raw, custom, baseDef.SmartRules),
-            LooseLoot: ResolveLooseLoot(raw, custom, baseDef.LooseLoot),
-            TargetKeysPer100: ResolveTargets(custom?.TargetKeysPer100Containers, baseDef.TargetKeysPer100),
-            TierRatios: ResolveTierRatios(custom?.TierRatios, baseDef.TierRatios),
-            MapMultipliers: ResolveMapMultipliers(raw.MapMultipliers),
+            Distribution: ResolveContainerDistribution(preset, custom, baseDef.Distribution, logger),
+            SmartRules: ResolveSmartRules(raw, custom, baseDef.SmartRules, logger),
+            LooseLoot: ResolveLooseLoot(raw, custom, baseDef.LooseLoot, logger),
+            TargetKeysPer100: ResolveTargets(custom?.TargetKeysPer100Containers, baseDef.TargetKeysPer100, logger),
+            TierRatios: ResolveTierRatios(custom?.TierRatios, baseDef.TierRatios, logger),
+            MapMultipliers: ResolveMapMultipliers(raw.MapMultipliers, logger),
             ContainerMultipliers: ResolveContainerMultipliers(raw.ContainerMultipliers, logger),
             CustomContainerTargets: ResolveCustomContainerTargets(preset, custom?.CustomContainerTargets, logger));
     }
@@ -147,17 +158,26 @@ public static class ConfigLoader
     private static ContainerDistributionSettings ResolveContainerDistribution(
         PresetName preset,
         CustomPresetConfig? custom,
-        ContainerDistributionSettings fallback)
+        ContainerDistributionSettings fallback,
+        ISptLogger<ConfigProvider>? logger)
     {
         bool overrideDist = custom?.OverrideLootDistribution ?? fallback.OverrideLootDistribution;
-        int minH = Math.Clamp(
-            custom?.MinCellsH ?? fallback.MinCellsH,
-            BalanceConstants.MinContainerGridCells,
-            BalanceConstants.MaxContainerGridCells);
-        int minV = Math.Clamp(
-            custom?.MinCellsV ?? fallback.MinCellsV,
-            BalanceConstants.MinContainerGridCells,
-            BalanceConstants.MaxContainerGridCells);
+        int minH = custom?.MinCellsH.HasValue == true
+            ? ClampInt(
+                custom.MinCellsH.Value,
+                BalanceConstants.MinContainerGridCells,
+                BalanceConstants.MaxContainerGridCells,
+                "custom.minCellsH",
+                logger)
+            : fallback.MinCellsH;
+        int minV = custom?.MinCellsV.HasValue == true
+            ? ClampInt(
+                custom.MinCellsV.Value,
+                BalanceConstants.MinContainerGridCells,
+                BalanceConstants.MaxContainerGridCells,
+                "custom.minCellsV",
+                logger)
+            : fallback.MinCellsV;
 
         IReadOnlyList<ItemCountWeight>? jacketCounts = preset == PresetName.Custom
             ? SanitizeItemCounts(custom?.JacketsItemCounts)
@@ -186,22 +206,31 @@ public static class ConfigLoader
     private static SmartRulesSettings ResolveSmartRules(
         DynamicKeyLootConfig raw,
         CustomPresetConfig? custom,
-        SmartRulesSettings fallback)
+        SmartRulesSettings fallback,
+        ISptLogger<ConfigProvider>? logger)
     {
         bool enableLevel = raw.EnableLevelScaling ?? custom?.EnableLevelScaling ?? fallback.EnableLevelScaling;
-        LevelCurveSettings levelCurve = ResolveLevelCurve(custom?.LevelCurve, fallback.LevelCurve);
+        LevelCurveSettings levelCurve = ResolveLevelCurve(custom?.LevelCurve, fallback.LevelCurve, logger);
 
         bool enableHome = raw.EnableHomeMapBoost ?? custom?.EnableHomeMapBoost ?? fallback.EnableHomeMapBoost;
+        string homeField = raw.HomeMapBoostMultiplier.HasValue ? "homeMapBoostMultiplier" : "custom.homeMapBoostMultiplier";
         double homeMult = SanitizeFinite(
             raw.HomeMapBoostMultiplier ?? custom?.HomeMapBoostMultiplier ?? fallback.HomeMapBoostMultiplier,
             fallback.HomeMapBoostMultiplier,
-            min: BalanceConstants.NeutralMultiplier);
+            min: BalanceConstants.NeutralMultiplier,
+            fieldName: homeField,
+            logger: logger);
 
         double? explicitOwnedMult = raw.OwnedKeyMultiplier ?? custom?.OwnedKeyMultiplier;
-        double ownedMult = Math.Clamp(
-            SanitizeNonNegative(explicitOwnedMult ?? fallback.OwnedKeyMultiplier, fallback.OwnedKeyMultiplier),
-            0.0,
-            BalanceConstants.NeutralMultiplier);
+        string ownedField = raw.OwnedKeyMultiplier.HasValue ? "ownedKeyMultiplier" : "custom.ownedKeyMultiplier";
+        double ownedMult = SanitizeRange(
+            explicitOwnedMult ?? fallback.OwnedKeyMultiplier,
+            fallback.OwnedKeyMultiplier,
+            min: 0.0,
+            max: BalanceConstants.NeutralMultiplier,
+            fieldName: ownedField,
+            logger: logger,
+            decimalPercentHint: "use a decimal like 0.65 for 35% fewer duplicates, not a whole-number percentage");
 
         // When enableOwnedKeyDampening is null and ownedKeyMultiplier is explicitly < 1.0, auto-enable dampening.
         bool enableOwned = raw.EnableOwnedKeyDampening
@@ -214,10 +243,13 @@ public static class ConfigLoader
                               ?? fallback.ExemptJackpotKeysFromDampening;
 
         bool enableQuest = raw.EnableQuestKeyBoost ?? custom?.EnableQuestKeyBoost ?? fallback.EnableQuestKeyBoost;
+        string questField = raw.QuestKeyBoostMultiplier.HasValue ? "questKeyBoostMultiplier" : "custom.questKeyBoostMultiplier";
         double questMult = SanitizeFinite(
             raw.QuestKeyBoostMultiplier ?? custom?.QuestKeyBoostMultiplier ?? fallback.QuestKeyBoostMultiplier,
             fallback.QuestKeyBoostMultiplier,
-            min: BalanceConstants.NeutralMultiplier);
+            min: BalanceConstants.NeutralMultiplier,
+            fieldName: questField,
+            logger: logger);
 
         return new SmartRulesSettings(
             EnableLevelScaling: enableLevel,
@@ -234,20 +266,32 @@ public static class ConfigLoader
     private static LooseLootSettings ResolveLooseLoot(
         DynamicKeyLootConfig raw,
         CustomPresetConfig? custom,
-        LooseLootSettings fallback) =>
-        new(
+        LooseLootSettings fallback,
+        ISptLogger<ConfigProvider>? logger)
+    {
+        string looseMultField = raw.LooseKeyMultiplier.HasValue ? "looseKeyMultiplier" : "custom.looseKeyMultiplier";
+        string maxLooseProbField = raw.MaxLooseKeyProbability.HasValue ? "maxLooseKeyProbability" : "custom.maxLooseKeyProbability";
+
+        return new LooseLootSettings(
             EnableLooseKeyBoost: raw.EnableLooseKeyBoost ?? custom?.EnableLooseKeyBoost ?? fallback.EnableLooseKeyBoost,
             LooseKeyMultiplier: SanitizeNonNegative(
                 raw.LooseKeyMultiplier ?? custom?.LooseKeyMultiplier ?? fallback.LooseKeyMultiplier,
-                fallback.LooseKeyMultiplier),
-            MaxLooseKeyProbability: Math.Clamp(
-                SanitizeNonNegative(
-                    raw.MaxLooseKeyProbability ?? custom?.MaxLooseKeyProbability ?? fallback.MaxLooseKeyProbability,
-                    fallback.MaxLooseKeyProbability),
-                BalanceConstants.MinLooseSaturationCeiling,
-                BalanceConstants.MaxLooseSaturationCeiling));
+                fallback.LooseKeyMultiplier,
+                looseMultField,
+                logger),
+            MaxLooseKeyProbability: SanitizeRange(
+                raw.MaxLooseKeyProbability ?? custom?.MaxLooseKeyProbability ?? fallback.MaxLooseKeyProbability,
+                fallback.MaxLooseKeyProbability,
+                min: BalanceConstants.MinLooseSaturationCeiling,
+                max: BalanceConstants.MaxLooseSaturationCeiling,
+                fieldName: maxLooseProbField,
+                logger: logger,
+                decimalPercentHint: "use a decimal like 0.15 for 15%, not a whole-number percentage"));
+    }
 
-    private static FrozenDictionary<string, double> ResolveMapMultipliers(Dictionary<string, double>? rawMapMultipliers)
+    private static FrozenDictionary<string, double> ResolveMapMultipliers(
+        Dictionary<string, double>? rawMapMultipliers,
+        ISptLogger<ConfigProvider>? logger)
     {
         var mapMultipliers = new Dictionary<string, double>(BalanceConstants.DefaultMapMultipliers, StringComparer.OrdinalIgnoreCase);
         if (rawMapMultipliers != null)
@@ -256,7 +300,11 @@ public static class ConfigLoader
             {
                 if (!string.IsNullOrWhiteSpace(k))
                 {
-                    mapMultipliers[MapSlugResolver.CanonicalizeMapSlug(k)] = SanitizeNonNegative(v, BalanceConstants.NeutralMultiplier);
+                    mapMultipliers[MapSlugResolver.CanonicalizeMapSlug(k)] = SanitizeNonNegative(
+                        v,
+                        BalanceConstants.NeutralMultiplier,
+                        $"mapMultipliers.{k}",
+                        logger);
                 }
             }
         }
@@ -275,7 +323,11 @@ public static class ConfigLoader
             {
                 if (TryParseContainerFamily(k, out var fam))
                 {
-                    containerMultipliers[fam] = SanitizeNonNegative(v, BalanceConstants.NeutralMultiplier);
+                    containerMultipliers[fam] = SanitizeNonNegative(
+                        v,
+                        BalanceConstants.NeutralMultiplier,
+                        $"containerMultipliers.{k}",
+                        logger);
                 }
                 else
                 {
@@ -306,7 +358,11 @@ public static class ConfigLoader
                         continue;
                     }
 
-                    customTargets[cid] = SanitizeNonNegative(targetVal, 0.0);
+                    customTargets[cid] = SanitizeNonNegative(
+                        targetVal,
+                        0.0,
+                        $"custom.customContainerTargets.{idStr}",
+                        logger);
                 }
                 else
                 {
@@ -434,7 +490,10 @@ public static class ConfigLoader
         return PresetName.Balanced;
     }
 
-    private static LevelCurveSettings ResolveLevelCurve(LevelCurveDto? dto, LevelCurveSettings fallback)
+    private static LevelCurveSettings ResolveLevelCurve(
+        LevelCurveDto? dto,
+        LevelCurveSettings fallback,
+        ISptLogger<ConfigProvider>? logger)
     {
         if (dto == null)
         {
@@ -449,14 +508,17 @@ public static class ConfigLoader
             MinLevel: minL,
             FullLevel: fullL,
             MaxLevel: maxL,
-            RareAtMin: SanitizeNonNegative(dto.RareAtMin ?? fallback.RareAtMin, fallback.RareAtMin),
-            SuperRareAtMin: SanitizeNonNegative(dto.SuperRareAtMin ?? fallback.SuperRareAtMin, fallback.SuperRareAtMin),
-            ApexAtMin: SanitizeNonNegative(dto.ApexAtMin ?? fallback.ApexAtMin, fallback.ApexAtMin),
-            KeycardAtMin: SanitizeNonNegative(dto.KeycardAtMin ?? fallback.KeycardAtMin, fallback.KeycardAtMin),
-            HighTierAtMax: SanitizeNonNegative(dto.HighTierAtMax ?? fallback.HighTierAtMax, fallback.HighTierAtMax));
+            RareAtMin: SanitizeNonNegative(dto.RareAtMin ?? fallback.RareAtMin, fallback.RareAtMin, "custom.levelCurve.rareAtMin", logger),
+            SuperRareAtMin: SanitizeNonNegative(dto.SuperRareAtMin ?? fallback.SuperRareAtMin, fallback.SuperRareAtMin, "custom.levelCurve.superRareAtMin", logger),
+            ApexAtMin: SanitizeNonNegative(dto.ApexAtMin ?? fallback.ApexAtMin, fallback.ApexAtMin, "custom.levelCurve.apexAtMin", logger),
+            KeycardAtMin: SanitizeNonNegative(dto.KeycardAtMin ?? fallback.KeycardAtMin, fallback.KeycardAtMin, "custom.levelCurve.keycardAtMin", logger),
+            HighTierAtMax: SanitizeNonNegative(dto.HighTierAtMax ?? fallback.HighTierAtMax, fallback.HighTierAtMax, "custom.levelCurve.highTierAtMax", logger));
     }
 
-    private static TargetKeysPer100Settings ResolveTargets(TargetKeysPer100Dto? dto, TargetKeysPer100Settings fallback)
+    private static TargetKeysPer100Settings ResolveTargets(
+        TargetKeysPer100Dto? dto,
+        TargetKeysPer100Settings fallback,
+        ISptLogger<ConfigProvider>? logger)
     {
         if (dto == null)
         {
@@ -464,14 +526,17 @@ public static class ConfigLoader
         }
 
         return new TargetKeysPer100Settings(
-            Jacket: SanitizeNonNegative(dto.Jacket ?? fallback.Jacket, fallback.Jacket),
-            DuffleBag: SanitizeNonNegative(dto.DuffleBag ?? fallback.DuffleBag, fallback.DuffleBag),
-            DeadScav: SanitizeNonNegative(dto.DeadScav ?? fallback.DeadScav, fallback.DeadScav),
-            FilingCabinetDrawer: SanitizeNonNegative(dto.FilingCabinetDrawer ?? fallback.FilingCabinetDrawer, fallback.FilingCabinetDrawer),
-            Safe: SanitizeNonNegative(dto.Safe ?? fallback.Safe, fallback.Safe));
+            Jacket: SanitizeNonNegative(dto.Jacket ?? fallback.Jacket, fallback.Jacket, "custom.targetKeysPer100Containers.jacket", logger),
+            DuffleBag: SanitizeNonNegative(dto.DuffleBag ?? fallback.DuffleBag, fallback.DuffleBag, "custom.targetKeysPer100Containers.duffleBag", logger),
+            DeadScav: SanitizeNonNegative(dto.DeadScav ?? fallback.DeadScav, fallback.DeadScav, "custom.targetKeysPer100Containers.deadScav", logger),
+            FilingCabinetDrawer: SanitizeNonNegative(dto.FilingCabinetDrawer ?? fallback.FilingCabinetDrawer, fallback.FilingCabinetDrawer, "custom.targetKeysPer100Containers.filingCabinetDrawer", logger),
+            Safe: SanitizeNonNegative(dto.Safe ?? fallback.Safe, fallback.Safe, "custom.targetKeysPer100Containers.safe", logger));
     }
 
-    private static TierRatiosSettings ResolveTierRatios(TierRatiosDto? dto, TierRatiosSettings fallback)
+    private static TierRatiosSettings ResolveTierRatios(
+        TierRatiosDto? dto,
+        TierRatiosSettings fallback,
+        ISptLogger<ConfigProvider>? logger)
     {
         if (dto == null)
         {
@@ -479,13 +544,17 @@ public static class ConfigLoader
         }
 
         return new TierRatiosSettings(
-            Key: ResolveRarityWeights(dto.Key, fallback.Key),
-            Keycard: ResolveRarityWeights(dto.Keycard, fallback.Keycard),
-            SafeKey: ResolveRarityWeights(dto.SafeKey, fallback.SafeKey),
-            SafeKeycard: ResolveRarityWeights(dto.SafeKeycard, fallback.SafeKeycard));
+            Key: ResolveRarityWeights(dto.Key, fallback.Key, "custom.tierRatios.key", logger),
+            Keycard: ResolveRarityWeights(dto.Keycard, fallback.Keycard, "custom.tierRatios.keycard", logger),
+            SafeKey: ResolveRarityWeights(dto.SafeKey, fallback.SafeKey, "custom.tierRatios.safeKey", logger),
+            SafeKeycard: ResolveRarityWeights(dto.SafeKeycard, fallback.SafeKeycard, "custom.tierRatios.safeKeycard", logger));
     }
 
-    private static RarityWeightsSettings ResolveRarityWeights(RarityWeightsDto? dto, RarityWeightsSettings fallback)
+    private static RarityWeightsSettings ResolveRarityWeights(
+        RarityWeightsDto? dto,
+        RarityWeightsSettings fallback,
+        string scopePrefix,
+        ISptLogger<ConfigProvider>? logger)
     {
         if (dto == null)
         {
@@ -493,11 +562,11 @@ public static class ConfigLoader
         }
 
         return new RarityWeightsSettings(
-            NotExist: SanitizeNonNegative(dto.NotExist ?? fallback.NotExist, fallback.NotExist),
-            Common: SanitizeNonNegative(dto.Common ?? fallback.Common, fallback.Common),
-            Rare: SanitizeNonNegative(dto.Rare ?? fallback.Rare, fallback.Rare),
-            SuperRare: SanitizeNonNegative(dto.SuperRare ?? fallback.SuperRare, fallback.SuperRare),
-            Apex: SanitizeNonNegative(dto.Apex ?? fallback.Apex, fallback.Apex));
+            NotExist: SanitizeNonNegative(dto.NotExist ?? fallback.NotExist, fallback.NotExist, $"{scopePrefix}.notExist", logger),
+            Common: SanitizeNonNegative(dto.Common ?? fallback.Common, fallback.Common, $"{scopePrefix}.common", logger),
+            Rare: SanitizeNonNegative(dto.Rare ?? fallback.Rare, fallback.Rare, $"{scopePrefix}.rare", logger),
+            SuperRare: SanitizeNonNegative(dto.SuperRare ?? fallback.SuperRare, fallback.SuperRare, $"{scopePrefix}.superRare", logger),
+            Apex: SanitizeNonNegative(dto.Apex ?? fallback.Apex, fallback.Apex, $"{scopePrefix}.apex", logger));
     }
 
     private static List<ItemCountWeight>? SanitizeItemCounts(List<ItemCountWeight>? rawList)
@@ -560,16 +629,115 @@ public static class ConfigLoader
         }
     }
 
-    private static double SanitizeNonNegative(double value, double fallback) =>
-        SanitizeFinite(value, fallback, min: 0.0);
+    private static void LogCustomSection3Overrides(
+        DynamicKeyLootConfig raw,
+        ISptLogger<ConfigProvider>? logger)
+    {
+        if (logger == null)
+        {
+            return;
+        }
 
-    private static double SanitizeFinite(double value, double fallback, double min)
+        var overrides = new List<string>(11);
+        if (raw.EnableLevelScaling.HasValue) overrides.Add("enableLevelScaling");
+        if (raw.EnableHomeMapBoost.HasValue) overrides.Add("enableHomeMapBoost");
+        if (raw.HomeMapBoostMultiplier.HasValue) overrides.Add("homeMapBoostMultiplier");
+        if (raw.EnableOwnedKeyDampening.HasValue) overrides.Add("enableOwnedKeyDampening");
+        if (raw.OwnedKeyMultiplier.HasValue) overrides.Add("ownedKeyMultiplier");
+        if (raw.ExemptJackpotKeysFromDampening.HasValue) overrides.Add("exemptJackpotKeysFromDampening");
+        if (raw.EnableQuestKeyBoost.HasValue) overrides.Add("enableQuestKeyBoost");
+        if (raw.QuestKeyBoostMultiplier.HasValue) overrides.Add("questKeyBoostMultiplier");
+        if (raw.EnableLooseKeyBoost.HasValue) overrides.Add("enableLooseKeyBoost");
+        if (raw.LooseKeyMultiplier.HasValue) overrides.Add("looseKeyMultiplier");
+        if (raw.MaxLooseKeyProbability.HasValue) overrides.Add("maxLooseKeyProbability");
+
+        if (overrides.Count > 0)
+        {
+            logger.Warning(
+                $"[DynamicKeyLoot] Preset is 'Custom', but top-level Section 3 setting(s) [{string.Join(", ", overrides)}] are non-null and override matching 'custom.*' values. Set them to null in Section 3 to use your 'custom' block values.");
+        }
+    }
+
+    private static int ClampInt(
+        int value,
+        int min,
+        int max,
+        string fieldName,
+        ISptLogger<ConfigProvider>? logger)
+    {
+        int clamped = Math.Clamp(value, min, max);
+        if (clamped != value)
+        {
+            logger?.Warning(
+                $"[DynamicKeyLoot] '{fieldName}' ({value.ToString(CultureInfo.InvariantCulture)}) in config.jsonc is outside [{min.ToString(CultureInfo.InvariantCulture)}..{max.ToString(CultureInfo.InvariantCulture)}] and was clamped to {clamped.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        return clamped;
+    }
+
+    private static double SanitizeNonNegative(
+        double value,
+        double fallback,
+        string fieldName,
+        ISptLogger<ConfigProvider>? logger) =>
+        SanitizeFinite(value, fallback, min: 0.0, fieldName: fieldName, logger: logger);
+
+    private static double SanitizeFinite(
+        double value,
+        double fallback,
+        double min,
+        string fieldName,
+        ISptLogger<ConfigProvider>? logger)
     {
         if (double.IsNaN(value) || double.IsInfinity(value))
         {
-            return Math.Max(min, fallback);
+            double resolved = Math.Max(min, fallback);
+            logger?.Warning(
+                $"[DynamicKeyLoot] Invalid non-finite value for '{fieldName}' in config.jsonc; using {FormatConfigNumber(resolved)}.");
+            return resolved;
         }
 
-        return Math.Max(min, value);
+        if (value < min)
+        {
+            logger?.Warning(
+                $"[DynamicKeyLoot] '{fieldName}' ({FormatConfigNumber(value)}) in config.jsonc is below minimum {FormatConfigNumber(min)} and was clamped to {FormatConfigNumber(min)}.");
+            return min;
+        }
+
+        return value;
     }
+
+    private static double SanitizeRange(
+        double value,
+        double fallback,
+        double min,
+        double max,
+        string fieldName,
+        ISptLogger<ConfigProvider>? logger,
+        string? decimalPercentHint = null)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value))
+        {
+            double resolved = Math.Clamp(fallback, min, max);
+            logger?.Warning(
+                $"[DynamicKeyLoot] Invalid non-finite value for '{fieldName}' in config.jsonc; using {FormatConfigNumber(resolved)}.");
+            return resolved;
+        }
+
+        if (value < min || value > max)
+        {
+            double clamped = Math.Clamp(value, min, max);
+            string hintSuffix = decimalPercentHint != null && value > BalanceConstants.NeutralMultiplier
+                ? $" ({decimalPercentHint})"
+                : string.Empty;
+            logger?.Warning(
+                $"[DynamicKeyLoot] '{fieldName}' ({FormatConfigNumber(value)}) in config.jsonc is outside [{FormatConfigNumber(min)}..{FormatConfigNumber(max)}] and was clamped to {FormatConfigNumber(clamped)}{hintSuffix}.");
+            return clamped;
+        }
+
+        return value;
+    }
+
+    private static string FormatConfigNumber(double value) =>
+        value.ToString("0.0###", CultureInfo.InvariantCulture);
 }

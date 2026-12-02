@@ -360,6 +360,122 @@ public sealed class CoreAndConfigTests
     }
 
     [Fact]
+    public void ConfigLoader_Resolve_ShouldWarnOnClampedValuesDecimalPercentTyposAndCustomSection3Overrides()
+    {
+        // 1. Default embedded config.jsonc and clean presets emit zero warnings
+        foreach (string presetName in new[] { "Hardcore", "Balanced", "Casual" })
+        {
+            var (cleanLogger, cleanRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ConfigLoader.Resolve(new DynamicKeyLootConfig { Preset = presetName }, cleanLogger);
+            Assert.DoesNotContain(cleanRecorder.Entries, e => e.Level == "Warning");
+        }
+
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_clean_cfg_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var (defaultLogger, defaultRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ConfigLoader.Load(tempDir, defaultLogger);
+            Assert.DoesNotContain(defaultRecorder.Entries, e => e.Level == "Warning");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        var (cleanCustomLogger, cleanCustomRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ConfigLoader.Resolve(
+            new DynamicKeyLootConfig
+            {
+                Preset = "Custom",
+                Custom = new CustomPresetConfig
+                {
+                    HomeMapBoostMultiplier = 2.0,
+                    OwnedKeyMultiplier = 0.65,
+                    MaxLooseKeyProbability = 0.15,
+                    MinCellsH = 2,
+                    MinCellsV = 2
+                }
+            },
+            cleanCustomLogger);
+        Assert.DoesNotContain(cleanCustomRecorder.Entries, e => e.Level == "Warning");
+
+        // 2. Percentage typos (> 1.0) on decimal fields emit warnings with a decimal hint
+        var (pctLogger, pctRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings pctResolved = ConfigLoader.Resolve(
+            new DynamicKeyLootConfig
+            {
+                Preset = "Balanced",
+                MaxLooseKeyProbability = 15.0,
+                OwnedKeyMultiplier = 65.0
+            },
+            pctLogger);
+        Assert.Equal(0.95, pctResolved.LooseLoot.MaxLooseKeyProbability);
+        Assert.Equal(1.0, pctResolved.SmartRules.OwnedKeyMultiplier);
+        Assert.Contains(
+            pctRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains("maxLooseKeyProbability", StringComparison.Ordinal)
+                 && e.Message.Contains("0.95", StringComparison.Ordinal)
+                 && e.Message.Contains("decimal", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(
+            pctRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains("ownedKeyMultiplier", StringComparison.Ordinal)
+                 && e.Message.Contains("1.0", StringComparison.Ordinal)
+                 && e.Message.Contains("decimal", StringComparison.OrdinalIgnoreCase));
+
+        // 3. Out-of-bounds values across root & custom fields emit warnings, and Custom warns on non-null Section 3 overrides
+        var (boundsLogger, boundsRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings boundsResolved = ConfigLoader.Resolve(
+            new DynamicKeyLootConfig
+            {
+                Preset = "Custom",
+                SpawnWeightMultiplier = -2.0,
+                MaxCombinedKeyMultiplier = 0.5,
+                HomeMapBoostMultiplier = 0.4,
+                QuestKeyBoostMultiplier = 0.8,
+                LooseKeyMultiplier = -1.0,
+                MaxLooseKeyProbability = 0.001,
+                Custom = new CustomPresetConfig
+                {
+                    OwnedKeyMultiplier = -0.25,
+                    MinCellsH = 0,
+                    MinCellsV = 20
+                }
+            },
+            boundsLogger);
+        Assert.Equal(0.0, boundsResolved.SpawnWeightMultiplier);
+        Assert.Equal(1.0, boundsResolved.MaxCombinedKeyMultiplier);
+        Assert.Equal(1.0, boundsResolved.SmartRules.HomeMapBoostMultiplier);
+        Assert.Equal(1.0, boundsResolved.SmartRules.QuestKeyBoostMultiplier);
+        Assert.Equal(0.0, boundsResolved.SmartRules.OwnedKeyMultiplier);
+        Assert.Equal(0.0, boundsResolved.LooseLoot.LooseKeyMultiplier);
+        Assert.Equal(0.01, boundsResolved.LooseLoot.MaxLooseKeyProbability);
+        Assert.Equal(1, boundsResolved.Distribution.MinCellsH);
+        Assert.Equal(14, boundsResolved.Distribution.MinCellsV);
+
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("spawnWeightMultiplier", StringComparison.Ordinal));
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("maxCombinedKeyMultiplier", StringComparison.Ordinal));
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("homeMapBoostMultiplier", StringComparison.Ordinal));
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("questKeyBoostMultiplier", StringComparison.Ordinal));
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("custom.ownedKeyMultiplier", StringComparison.Ordinal));
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("looseKeyMultiplier", StringComparison.Ordinal));
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("maxLooseKeyProbability", StringComparison.Ordinal) && e.Message.Contains("0.01", StringComparison.Ordinal));
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("custom.minCellsH", StringComparison.Ordinal));
+        Assert.Contains(boundsRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("custom.minCellsV", StringComparison.Ordinal));
+        Assert.Contains(
+            boundsRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains("Preset is 'Custom'", StringComparison.Ordinal)
+                 && e.Message.Contains("homeMapBoostMultiplier", StringComparison.Ordinal)
+                 && e.Message.Contains("maxLooseKeyProbability", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ConfigSchema_TestJson_ShouldAcceptPartialCustomNullsAndEnabledFalse_AndRejectInvalidPresetsOrUnknownFields()
     {
         string schemaPath = System.IO.Path.Combine(AppContext.BaseDirectory, "schemas", "config.schema.json");
