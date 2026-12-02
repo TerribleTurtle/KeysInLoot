@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using KeysInLoot.Core;
+using KeysInLoot.Diagnostics;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Models.Common;
@@ -117,18 +118,20 @@ public sealed class ContainerLootFeature : ILocationFeature
                     return staticLoot;
                 }
 
+                RaidReceiptContext? receiptCtx = settings.DebugLogs ? RaidReceiptContext.Current : null;
                 RaidSnapshot snapshot = _snapshotProvider.Capture(mapId);
                 IReadOnlySet<MongoId> inactiveSeasonal = GetInactiveSeasonalItems();
                 HashSet<MongoId> liveCappedWorldKeys = BuildLiveSingleCopyWorldCappedKeys();
                 Dictionary<MongoId, StaticLootDetails>? clonedStaticLoot = null;
                 int calibratedContainers = 0;
+                int maxClampHits = 0;
 
                 foreach (var (cid, family) in BalanceConstants.TargetContainersByTemplateId)
                 {
                     if (staticLoot.TryGetValue(cid, out StaticLootDetails? details) && details != null)
                     {
                         clonedStaticLoot ??= new Dictionary<MongoId, StaticLootDetails>(staticLoot, staticLoot.Comparer);
-                        clonedStaticLoot[cid] = BuildCalibratedContainerView(
+                        clonedStaticLoot[cid] = BuildCalibratedContainerViewCore(
                             mapId,
                             cid,
                             family,
@@ -137,7 +140,9 @@ public sealed class ContainerLootFeature : ILocationFeature
                             snapshot,
                             settings,
                             fallbackMapKey,
-                            liveCappedWorldKeys);
+                            liveCappedWorldKeys,
+                            receiptCtx,
+                            ref maxClampHits);
                         calibratedContainers++;
                     }
                 }
@@ -149,7 +154,7 @@ public sealed class ContainerLootFeature : ILocationFeature
                         && customDetails != null)
                     {
                         clonedStaticLoot ??= new Dictionary<MongoId, StaticLootDetails>(staticLoot, staticLoot.Comparer);
-                        clonedStaticLoot[customId] = BuildCalibratedContainerView(
+                        clonedStaticLoot[customId] = BuildCalibratedContainerViewCore(
                             mapId,
                             customId,
                             ContainerFamily.Custom,
@@ -158,12 +163,24 @@ public sealed class ContainerLootFeature : ILocationFeature
                             snapshot,
                             settings,
                             fallbackMapKey,
-                            liveCappedWorldKeys);
+                            liveCappedWorldKeys,
+                            receiptCtx,
+                            ref maxClampHits);
                         calibratedContainers++;
                     }
                 }
 
-                if (settings.DebugLogs)
+                if (receiptCtx != null)
+                {
+                    receiptCtx.RecordContainerPass(
+                        mapId,
+                        fallbackMapKey,
+                        snapshot,
+                        calibratedContainers,
+                        liveCappedWorldKeys.Count,
+                        maxClampHits);
+                }
+                else if (settings.DebugLogs)
                 {
                     string mapLabel = FormatMapDebugLabel(mapId, fallbackMapKey);
                     string partyDesc = FormatPartyLevelDebugLabel(snapshot.PartyLevel);
@@ -193,11 +210,39 @@ public sealed class ContainerLootFeature : ILocationFeature
         string? fallbackMapKey = null,
         IReadOnlySet<MongoId>? liveCappedWorldKeys = null)
     {
+        int ignoredClampHits = 0;
+        return BuildCalibratedContainerViewCore(
+            mapId,
+            containerId,
+            family,
+            sourceDetails,
+            inactiveSeasonalItems,
+            snapshot,
+            settings,
+            fallbackMapKey,
+            liveCappedWorldKeys,
+            receiptCtx: null,
+            ref ignoredClampHits);
+    }
+
+    private StaticLootDetails BuildCalibratedContainerViewCore(
+        string mapId,
+        MongoId containerId,
+        ContainerFamily family,
+        StaticLootDetails sourceDetails,
+        IReadOnlySet<MongoId> inactiveSeasonalItems,
+        RaidSnapshot snapshot,
+        ResolvedSettings settings,
+        string? fallbackMapKey,
+        IReadOnlySet<MongoId>? liveCappedWorldKeys,
+        RaidReceiptContext? receiptCtx,
+        ref int maxClampHits)
+    {
         ContainerBaseline baseline = _baselines.GetValue(sourceDetails, CreateBaseline);
         IReadOnlySet<MongoId> dynamicCappedKeys = liveCappedWorldKeys ?? BuildLiveSingleCopyWorldCappedKeys();
 
         double effectiveTargetKeysPer100 = ResolveEffectiveContainerTarget(containerId, family, settings);
-        var (newCounts, eCal) = ResolveContainerItemCounts(baseline, containerId, family, settings);
+        var (newCounts, eCal, ePost) = ResolveContainerItemCounts(baseline, containerId, family, settings);
 
         IReadOnlyList<KeyDescriptor> catalogKeys = _keyCatalog.Keys;
         PartitionedContainerPool pool = PartitionBaselinePool(
@@ -219,7 +264,7 @@ public sealed class ContainerLootFeature : ILocationFeature
         }
 
         double mapMult = ResolveMapMultiplier(mapId, settings.MapMultipliers, fallbackMapKey);
-        var (finalKeyWeights, totalModKeyWeight) = EvaluateCalibratedKeyWeights(
+        var (finalKeyWeights, totalModKeyWeight, clampHits) = EvaluateCalibratedKeyWeights(
             catalogKeys,
             family,
             effectiveTargetKeysPer100,
@@ -229,6 +274,10 @@ public sealed class ContainerLootFeature : ILocationFeature
             snapshot,
             settings,
             dynamicCappedKeys);
+        if (clampHits > maxClampHits)
+        {
+            maxClampHits = clampHits;
+        }
 
         // Preserve focused native quest-key share floors while unowned (e.g. Customs Dead Scav Unknown key 5.193%),
         // even when container/map/global multipliers are 0 so zeroing a container or map never soft-locks quests.
@@ -237,6 +286,7 @@ public sealed class ContainerLootFeature : ILocationFeature
             && vanillaTotalPool > 0.0)
         {
             ApplyFocusedNativeQuestFloors(
+                family,
                 pool.NativeCatalogWeights,
                 vanillaTotalPool,
                 pool.NonKeyWeight,
@@ -245,7 +295,20 @@ public sealed class ContainerLootFeature : ILocationFeature
                 settings,
                 dynamicCappedKeys,
                 finalKeyWeights,
-                ref totalModKeyWeight);
+                ref totalModKeyWeight,
+                receiptCtx);
+        }
+
+        if (receiptCtx != null)
+        {
+            double totalPoolWeight = pool.NonKeyWeight + totalModKeyWeight;
+            double expectedKeysPer100 = totalPoolWeight > 0.0
+                ? BalanceConstants.PerHundredContainersDivisor * ePost * (totalModKeyWeight / totalPoolWeight)
+                : 0.0;
+            receiptCtx.RecordCalibratedContainer(new ContainerCalibrationDiagnostic(
+                family,
+                containerId,
+                expectedKeysPer100));
         }
 
         for (int i = 0; i < catalogKeys.Count; i++)
@@ -365,7 +428,7 @@ public sealed class ContainerLootFeature : ILocationFeature
         return baseTarget * containerMult;
     }
 
-    private (ItemCountDistribution[]? NewCounts, double CalibratableSlots) ResolveContainerItemCounts(
+    private (ItemCountDistribution[]? NewCounts, double CalibratableSlots, double PostExpectedSlots) ResolveContainerItemCounts(
         ContainerBaseline baseline,
         MongoId containerId,
         ContainerFamily family,
@@ -416,7 +479,7 @@ public sealed class ContainerLootFeature : ILocationFeature
         double ePost = ComputeExpectedItemCount(newCounts, postGridArea);
         bool hasCustomCountOverride = settings.Distribution.HasUserCustomItemCountOverride && countOverride is { Count: > 0 };
         double eCal = (hasCustomCountOverride || isCustomContainerTarget) ? eVanilla : ePost;
-        return (newCounts, eCal);
+        return (newCounts, eCal, ePost);
     }
 
     private PartitionedContainerPool PartitionBaselinePool(
@@ -472,7 +535,7 @@ public sealed class ContainerLootFeature : ILocationFeature
         return new PartitionedContainerPool(nonKeyEntries, nativeCatalogWeights, wNonKey, wNativeCatalogSum);
     }
 
-    private (double[] FinalKeyWeights, double TotalModKeyWeight) EvaluateCalibratedKeyWeights(
+    private (double[] FinalKeyWeights, double TotalModKeyWeight, int ClampHits) EvaluateCalibratedKeyWeights(
         IReadOnlyList<KeyDescriptor> catalogKeys,
         ContainerFamily family,
         double effectiveTargetKeysPer100,
@@ -491,7 +554,7 @@ public sealed class ContainerLootFeature : ILocationFeature
             || settings.SpawnWeightMultiplier <= 0.0
             || mapMult <= 0.0)
         {
-            return (finalKeyWeights, 0.0);
+            return (finalKeyWeights, 0.0, 0);
         }
 
         ContainerWeightResult weightResult = _weightPipeline.EvaluateContainer(
@@ -517,10 +580,11 @@ public sealed class ContainerLootFeature : ILocationFeature
             totalModKeyWeight += EmittedWeight(wi);
         }
 
-        return (finalKeyWeights, totalModKeyWeight);
+        return (finalKeyWeights, totalModKeyWeight, weightResult.ClampHits);
     }
 
     private void ApplyFocusedNativeQuestFloors(
+        ContainerFamily family,
         Dictionary<MongoId, (KeyDescriptor Descriptor, double Weight)> nativeCatalogWeights,
         double vanillaTotalPool,
         double wNonKey,
@@ -529,7 +593,8 @@ public sealed class ContainerLootFeature : ILocationFeature
         ResolvedSettings settings,
         IReadOnlySet<MongoId> dynamicCappedWorldKeys,
         double[] finalKeyWeights,
-        ref double totalModKeyWeight)
+        ref double totalModKeyWeight,
+        RaidReceiptContext? receiptCtx)
     {
         FrozenDictionary<MongoId, int> indexById = GetCatalogIndexById(catalogKeys);
         var players = snapshot.ActivePlayers;
@@ -553,6 +618,13 @@ public sealed class ContainerLootFeature : ILocationFeature
 
             bool allOwn = !players.IsDefaultOrEmpty
                           && players.All(p => p.EligibleOwnedKeyIds.Contains(desc.Id));
+            receiptCtx?.RecordNativeQuestFloor(new NativeQuestFloorDiagnostic(
+                family,
+                desc.Name,
+                desc.Id,
+                vanillaShare * BalanceConstants.PerHundredContainersDivisor,
+                IsActive: !allOwn));
+
             if (allOwn || !indexById.TryGetValue(desc.Id, out int idx))
             {
                 continue;

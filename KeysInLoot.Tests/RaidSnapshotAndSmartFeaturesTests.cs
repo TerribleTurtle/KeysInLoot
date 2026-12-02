@@ -589,6 +589,359 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(26, serverHostedSnap.PartyLevel);
     }
 
+    [Fact]
+    public async Task PlayerHostedFika_ShouldKeepSquadModeAcrossGuestJoinsAndMultiMapTransits_WhileKeepingSoloTransitsIsolatedAndRestoringSoloOnEnd()
+    {
+        var hostId = new MongoId("111111111111111111111111");
+        var guest1Id = new MongoId("222222222222222222222222");
+        var guest2Id = new MongoId("333333333333333333333333");
+        var soloOtherId = new MongoId("444444444444444444444444");
+        var key40 = new MongoId("5780cf7f2459777de4559322");
+
+        var templateTable = CreateKeyTemplateTable((key40, BalanceConstants.KeyMechanicalBaseclassId, 40));
+        DateTimeOffset baseUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        DateTimeOffset clockUtc = baseUtc;
+
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile>
+        {
+            [hostId] = CreateProfile(hostId, "player_host", MemberCategory.Default, level: 20, items: [CreateKeyItem(key40, used: 0)], quests: []),
+            [guest1Id] = CreateProfile(guest1Id, "coop_guest_1", MemberCategory.Default, level: 32, items: [], quests: []),
+            [guest2Id] = CreateProfile(guest2Id, "coop_guest_2", MemberCategory.Default, level: 38, items: [], quests: []),
+            [soloOtherId] = CreateProfile(soloOtherId, "pure_solo", MemberCategory.Default, level: 12, items: [], quests: []),
+        });
+
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset>
+        {
+            [hostId] = baseUtc,
+            [guest1Id] = baseUtc,
+            [guest2Id] = baseUtc,
+        });
+
+        void RefreshSquadActivity(DateTimeOffset atUtc, params MongoId[] ids)
+        {
+            var field = typeof(ProfileActivityService).GetField("_activeProfiles", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var map = (ConcurrentDictionary<MongoId, ProfileActivityData>)field.GetValue(activityService)!;
+            long ts = atUtc.ToUnixTimeSeconds();
+            foreach (MongoId id in ids)
+            {
+                map[id] = new ProfileActivityData { ClientStartedTimestamp = baseUtc.ToUnixTimeSeconds(), LastActive = ts };
+            }
+        }
+
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => clockUtc);
+        var provider = new RaidSnapshotProvider(saveServer, activityService, tracker, templateTable, TestLoggerProxy.Create<RaidSnapshotProvider>());
+        provider.SetClockForTest(() => clockUtc);
+
+        // 1. Raid 1: Host creates FIKA match (/fika/raid/create -> MatchService.CreateMatch generates Raid 1 loot),
+        //    Host launches local game (/client/match/local/start), and Guests join via /fika/raid/join + /client/match/local/start
+        //    (plus explicit sptSkipLootGeneration: true). None of the guest joins may flip the server into Solo mode.
+        await tracker.HandleStaticAsync(
+            "/fika/raid/create",
+            $$$"""{"serverId":"{{{hostId}}}","settings":{"location":"bigmap"}}""",
+            hostId,
+            """{"success":true}""",
+            CancellationToken.None);
+        RaidSnapshot raid1CreateSnap = provider.Capture("bigmap");
+        Assert.Equal(3, raid1CreateSnap.ActivePlayers.Length);
+        Assert.Equal(30, raid1CreateSnap.PartyLevel); // (20 + 32 + 38) / 3 = 30
+
+        clockUtc = baseUtc.AddSeconds(15);
+        await tracker.HandleStaticAsync(
+            "/client/match/local/start",
+            """{"location":"bigmap","mode":"offline","playerSide":"Pmc","transitionType":0}""",
+            hostId,
+            "{}",
+            CancellationToken.None);
+        Assert.Equal(3, provider.Capture("bigmap").ActivePlayers.Length);
+
+        clockUtc = baseUtc.AddSeconds(18);
+        await tracker.HandleStaticAsync(
+            "/fika/raid/join",
+            $$$"""{"serverId":"{{{hostId}}}","profileId":"{{{guest1Id}}}"}""",
+            guest1Id,
+            "{}",
+            CancellationToken.None);
+        await tracker.HandleStaticAsync(
+            "/client/match/local/start",
+            """{"location":"bigmap","mode":"offline","playerSide":"Pmc","transitionType":0}""",
+            guest1Id,
+            "{}",
+            CancellationToken.None);
+        Assert.Equal(3, provider.Capture("bigmap").ActivePlayers.Length);
+
+        await tracker.HandleStaticAsync(
+            "/client/match/local/start",
+            """{"location":"bigmap","sptSkipLootGeneration":true}""",
+            guest2Id,
+            "{}",
+            CancellationToken.None);
+        Assert.Equal(3, provider.Capture("bigmap").ActivePlayers.Length);
+
+        // 2. Raid 2 (Player-Host Transit after 35 minutes > 20m lobby TTL):
+        //    No second /fika/raid/create occurs; StartLocalRaidOverride increments match.Raids (1 -> 2) on Host's /client/match/local/start.
+        clockUtc = baseUtc.AddMinutes(35);
+        RefreshSquadActivity(clockUtc, hostId, guest1Id, guest2Id);
+
+        await tracker.HandleStaticAsync(
+            "/client/match/local/end",
+            """{"results":{"result":5},"locationTransit":{"location":"rezervbase"}}""",
+            hostId,
+            "{}",
+            CancellationToken.None);
+        clockUtc = clockUtc.AddSeconds(4);
+        await tracker.HandleStaticAsync(
+            "/client/match/local/start",
+            """{"location":"rezervbase","playerSide":"Pmc","transitionType":"Common"}""",
+            hostId,
+            "{}",
+            CancellationToken.None);
+
+        RaidSnapshot transit2Static = provider.Capture("rezervbase");
+        RaidSnapshot transit2Loose = provider.Capture("rezervbase");
+        Assert.Equal(3, transit2Static.ActivePlayers.Length);
+        Assert.Equal(30, transit2Static.PartyLevel);
+        Assert.Equal(3, transit2Loose.ActivePlayers.Length);
+
+        // Guest 1 transits into Raid 2 right after Host; Guest 2 dies mid-Raid 2, sends /fika/raid/leave (profileId != serverId), and logs out.
+        clockUtc = clockUtc.AddSeconds(3);
+        await tracker.HandleStaticAsync(
+            "/client/match/local/start",
+            """{"location":"rezervbase","playerSide":"Pmc","transitionType":1}""",
+            guest1Id,
+            "{}",
+            CancellationToken.None);
+        Assert.Equal(3, provider.Capture("rezervbase").ActivePlayers.Length);
+
+        clockUtc = clockUtc.AddMinutes(10);
+        await tracker.HandleStaticAsync(
+            "/fika/raid/leave",
+            $$$"""{"serverId":"{{{hostId}}}","profileId":"{{{guest2Id}}}"}""",
+            guest2Id,
+            "{}",
+            CancellationToken.None);
+        await tracker.HandleStaticAsync("/client/game/logout", "{}", guest2Id, "{}", CancellationToken.None);
+
+        // 3. Raid 3 (Chained Player-Host Transit via ProfileActivityService.LocationTransit fallback even when local/start omits transitionType):
+        clockUtc = clockUtc.AddMinutes(15);
+        RefreshSquadActivity(clockUtc, hostId, guest1Id);
+        activityService.GetProfileActivityRaidData(hostId).LocationTransit = new SPTarkov.Server.Core.Models.Eft.Match.LocationTransit();
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"woods"}""", hostId, "{}", CancellationToken.None);
+
+        RaidSnapshot transit3Static = provider.Capture("woods");
+        RaidSnapshot transit3Loose = provider.Capture("woods");
+        activityService.GetProfileActivityRaidData(hostId).LocationTransit = null; // Mirrors StartLocalRaidOverride.cs:208 post-loot cleanup
+        Assert.Equal(2, transit3Static.ActivePlayers.Length); // Host (20) + Guest 1 (32); Guest 2 left & logged out
+        Assert.Equal(26, transit3Static.PartyLevel);
+        Assert.Equal(2, transit3Loose.ActivePlayers.Length);
+
+        // 4. Pure Solo Transit (never called /fika/raid/create) MUST remain isolated to soloOtherId:
+        clockUtc = clockUtc.AddSeconds(10);
+        RefreshSquadActivity(clockUtc, hostId, guest1Id, soloOtherId);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap"}""", soloOtherId, "{}", CancellationToken.None);
+        Assert.Single(provider.Capture("bigmap").ActivePlayers);
+        Assert.Equal(12, provider.Capture("bigmap").PartyLevel);
+
+        clockUtc = clockUtc.AddMinutes(12);
+        RefreshSquadActivity(clockUtc, hostId, guest1Id, soloOtherId);
+        await tracker.HandleStaticAsync(
+            "/client/match/local/end",
+            """{"results":{"result":"Transit"},"locationTransit":{"location":"factory4_day"}}""",
+            soloOtherId,
+            "{}",
+            CancellationToken.None);
+        clockUtc = clockUtc.AddSeconds(3);
+        await tracker.HandleStaticAsync(
+            "/client/match/local/start",
+            """{"location":"factory4_day","transitionType":"Common"}""",
+            soloOtherId,
+            "{}",
+            CancellationToken.None);
+        RaidSnapshot soloTransitSnap = provider.Capture("factory4_day");
+        Assert.Single(soloTransitSnap.ActivePlayers);
+        Assert.Equal(12, soloTransitSnap.PartyLevel);
+
+        // 5. Host ends the FIKA match via /fika/raid/leave (serverId == profileId) + non-transit /client/match/local/end -> next Host raid is Solo:
+        clockUtc = clockUtc.AddMinutes(5);
+        RefreshSquadActivity(clockUtc, hostId, guest1Id);
+        await tracker.HandleStaticAsync(
+            "/client/match/local/end",
+            """{"results":{"result":0},"locationTransit":null}""",
+            hostId,
+            "{}",
+            CancellationToken.None);
+        await tracker.HandleStaticAsync(
+            "/fika/raid/leave",
+            $$$"""{"serverId":"{{{hostId}}}","profileId":"{{{hostId}}}"}""",
+            hostId,
+            "{}",
+            CancellationToken.None);
+
+        clockUtc = clockUtc.AddSeconds(20);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"shoreline"}""", hostId, "{}", CancellationToken.None);
+        RaidSnapshot hostPostLeaveSolo = provider.Capture("shoreline");
+        Assert.Single(hostPostLeaveSolo.ActivePlayers);
+        Assert.Equal(20, hostPostLeaveSolo.PartyLevel);
+    }
+
+    [Fact]
+    public async Task FikaRaidLeave_ShouldRespectTargetOwnership_HandleNonMongoServerIds_AndEvictAfterMaxHours()
+    {
+        var hostId = new MongoId("11111111111111111111aaaa");
+        var guestId = new MongoId("22222222222222222222bbbb");
+        var guest2Id = new MongoId("33333333333333333333cccc");
+        var key40 = new MongoId("5780cf7f2459777de4559322");
+
+        var templateTable = CreateKeyTemplateTable((key40, BalanceConstants.KeyMechanicalBaseclassId, 40));
+        DateTimeOffset baseUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        DateTimeOffset clockUtc = baseUtc;
+
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile>
+        {
+            [hostId] = CreateProfile(hostId, "host_user", MemberCategory.Default, level: 20, items: [], quests: []),
+            [guestId] = CreateProfile(guestId, "guest_user_1", MemberCategory.Default, level: 30, items: [], quests: []),
+            [guest2Id] = CreateProfile(guest2Id, "guest_user_2", MemberCategory.Default, level: 40, items: [], quests: []),
+        });
+
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset>
+        {
+            [hostId] = baseUtc,
+            [guestId] = baseUtc,
+            [guest2Id] = baseUtc,
+        });
+
+        void RefreshActivity(DateTimeOffset atUtc, params MongoId[] ids)
+        {
+            var field = typeof(ProfileActivityService).GetField("_activeProfiles", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var map = (ConcurrentDictionary<MongoId, ProfileActivityData>)field.GetValue(activityService)!;
+            long ts = atUtc.ToUnixTimeSeconds();
+            foreach (MongoId id in ids)
+            {
+                map[id] = new ProfileActivityData { ClientStartedTimestamp = baseUtc.ToUnixTimeSeconds(), LastActive = ts };
+            }
+        }
+
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => clockUtc);
+        var provider = new RaidSnapshotProvider(saveServer, activityService, tracker, templateTable, TestLoggerProxy.Create<RaidSnapshotProvider>());
+        provider.SetClockForTest(() => clockUtc);
+
+        // 1. Host creates match; Guest 1 leaves with serverId present and profileId omitted -> MUST NOT wipe Host's active FIKA match.
+        await tracker.HandleStaticAsync("/fika/raid/create", $$$"""{"serverId":"{{{hostId}}}"}""", hostId, "{}", CancellationToken.None);
+        await tracker.HandleStaticAsync("/fika/raid/join", $$$"""{"serverId":"{{{hostId}}}","profileId":"{{{guestId}}}"}""", guestId, "{}", CancellationToken.None);
+        await tracker.HandleStaticAsync("/fika/raid/join", $$$"""{"serverId":"{{{hostId}}}","profileId":"{{{guest2Id}}}"}""", guest2Id, "{}", CancellationToken.None);
+
+        clockUtc = clockUtc.AddMinutes(5);
+        await tracker.HandleStaticAsync("/fika/raid/leave", $$$"""{"serverId":"{{{hostId}}}"}""", guestId, "{}", CancellationToken.None);
+
+        clockUtc = clockUtc.AddSeconds(10);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"rezervbase","transitionType":"Common"}""", hostId, "{}", CancellationToken.None);
+        Assert.Equal(3, provider.Capture("rezervbase").ActivePlayers.Length);
+
+        // 2. Host kicks Guest 2 via /fika/raid/leave (sessionId = hostId, profileId = guest2Id) -> MUST NOT wipe Host's active FIKA match.
+        clockUtc = clockUtc.AddMinutes(2);
+        await tracker.HandleStaticAsync(
+            "/fika/raid/leave",
+            $$$"""{"serverId":"{{{hostId}}}","profileId":"{{{guest2Id}}}"}""",
+            hostId,
+            "{}",
+            CancellationToken.None);
+
+        clockUtc = clockUtc.AddSeconds(5);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"woods","transitionType":"Common"}""", hostId, "{}", CancellationToken.None);
+        Assert.Equal(3, provider.Capture("woods").ActivePlayers.Length);
+
+        // 3. Non-MongoId serverId (e.g. GUID/slug): guest leave preserves host; host leave clears both host and remaining guest.
+        const string nonMongoServerId = "fika-match-guid-01";
+        clockUtc = clockUtc.AddMinutes(2);
+        await tracker.HandleStaticAsync("/fika/raid/create", $$$"""{"serverId":"{{{nonMongoServerId}}}"}""", hostId, "{}", CancellationToken.None);
+        await tracker.HandleStaticAsync("/fika/raid/join", $$$"""{"serverId":"{{{nonMongoServerId}}}"}""", guestId, "{}", CancellationToken.None);
+        await tracker.HandleStaticAsync("/fika/raid/join", $$$"""{"serverId":"{{{nonMongoServerId}}}"}""", guest2Id, "{}", CancellationToken.None);
+
+        clockUtc = clockUtc.AddMinutes(1);
+        await tracker.HandleStaticAsync("/fika/raid/leave", $$$"""{"serverId":"{{{nonMongoServerId}}}"}""", guestId, "{}", CancellationToken.None);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"customs","transitionType":"Common"}""", hostId, "{}", CancellationToken.None);
+        Assert.Equal(3, provider.Capture("customs").ActivePlayers.Length);
+
+        // Host leaves the non-MongoId server -> clears host AND guest2 so both drop cleanly back to solo!
+        clockUtc = clockUtc.AddMinutes(1);
+        await tracker.HandleStaticAsync("/fika/raid/leave", $$$"""{"serverId":"{{{nonMongoServerId}}}"}""", hostId, "{}", CancellationToken.None);
+        clockUtc = clockUtc.AddSeconds(5);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"shoreline","transitionType":"Common"}""", guest2Id, "{}", CancellationToken.None);
+        RaidSnapshot guest2SoloSnap = provider.Capture("shoreline");
+        Assert.Single(guest2SoloSnap.ActivePlayers);
+        Assert.Equal(40, guest2SoloSnap.PartyLevel);
+
+        // 4. Abnormal disconnect without leave: active FIKA match expires after FikaActiveMatchMaxHours (6h).
+        clockUtc = clockUtc.AddMinutes(1);
+        RefreshActivity(clockUtc, hostId, guestId, guest2Id);
+        await tracker.HandleStaticAsync("/fika/raid/create", $$$"""{"serverId":"{{{hostId}}}"}""", hostId, "{}", CancellationToken.None);
+
+        clockUtc = clockUtc.AddHours(BalanceConstants.FikaActiveMatchMaxHours).AddMinutes(1);
+        RefreshActivity(clockUtc, hostId, guestId, guest2Id);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"lighthouse","transitionType":"Common"}""", hostId, "{}", CancellationToken.None);
+        RaidSnapshot postExpirySolo = provider.Capture("lighthouse");
+        Assert.Single(postExpirySolo.ActivePlayers);
+        Assert.Equal(20, postExpirySolo.PartyLevel);
+    }
+
+    [Fact]
+    public async Task FikaGuestJoin_ShouldNotCancelAnotherSessionsPendingDemotedTransit_AndNegativeClockSkewShouldNotTriggerSolo()
+    {
+        var hostId = new MongoId("11111111111111111111dddd");
+        var guestId = new MongoId("22222222222222222222eeee");
+        var key40 = new MongoId("5780cf7f2459777de4559322");
+
+        var templateTable = CreateKeyTemplateTable((key40, BalanceConstants.KeyMechanicalBaseclassId, 40));
+        DateTimeOffset baseUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        DateTimeOffset clockUtc = baseUtc;
+
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile>
+        {
+            [hostId] = CreateProfile(hostId, "host_user", MemberCategory.Default, level: 20, items: [], quests: []),
+            [guestId] = CreateProfile(guestId, "guest_user", MemberCategory.Default, level: 34, items: [], quests: []),
+        });
+
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset>
+        {
+            [hostId] = baseUtc,
+            [guestId] = baseUtc,
+        });
+
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => clockUtc);
+        var provider = new RaidSnapshotProvider(saveServer, activityService, tracker, templateTable, TestLoggerProxy.Create<RaidSnapshotProvider>());
+        provider.SetClockForTest(() => clockUtc);
+
+        // Host creates FIKA match and launches Raid 1.
+        await tracker.HandleStaticAsync("/fika/raid/create", $$$"""{"serverId":"{{{hostId}}}"}""", hostId, "{}", CancellationToken.None);
+        clockUtc = clockUtc.AddSeconds(5);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","transitionType":0}""", hostId, "{}", CancellationToken.None);
+
+        // Raid 2 transit: Host calls /client/match/local/start without transitionType while SPT LocationTransit is pending
+        // (creating _demotedFikaStart = (hostId, now)), then Guest hits /fika/raid/join BEFORE Host's Capture().
+        clockUtc = clockUtc.AddMinutes(10);
+        activityService.GetProfileActivityRaidData(hostId).LocationTransit = new SPTarkov.Server.Core.Models.Eft.Match.LocationTransit();
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"woods"}""", hostId, "{}", CancellationToken.None);
+
+        clockUtc = clockUtc.AddSeconds(1);
+        await tracker.HandleStaticAsync("/fika/raid/join", "{}", guestId, "{}", CancellationToken.None);
+
+        RaidSnapshot promotedTransitSnap = provider.Capture("woods");
+        activityService.GetProfileActivityRaidData(hostId).LocationTransit = null;
+        Assert.Equal(2, promotedTransitSnap.ActivePlayers.Length);
+        Assert.Equal(27, promotedTransitSnap.PartyLevel);
+
+        // Negative clock skew (nowUtc < routeUtc) must NOT treat a future-timestamped local/start as a fresh solo trigger.
+        await tracker.HandleStaticAsync("/fika/raid/leave", $$$"""{"serverId":"{{{hostId}}}","profileId":"{{{hostId}}}"}""", hostId, "{}", CancellationToken.None);
+        clockUtc = clockUtc.AddSeconds(5);
+        await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"customs"}""", hostId, "{}", CancellationToken.None);
+        DateTimeOffset skewedEarlier = clockUtc.AddSeconds(-5);
+        provider.SetClockForTest(() => skewedEarlier);
+        RaidSnapshot skewedSnap = provider.Capture("customs");
+        Assert.Equal(2, skewedSnap.ActivePlayers.Length);
+    }
+
     [Theory]
     [InlineData(false)] // Concurrent Inventory.Items mutation
     [InlineData(true)]  // Concurrent Quests mutation

@@ -16,7 +16,7 @@ What it changes:
 - **Adaptive container drops:** Jackets, Filing Cabinets, Duffle Bags, Safes, and Dead Scavs scale key rarity with your PMC level. They also favor keys for the current map, trim repeats of standard keys you already own, and boost unowned active quest keys.
 - **Usable world key spawns:** Static world key spawns stuck at `0.05%–0.3%` get lifted into a realistic range. Already generous spawns (Customs Machinery, Shoreline Resort) are not boosted higher, and mixed GPU/LedX spawns keep `100%` of their valuable drop share (`0.00%` loss).
 - **Quest & single-copy protection:** Vanilla quest key spawns stay protected even if multipliers are set to `0`. Single-copy (`1`-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers globally so a container roll never eats their world spawn.
-- **Solo & FIKA co-op support:** Install on the server only (`0` client downloads). Solo raids isolate your profile automatically. During player-hosted and Headless FIKA co-op raids, the mod combines all human players active on the server in the last 20 minutes and ignores Headless hosts and logged-out profiles.
+- **Solo & FIKA co-op support:** Install on the server only (`0` client downloads). Solo raids isolate your profile automatically. During player-hosted and Headless FIKA co-op raids (including guest joins and chained map-to-map transits), the mod combines all human players active on the server in the last 20 minutes and ignores Headless hosts and logged-out profiles.
 
 ---
 
@@ -78,7 +78,7 @@ The everyday settings sit at the top of `config.jsonc` and work on every preset.
 | `banKeysFromFlea` / `banKeysFromFence` | `false` | Optional toggles that block all cataloged keys and keycards from the Flea Market or Fence's shop. |
 | `mapMultipliers` | `{ "customs": 1.20, "laboratory": 1.25, "labyrinth": 1.25 }` | Case-insensitive per-map container multipliers across all 13 built-in maps (`customs`, `factory_day`, `factory_night`, `ground_zero`, `ground_zero_high`, `interchange`, `laboratory`, `labyrinth`, `lighthouse`, `reserve`, `shoreline`, `streets`, `woods`), EFT internal IDs (`bigmap`, `rezervbase`, `sandbox`, `sandbox_high`, `tarkovstreets`, etc.), or modded map IDs. |
 | `containerMultipliers` | `{}` | Optional case-insensitive per-family multipliers (`jacket`/`jackets`, `duffle`/`duffleBag`/`duffleBags`, `deadScav`/`deadScavs`, `drawer`/`drawers`/`filingCabinet`/`filingCabinetDrawer`, `safe`/`safes`). |
-| `debugLogs` | `false` | Logs startup container grid details plus each raid's map, party level, and active player count. |
+| `debugLogs` | `false` | Logs startup container grid details plus a compact (`<= 25`-line) read-only pre-raid loot receipt per raid (session/squad mode, smart rules, container & loose stats, and top spawned keys; PMC nicknames only, never account usernames). When `false`, registers zero Harmony hooks and never loads `0Harmony.dll`. |
 
 <details>
 <summary><strong>Advanced Smart-Rule & Safety Overrides (13 settings)</strong></summary>
@@ -102,7 +102,7 @@ The everyday settings sit at the top of `config.jsonc` and work on every preset.
 
 | Mod / Ecosystem | Status & Behavior |
 | :--- | :--- |
-| Project FIKA (Co-op) | **Supported** *(server-only install; works with player-hosted and Headless raids)*. Combines all human players active on the server in the last 20 minutes, ignoring logged-out profiles and Headless hosts. Averages party level, only cuts duplicates when everyone online owns a usable copy, and boosts quests needed by any active player. |
+| Project FIKA (Co-op) | **Supported** *(server-only install; works with player-hosted, Headless, and chained map-to-map transit raids)*. Keeps squad mode active across guest joins and transits while restoring solo isolation after leaving or ending a match; combines all human players active on the server in the last 20 minutes, ignoring logged-out profiles and Headless hosts. Averages party level, only cuts duplicates when everyone online owns a usable copy, and boosts quests needed by any active player. |
 | SVM (Server Value Modifier) | **Compatible.** Respects early and late SVM key durability edits, loot multipliers, and custom container settings. *(On `Casual`, Jacket item-roll counts are set to `72%` 1-item / `28%` 2-item so extra keys stay additive; `Hardcore` and `Balanced` leave roll counts alone.)* |
 | Economy & Flea Mods | **Compatible** with Live Flea Prices and Cultist Circle mods. Leaves item, trader, and Flea prices untouched (optional `banKeysFromFlea` and `banKeysFromFence` toggles available). |
 | Item Limits Begone & Spawn Limits | **Compatible.** Single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*, and modded equivalents) unlock inside containers automatically if another mod raises or removes their per-raid spawn limit. |
@@ -116,7 +116,7 @@ The everyday settings sit at the top of `config.jsonc` and work on every preset.
 ## FAQ & Troubleshooting
 
 - **Is this safe to add or remove mid-wipe?** Yes. Loot tables change in memory per raid, so nothing custom gets written to your player profile.
-- **How do I tell if it's running?** Look for `[KeysInLoot] Ready v2.0.0 ...` in the SPT server console at startup, or set `"debugLogs": true` in `config.jsonc` to print per-raid map and party-level info.
+- **How do I tell if it's running?** Look for `[KeysInLoot] Ready v2.0.0 ...` in the SPT server console at startup, or set `"debugLogs": true` in `config.jsonc` to print a read-only pre-raid loot receipt for each raid (session mode, active rules, container & loose stats, and spawned keys) with zero impact on loot generation.
 - **What happens if I make a typo in `config.jsonc`?** Your file stays untouched on disk so you don't lose edits. The server prints a startup warning for broken syntax, unrecognized keys, out-of-range or whole-number percentage values, and Section 3 overrides on `"Custom"`—falling back to `Balanced` defaults in memory if the file cannot be parsed.
 - **Does this lower GPU, LedX, or Hideout barter spawns?** No. Container key weights calibrate against the active non-key pool (`Casual` adds occasional 2-item Jacket rolls so higher key rates stay additive), and mixed valuable world spawns (Giving Tree, Marked Rooms) keep `100%` of their non-key share.
 - **Found a bug or mod conflict?** Open a report with the [Bug Report Form](https://github.com/TerribleTurtle/KeysInLoot/issues/new?template=bug_report.yml).
@@ -184,11 +184,17 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
 - Mixed Valuable Spots (Giving Tree, Marked Rooms): Outer `Probability` and non-key weights stay `100%` untouched, and total cataloged key weight clamps to `<= W_catKey_orig` (`0.00%` GPU, LedX, or QuestItem loss).
 
 ### 5. Solo vs. FIKA Co-op Raid Snapshot (`SessionRouteTracker` + `RaidSnapshotProvider`)
-- `SessionRouteTracker` (passive `Singleton`, `TypePriority = 0`) watches `/client/match/local/start`, `/fika/raid/create`, `/client/game/start`, and `/client/game/logout` alongside SPT's `ProfileActivityService.GetActiveProfileIdsWithinMinutes(20)`.
-- A solo non-Headless `/client/match/local/start` (within `30s`, with no pending `/fika/raid/create` from that host) isolates that single profile immediately.
-- Player-hosted FIKA (`/fika/raid/create` followed by the host's `/client/match/local/start`) and server-hosted/Headless FIKA (`/fika/raid/create` or Headless `/client/match/local/start`) combine all human profiles active on the server in the last 20 minutes (`PartyLevel = round(average)`). Logged-out profiles (cleared on `/client/game/start`, truncated to whole Unix seconds, evicted after 20m, failing open if per-player activity timestamps are unavailable), uninitialized PMCs, and FIKA Headless hosts (`MemberCategory == 128` or `headless_` username prefix) are excluded.
+- `SessionRouteTracker` (passive `Singleton`, `TypePriority = 0`) watches `/client/match/local/start`, `/client/match/local/end`, `/fika/raid/create`, `/fika/raid/join`, `/fika/raid/leave`, `/client/game/start`, and `/client/game/logout` alongside SPT's `ProfileActivityService.GetActiveProfileIdsWithinMinutes(20)`.
+- A solo non-Headless `/client/match/local/start` (within `30s`, rejecting negative clock skew where `nowUtc < routeUtc`, with no active/paired FIKA lobby or transit) isolates that single profile immediately.
+- Player-hosted FIKA (`/fika/raid/create` followed by the host's `/client/match/local/start`), guest joins (`/fika/raid/join` and `sptSkipLootGeneration: true` starts never flip the server into solo isolation), and server-hosted/Headless FIKA (`/fika/raid/create` or Headless `/client/match/local/start`) combine all human profiles active on the server in the last 20 minutes (`PartyLevel = round(average)`).
+- **Chained map-to-map transits & cleanup:** Active FIKA matches persist across chained map-to-map transits (`6`-hour safety TTL on abnormal disconnects) via `/client/match/local/end` (`locationTransit` or `ExitStatus.TRANSIT`), non-zero `transitionType` / `transition` payloads on `/client/match/local/start`, or SPT's pending `ProfileActivityRaidData.LocationTransit` fallback. Normal `/client/match/local/end`, `/fika/raid/leave` (host leave clears all sessions on that `serverId`), `/client/game/start`, and `/client/game/logout` clear active FIKA state so subsequent solo raids isolate normally.
+- Logged-out profiles (cleared on `/client/game/start`, truncated to whole Unix seconds, evicted after 20m, failing open if per-player activity timestamps are unavailable), uninitialized PMCs, and FIKA Headless hosts (`MemberCategory == 128` or `headless_` username prefix) are excluded.
 
-### 6. Built-In Preset Parameter Matrix
+### 6. Conditional Pre-Raid Loot Receipt (`RaidLootReceiptFeature` & `KeysInLootDiagnosticPlugin`)
+- **Zero-overhead default (`debugLogs: false`):** `KeysInLootDiagnosticPlugin` (`TypePriority = int.MaxValue`) returns immediately unless both `enabled: true` and `debugLogs: true`. No type inherits `AbstractPatch` or implements `IRuntimePatch`, and all `HarmonyLib` calls live inside non-inlined `HarmonyReceiptBridge` helpers—so `0` Harmony patches and `0` `StaticContainers` observers are registered, and `0Harmony.dll` is never loaded by the JIT on standard servers.
+- **Read-only pre-raid receipt (`debugLogs: true`):** Hooks `LocationLootGenerator.GenerateLocationLoot(string)` (`Priority.First` prefix / `Priority.Last` postfix / finalizer) with a `[ThreadStatic]` `RaidReceiptContext` and passive `StaticContainers` observers to emit one unified, bounded (`<= 25`-line) receipt per raid (skipping `hideout`) with `0` `RandomUtil` calls and `0` loot mutations. Shows effective config & SPT multipliers, session/squad resolution, non-PII in-game PMC nicknames (never account usernames), active smart rules & native quest floor status, container family observed vs. expected `keys/100`, loose spawn breakdown, and up to 12 prioritized spawned keys. If transforms run outside `GenerateLocationLoot`, `ContainerLootFeature` and `LooseLootFeature` fall back to standalone summary lines.
+
+### 7. Built-In Preset Parameter Matrix
 
 | Parameter | `Hardcore` | `Balanced` *(Default)* | `Casual` |
 | :--- | :---: | :---: | :---: |

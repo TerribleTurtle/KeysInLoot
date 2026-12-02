@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using KeysInLoot.Core;
+using KeysInLoot.Diagnostics;
 using KeysInLoot.Features;
 using KeysInLoot.Tests.Simulation;
 using Microsoft.Extensions.DependencyInjection;
@@ -279,6 +280,10 @@ public sealed class CoreAndConfigTests
         Assert.Equal(OnLoadOrder.PostLoad, lateAttr!.TypePriority);
         Assert.Equal(1_000_000, lateAttr.TypePriority);
 
+        var diagAttr = typeof(KeysInLootDiagnosticPlugin).GetCustomAttribute<Injectable>();
+        Assert.NotNull(diagAttr);
+        Assert.Equal(int.MaxValue, diagAttr!.TypePriority);
+
         Assert.Null(typeof(ModMetadata).Assembly.GetType("KeysInLoot.KeysInLootPostRagfairPlugin"));
         Assert.Null(typeof(ModMetadata).Assembly.GetType("KeysInLoot.Features.IPostRagfairFeature"));
         Assert.Null(typeof(ModMetadata).Assembly.GetType("KeysInLoot.Features.RagfairOfferReconciler"));
@@ -303,6 +308,7 @@ public sealed class CoreAndConfigTests
             typeof(HomeMapAffinityFeature),
             typeof(OwnedKeyDampeningFeature),
             typeof(ActiveQuestBoostFeature),
+            typeof(RaidLootReceiptFeature),
         ];
 
         foreach (Type t in singletonServiceTypes)
@@ -322,7 +328,7 @@ public sealed class CoreAndConfigTests
             }
         }
 
-        foreach (Type pluginType in new[] { typeof(KeysInLootEarlyPlugin), typeof(KeysInLootLatePlugin) })
+        foreach (Type pluginType in new[] { typeof(KeysInLootEarlyPlugin), typeof(KeysInLootLatePlugin), typeof(KeysInLootDiagnosticPlugin) })
         {
             foreach (ParameterInfo p in pluginType.GetConstructors().Single().GetParameters())
             {
@@ -397,11 +403,12 @@ public sealed class CoreAndConfigTests
         Assert.NotEmpty(staticRouters);
         Assert.Same(provider.GetRequiredService<SessionRouteTracker>(), staticRouters.OfType<SessionRouteTracker>().Single());
 
-        // Verify both lifecycle entrypoints activate cleanly from the real DI container without RagfairOfferService or TradersTable
+        // Verify all lifecycle entrypoints activate cleanly from the real DI container without RagfairOfferService or TradersTable
         var onLoads = provider.GetRequiredService<IEnumerable<IOnLoad>>().ToArray();
-        Assert.Equal(2, onLoads.Length);
+        Assert.Equal(3, onLoads.Length);
         Assert.Contains(onLoads, x => x is KeysInLootEarlyPlugin);
         Assert.Contains(onLoads, x => x is KeysInLootLatePlugin);
+        Assert.Contains(onLoads, x => x is KeysInLootDiagnosticPlugin);
 
         // Verify missing RagfairConfig fails DI activation of EconomyFeature instead of silently defaulting to null
         using ServiceProvider missingRagfairProvider = BuildDiProvider(env, includeRagfairConfig: false, includeSeasonalEventService: true);
@@ -448,6 +455,8 @@ public sealed class CoreAndConfigTests
         services.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
         services.AddSingleton(TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
         services.AddSingleton(TestLoggerProxy.Create<KeysInLootLatePlugin>());
+        services.AddSingleton(TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());
+        services.AddSingleton(TestLoggerProxy.Create<RaidLootReceiptFeature>());
 
         var diHandler = new DependencyInjectionHandler(services);
         diHandler.AddInjectableTypesFromAssembly(typeof(ModMetadata).Assembly);

@@ -159,8 +159,17 @@ public static class BalanceConstants
     /// <summary>SPT local/Headless raid start route observed by <c>SessionRouteTracker</c>.</summary>
     public const string LocalRaidStartRoute = "/client/match/local/start";
 
+    /// <summary>SPT local raid end route observed by <c>SessionRouteTracker</c> to distinguish map transits from normal exits.</summary>
+    public const string LocalRaidEndRoute = "/client/match/local/end";
+
     /// <summary>FIKA co-op raid creation route observed by <c>SessionRouteTracker</c>.</summary>
     public const string FikaRaidCreateRoute = "/fika/raid/create";
+
+    /// <summary>FIKA co-op guest join route observed by <c>SessionRouteTracker</c> so guest starts never trigger solo isolation.</summary>
+    public const string FikaRaidJoinRoute = "/fika/raid/join";
+
+    /// <summary>FIKA co-op raid leave route observed by <c>SessionRouteTracker</c> to clear active FIKA match state.</summary>
+    public const string FikaRaidLeaveRoute = "/fika/raid/leave";
 
     /// <summary>Client game start route observed by <c>SessionRouteTracker</c> to clear prior logout markers on re-login.</summary>
     public const string ClientGameStartRoute = "/client/game/start";
@@ -179,6 +188,12 @@ public static class BalanceConstants
     /// when aggregating active human squadmates for FIKA co-op raids.
     /// </summary>
     public const int FikaActiveProfileWindowMinutes = 20;
+
+    /// <summary>
+    /// Maximum lifetime (<c>6</c> hours) for an active FIKA match across chained map-to-map transits
+    /// if a match terminates abnormally without <c>/fika/raid/leave</c> or <c>/client/match/local/end</c>.
+    /// </summary>
+    public const int FikaActiveMatchMaxHours = 6;
 
     /// <summary>
     /// <c>EMemberCategory</c> bitflag (<c>128</c>) assigned by FIKA to dedicated Headless raid-host profiles,

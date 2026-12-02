@@ -159,7 +159,7 @@
     "debugLogs": {
       "type": "boolean",
       "default": false,
-      "description": "Logs startup container grid details and each raid's map, party level, and active player count to the server console."
+      "description": "When true (with enabled: true), logs startup container grid details plus a bounded (<= 25-line) read-only pre-raid loot receipt per raid (session/squad mode, smart rules, container & loose stats, and top spawned keys using PMC nicknames only, never account usernames). When false, registers zero Harmony patches or diagnostic observers and never loads 0Harmony.dll."
     },
     "mapMultipliers": {
       "type": [

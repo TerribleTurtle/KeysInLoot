@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using KeysInLoot.Core;
+using KeysInLoot.Diagnostics;
 using KeysInLoot.Features;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.Server.Core.Generators.Loot;
@@ -54,13 +55,27 @@ public sealed class RealSptRaidEngineHarness
     private readonly ICloner _cloner;
     private readonly Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>> _staticAmmoByMap;
     private readonly TestLoggerProxy _generatorLoggerRecorder;
+    private readonly TestLoggerProxy _receiptLoggerRecorder;
+    private readonly TestLoggerProxy _containerLoggerRecorder;
+    private readonly TestLoggerProxy _looseLoggerRecorder;
 
     public KeyCatalog KeyCatalog { get; }
     public MutableRaidSnapshotProvider SnapshotProvider { get; }
+    public LocationLootGenerator Generator => _generator;
+    public LocationTable LocationTable => _locationTable;
     public LocationConfig LocationConfig => _locationConfig;
     public IReadOnlyList<(string Level, string Message)> GeneratorLogEntries => _generatorLoggerRecorder.Entries;
+    public IReadOnlyList<(string Level, string Message)> ReceiptLogEntries => _receiptLoggerRecorder.Entries;
+    public IReadOnlyList<(string Level, string Message)> ContainerLogEntries => _containerLoggerRecorder.Entries;
+    public IReadOnlyList<(string Level, string Message)> LooseLogEntries => _looseLoggerRecorder.Entries;
 
     public void ClearGeneratorLogs() => _generatorLoggerRecorder.Entries.Clear();
+    public void ClearReceiptLogs()
+    {
+        _receiptLoggerRecorder.Entries.Clear();
+        _containerLoggerRecorder.Entries.Clear();
+        _looseLoggerRecorder.Entries.Clear();
+    }
 
     private RealSptRaidEngineHarness(
         LocationLootGenerator generator,
@@ -71,7 +86,10 @@ public sealed class RealSptRaidEngineHarness
         Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>> staticAmmoByMap,
         KeyCatalog keyCatalog,
         MutableRaidSnapshotProvider snapshotProvider,
-        TestLoggerProxy generatorLoggerRecorder)
+        TestLoggerProxy generatorLoggerRecorder,
+        TestLoggerProxy receiptLoggerRecorder,
+        TestLoggerProxy containerLoggerRecorder,
+        TestLoggerProxy looseLoggerRecorder)
     {
         _generator = generator;
         _locationTable = locationTable;
@@ -82,6 +100,9 @@ public sealed class RealSptRaidEngineHarness
         KeyCatalog = keyCatalog;
         SnapshotProvider = snapshotProvider;
         _generatorLoggerRecorder = generatorLoggerRecorder;
+        _receiptLoggerRecorder = receiptLoggerRecorder;
+        _containerLoggerRecorder = containerLoggerRecorder;
+        _looseLoggerRecorder = looseLoggerRecorder;
     }
 
     public static async Task<RealSptRaidEngineHarness> CreateAsync(
@@ -89,7 +110,8 @@ public sealed class RealSptRaidEngineHarness
         string presetName = "Balanced",
         Action<KeysInLootConfig>? configure = null,
         Func<string, RaidSnapshot>? snapshotFactory = null,
-        bool cacheStaticLoot = false)
+        bool cacheStaticLoot = false,
+        IRaidSnapshotProvider? customSnapshotProvider = null)
     {
         string root = System.IO.Path.GetFullPath(sptDataPath);
         JsonUtil jsonUtil = SptDatabaseLoader.CreateSptJsonUtil();
@@ -121,6 +143,19 @@ public sealed class RealSptRaidEngineHarness
         typeof(TemplateTable).GetProperty("Handbook")!.SetValue(templateTable, handbook);
         typeof(TemplateTable).GetProperty("Prices")!.SetValue(templateTable, prices);
         typeof(TemplateTable).GetProperty("DefaultEquipmentPresets")!.SetValue(templateTable, defaultEqPresets);
+        string questsFile = System.IO.Path.Combine(root, "database", "templates", "quests.json");
+        if (File.Exists(questsFile))
+        {
+            try
+            {
+                var quests = jsonUtil.DeserializeFromFile<Dictionary<MongoId, Quest>>(questsFile);
+                typeof(TemplateTable).GetProperty("Quests")!.SetValue(templateTable, quests);
+            }
+            catch
+            {
+                // Optional quest name metadata for diagnostic receipts
+            }
+        }
 
         var locationTable = (LocationTable)RuntimeHelpers.GetUninitializedObject(typeof(LocationTable));
         var staticAmmoByMap = new Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>>(StringComparer.OrdinalIgnoreCase);
@@ -212,6 +247,7 @@ public sealed class RealSptRaidEngineHarness
         {
             snapshotProvider.Factory = snapshotFactory;
         }
+        IRaidSnapshotProvider effectiveSnapshotProvider = customSnapshotProvider ?? snapshotProvider;
 
         var weightPipeline = new WeightPipeline([
             new LevelProgressionFeature(),
@@ -231,20 +267,30 @@ public sealed class RealSptRaidEngineHarness
             configProvider, keyCatalog, templateTable, traderCfg, ragfairCfg,
             TestLoggerProxy.Create<EconomyFeature>());
         var gridFeature = new ContainerGridFeature(configProvider, templateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+        var (containerLogger, containerRecorder) = TestLoggerProxy.CreateRecording<ContainerLootFeature>();
         var containerLootFeature = new ContainerLootFeature(
-            configProvider, keyCatalog, snapshotProvider, weightPipeline, gridFeature, itemFilter, locCfg,
-            seasonalSvc, TestLoggerProxy.Create<ContainerLootFeature>());
+            configProvider, keyCatalog, effectiveSnapshotProvider, weightPipeline, gridFeature, itemFilter, locCfg,
+            seasonalSvc, containerLogger);
+        var (looseLogger, looseRecorder) = TestLoggerProxy.CreateRecording<LooseLootFeature>();
         var looseLootFeature = new LooseLootFeature(
-            configProvider, keyCatalog, snapshotProvider, weightPipeline, TestLoggerProxy.Create<LooseLootFeature>());
+            configProvider, keyCatalog, effectiveSnapshotProvider, weightPipeline, looseLogger);
+
+        var profileActivityService = new SPTarkov.Server.Core.Services.Profile.ProfileActivityService(new TimeUtil());
+        var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
+        var receiptFeature = new RaidLootReceiptFeature(
+            configProvider, keyCatalog, templateTable, locationTable, locCfg, itemFilter, profileActivityService, receiptLogger);
 
         var earlyPlugin = new KeysInLootEarlyPlugin(
             configProvider, keyCatalog, [economyFeature, gridFeature], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
         var latePlugin = new KeysInLootLatePlugin(
             configProvider, keyCatalog, locationTable, [gridFeature, economyFeature], [containerLootFeature, looseLootFeature],
             TestLoggerProxy.Create<KeysInLootLatePlugin>());
+        var diagnosticPlugin = new KeysInLootDiagnosticPlugin(
+            configProvider, receiptFeature, TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());
 
         await earlyPlugin.OnLoadAsync(CancellationToken.None);
         await latePlugin.OnLoadAsync(CancellationToken.None);
+        await diagnosticPlugin.OnLoadAsync(CancellationToken.None);
 
         var hbHelperType = typeof(ItemHelper).GetConstructors()[0].GetParameters()[3].ParameterType;
         var hbHelper = RuntimeHelpers.GetUninitializedObject(hbHelperType);
@@ -283,7 +329,8 @@ public sealed class RealSptRaidEngineHarness
             cloner);
 
         return new RealSptRaidEngineHarness(
-            generator, locationTable, locCfg, counterTracker, cloner, staticAmmoByMap, keyCatalog, snapshotProvider, genRecorder);
+            generator, locationTable, locCfg, counterTracker, cloner, staticAmmoByMap, keyCatalog, snapshotProvider,
+            genRecorder, receiptRecorder, containerRecorder, looseRecorder);
     }
 
     public WholeRaidSummaryStats SimulateWholeRaids(

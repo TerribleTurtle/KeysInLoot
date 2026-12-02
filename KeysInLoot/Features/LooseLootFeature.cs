@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using KeysInLoot.Core;
+using KeysInLoot.Diagnostics;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Models.Common;
@@ -62,26 +63,44 @@ public sealed class LooseLootFeature : ILocationFeature
             try
             {
                 ResolvedSettings settings = _configProvider.Settings;
-                if (!settings.Enabled || !settings.LooseLoot.EnableLooseKeyBoost || _keyCatalog.Keys.Count == 0)
+                if (!settings.Enabled)
                 {
+                    return looseLoot;
+                }
+
+                RaidReceiptContext? receiptCtx = settings.DebugLogs ? RaidReceiptContext.Current : null;
+                if (!settings.LooseLoot.EnableLooseKeyBoost || _keyCatalog.Keys.Count == 0)
+                {
+                    receiptCtx?.RecordLooseBoostDisabled(looseLoot);
                     return looseLoot;
                 }
 
                 RaidSnapshot snapshot = _snapshotProvider.Capture(mapId);
                 if (looseLoot.Spawnpoints == null && !_looseLootBaselines.TryGetValue(looseLoot, out _))
                 {
+                    receiptCtx?.RecordLoosePass(
+                        mapId,
+                        fallbackMapKey,
+                        snapshot,
+                        looseLoot,
+                        new LooseLootDiagnostic(true, 0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0),
+                        maxCombinedClampHits: 0);
                     return looseLoot;
                 }
 
-                var (retainedSpawnpoints, pureKeySpots, mixedKeySpots, omittedSpots) =
-                    EvaluateLooseLootSpawnpoints(looseLoot, snapshot, settings);
+                var (retainedSpawnpoints, telemetry, looseClampHits) =
+                    EvaluateLooseLootSpawnpoints(looseLoot, snapshot, settings, receiptCtx);
 
-                if (settings.DebugLogs)
+                if (receiptCtx != null)
+                {
+                    receiptCtx.RecordLoosePass(mapId, fallbackMapKey, snapshot, looseLoot, telemetry, looseClampHits);
+                }
+                else if (settings.DebugLogs)
                 {
                     string mapLabel = ContainerLootFeature.FormatMapDebugLabel(mapId, fallbackMapKey);
                     string partyDesc = ContainerLootFeature.FormatPartyLevelDebugLabel(snapshot.PartyLevel);
                     _logger.Info(
-                        $"[KeysInLoot] Evaluated world key spawns on {mapLabel} (pureKeySpots: {pureKeySpots}, mixedSpots: {mixedKeySpots}, omittedZeroProb: {omittedSpots}, partyLevel: {partyDesc}, activePlayers: {snapshot.ActivePlayers.Length}).");
+                        $"[KeysInLoot] Evaluated world key spawns on {mapLabel} (pureKeySpots: {telemetry.PureKeySpots}, mixedSpots: {telemetry.MixedKeySpots}, omittedZeroProb: {telemetry.OmittedZeroProbSpots}, partyLevel: {partyDesc}, activePlayers: {snapshot.ActivePlayers.Length}).");
                 }
 
                 return looseLoot with { Spawnpoints = retainedSpawnpoints };
@@ -110,24 +129,37 @@ public sealed class LooseLootFeature : ILocationFeature
             return looseLoot;
         }
 
-        var (retainedSpawnpoints, _, _, _) = EvaluateLooseLootSpawnpoints(looseLoot, snapshot, settings);
+        var (retainedSpawnpoints, _, _) = EvaluateLooseLootSpawnpoints(looseLoot, snapshot, settings, receiptCtx: null);
         return looseLoot with { Spawnpoints = retainedSpawnpoints };
     }
 
-    private (List<Spawnpoint> RetainedSpawnpoints, int PureKeySpots, int MixedKeySpots, int OmittedSpots) EvaluateLooseLootSpawnpoints(
+    private (List<Spawnpoint> RetainedSpawnpoints, LooseLootDiagnostic Telemetry, int ClampHits) EvaluateLooseLootSpawnpoints(
         LooseLoot looseLoot,
         RaidSnapshot snapshot,
-        ResolvedSettings settings)
+        ResolvedSettings settings,
+        RaidReceiptContext? receiptCtx)
     {
         Spawnpoint[] baselineSpawnpoints = _looseLootBaselines.GetValue(
             looseLoot,
             static ll => ll.Spawnpoints?.ToArray() ?? []);
 
+        double cap = Math.Clamp(
+            settings.LooseLoot.MaxLooseKeyProbability,
+            BalanceConstants.MinLooseSaturationCeiling,
+            BalanceConstants.MaxLooseSaturationCeiling);
         var catalogById = _keyCatalog.ById;
         var retainedSpawnpoints = new List<Spawnpoint>(baselineSpawnpoints.Length);
         int pureKeySpots = 0;
+        int guaranteedSpots = 0;
+        int untouchedCapSpots = 0;
+        int boostedSpots = 0;
+        int dampenedOrNeutralSpots = 0;
+        int pureOmittedSpots = 0;
         int mixedKeySpots = 0;
-        int omittedSpots = 0;
+        int mixedOmittedSpots = 0;
+        double expectedBaseScaled = 0.0;
+        double expectedPostScaled = 0.0;
+        HashSet<MongoId>? clampedLooseKeyIds = receiptCtx != null ? [] : null;
 
         foreach (Spawnpoint sp in baselineSpawnpoints)
         {
@@ -135,6 +167,13 @@ public sealed class LooseLootFeature : ILocationFeature
             {
                 retainedSpawnpoints.Add(sp);
                 continue;
+            }
+
+            if (receiptCtx != null
+                && (sp.Template.IsAlwaysSpawn == true
+                    || (sp.Probability ?? 0.0) >= BalanceConstants.GuaranteedLooseSpawnProbabilityThreshold))
+            {
+                receiptCtx.RecordForcedOrGuaranteedLoosePoint(sp.Template.Id);
             }
 
             bool hasRootCatalogKey = false;
@@ -203,6 +242,12 @@ public sealed class LooseLootFeature : ILocationFeature
             }
 
             SpawnpointBaseline baseline = _baselines.GetValue(sp, CreateSpawnpointBaseline);
+            bool isGuaranteed = sp.Template.IsAlwaysSpawn == true
+                                || baseline.BaseSpawnProbability >= BalanceConstants.GuaranteedLooseSpawnProbabilityThreshold;
+            if (isGuaranteed)
+            {
+                receiptCtx?.RecordForcedOrGuaranteedLoosePoint(sp.Template.Id);
+            }
 
             if (allRootItemsAreCatalogKeys)
             {
@@ -213,9 +258,54 @@ public sealed class LooseLootFeature : ILocationFeature
                 mixedKeySpots++;
             }
 
-            var (retain, newProb, newRelProbs) = allRootItemsAreCatalogKeys
-                ? EvaluatePureKeySpawnpoint(sp, sourceDists, rootTplByComposedKey, baseline, snapshot, settings)
-                : EvaluateMixedSpawnpoint(sp, sourceDists, rootTplByComposedKey, baseline, snapshot, settings);
+            bool retain;
+            double newProb;
+            double?[] newRelProbs;
+            double effectiveMultiplier = BalanceConstants.NeutralMultiplier;
+            if (allRootItemsAreCatalogKeys)
+            {
+                (retain, newProb, newRelProbs, effectiveMultiplier) =
+                    EvaluatePureKeySpawnpoint(sp, sourceDists, rootTplByComposedKey, baseline, snapshot, settings, clampedLooseKeyIds);
+            }
+            else
+            {
+                (retain, newProb, newRelProbs) =
+                    EvaluateMixedSpawnpoint(sp, sourceDists, rootTplByComposedKey, baseline, snapshot, settings, clampedLooseKeyIds);
+            }
+
+            if (allRootItemsAreCatalogKeys)
+            {
+                if (isGuaranteed)
+                {
+                    guaranteedSpots++;
+                }
+                else if (!retain)
+                {
+                    pureOmittedSpots++;
+                }
+                else if (effectiveMultiplier > BalanceConstants.NeutralMultiplier && baseline.BaseSpawnProbability >= cap)
+                {
+                    untouchedCapSpots++;
+                }
+                else
+                {
+                    if (newProb > baseline.BaseSpawnProbability + BalanceConstants.MinEmittedPoolWeightEpsilon)
+                    {
+                        boostedSpots++;
+                    }
+                    else
+                    {
+                        dampenedOrNeutralSpots++;
+                    }
+
+                    expectedBaseScaled += Math.Max(0.0, baseline.BaseSpawnProbability);
+                    expectedPostScaled += Math.Max(0.0, newProb);
+                }
+            }
+            else if (!retain)
+            {
+                mixedOmittedSpots++;
+            }
 
             if (retain)
             {
@@ -231,13 +321,22 @@ public sealed class LooseLootFeature : ILocationFeature
                     ItemDistribution = clonedDists
                 });
             }
-            else
-            {
-                omittedSpots++;
-            }
         }
 
-        return (retainedSpawnpoints, pureKeySpots, mixedKeySpots, omittedSpots);
+        var telemetry = new LooseLootDiagnostic(
+            BoostEnabled: true,
+            PureKeySpots: pureKeySpots,
+            GuaranteedSpots: guaranteedSpots,
+            UntouchedAtOrAboveCapSpots: untouchedCapSpots,
+            BoostedSpots: boostedSpots,
+            DampenedOrNeutralSpots: dampenedOrNeutralSpots,
+            PureOmittedZeroProbSpots: pureOmittedSpots,
+            MixedKeySpots: mixedKeySpots,
+            MixedOmittedZeroProbSpots: mixedOmittedSpots,
+            ExpectedScaledBaseKeys: expectedBaseScaled,
+            ExpectedScaledPostKeys: expectedPostScaled);
+
+        return (retainedSpawnpoints, telemetry, clampedLooseKeyIds?.Count ?? 0);
     }
 
     private static SpawnpointBaseline CreateSpawnpointBaseline(Spawnpoint s)
@@ -298,13 +397,14 @@ public sealed class LooseLootFeature : ILocationFeature
         return (cap * scaledOdds) / (BalanceConstants.NeutralMultiplier + scaledOdds);
     }
 
-    private (bool Retain, double NewProbability, double?[] NewRelProbs) EvaluatePureKeySpawnpoint(
+    private (bool Retain, double NewProbability, double?[] NewRelProbs, double EffectiveMultiplier) EvaluatePureKeySpawnpoint(
         Spawnpoint sp,
         LooseLootItemDistribution[] sourceDists,
         Dictionary<string, MongoId> rootTplByComposedKey,
         SpawnpointBaseline baseline,
         RaidSnapshot snapshot,
-        ResolvedSettings settings)
+        ResolvedSettings settings,
+        HashSet<MongoId>? clampedLooseKeyIds)
     {
         var catalogById = _keyCatalog.ById;
         var newRelProbs = new double?[sourceDists.Length];
@@ -325,7 +425,12 @@ public sealed class LooseLootFeature : ILocationFeature
             }
 
             double baseRel = baseline.BaseRelProbByComposedKey.GetValueOrDefault(ck, 0.0);
-            double ruleMult = _weightPipeline.EvaluateLooseMultiplier(keyDesc, snapshot, settings);
+            double ruleMult = _weightPipeline.EvaluateLooseMultiplier(keyDesc, snapshot, settings, out bool wasClamped);
+            if (wasClamped)
+            {
+                clampedLooseKeyIds?.Add(keyDesc.Id);
+            }
+
             double newRel = baseRel * ruleMult;
             newRelProbs[i] = newRel;
             sumBase += baseRel;
@@ -350,7 +455,7 @@ public sealed class LooseLootFeature : ILocationFeature
 
         if (isGuaranteed)
         {
-            return (true, baseline.BaseSpawnProbability, newRelProbs);
+            return (true, baseline.BaseSpawnProbability, newRelProbs, BalanceConstants.NeutralMultiplier);
         }
 
         double effectiveMultiplier = settings.LooseLoot.LooseKeyMultiplier * avgMod;
@@ -358,7 +463,7 @@ public sealed class LooseLootFeature : ILocationFeature
             baseline.BaseSpawnProbability,
             effectiveMultiplier,
             settings.LooseLoot.MaxLooseKeyProbability);
-        return (postProbability > 0.0, postProbability, newRelProbs);
+        return (postProbability > 0.0, postProbability, newRelProbs, effectiveMultiplier);
     }
 
     private (bool Retain, double NewProbability, double?[] NewRelProbs) EvaluateMixedSpawnpoint(
@@ -367,7 +472,8 @@ public sealed class LooseLootFeature : ILocationFeature
         Dictionary<string, MongoId> rootTplByComposedKey,
         SpawnpointBaseline baseline,
         RaidSnapshot snapshot,
-        ResolvedSettings settings)
+        ResolvedSettings settings,
+        HashSet<MongoId>? clampedLooseKeyIds)
     {
         var catalogById = _keyCatalog.ById;
         var newRelProbs = new double?[sourceDists.Length];
@@ -391,7 +497,12 @@ public sealed class LooseLootFeature : ILocationFeature
             double baseRel = baseline.BaseRelProbByComposedKey.GetValueOrDefault(ck, 0.0);
             if (catalogById.TryGetValue(rootTpl, out KeyDescriptor? keyDesc))
             {
-                double ruleMult = _weightPipeline.EvaluateLooseMultiplier(keyDesc, snapshot, settings);
+                double ruleMult = _weightPipeline.EvaluateLooseMultiplier(keyDesc, snapshot, settings, out bool wasClamped);
+                if (wasClamped)
+                {
+                    clampedLooseKeyIds?.Add(keyDesc.Id);
+                }
+
                 double raw = baseRel * ruleMult;
                 wCatalogOrig += baseRel;
                 wRaw += raw;

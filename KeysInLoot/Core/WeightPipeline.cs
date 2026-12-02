@@ -6,7 +6,8 @@ namespace KeysInLoot.Core;
 
 public readonly record struct ContainerWeightResult(
     double LevelMassM1,
-    double[] FinalWeights);
+    double[] FinalWeights,
+    int ClampHits = 0);
 
 /// <summary>
 /// Composes all registered <see cref="IKeyWeightFeature"/> modules across the 3 ordered mathematical stages:
@@ -159,6 +160,7 @@ public sealed class WeightPipeline
         }
 
         // Stage 3: PerKeyFilter (OwnedKeyDampening * ActiveQuestBoost), clamped to <= MaxCombinedKeyMultiplier, NO re-normalization
+        int clampHits = 0;
         if (!anyFilterActive)
         {
             for (int i = 0; i < count; i++)
@@ -166,10 +168,11 @@ public sealed class WeightPipeline
                 if (baseRuleMult[i] > settings.MaxCombinedKeyMultiplier)
                 {
                     w2[i] *= settings.MaxCombinedKeyMultiplier / baseRuleMult[i];
+                    clampHits++;
                 }
             }
 
-            return new ContainerWeightResult(m1, w2);
+            return new ContainerWeightResult(m1, w2, clampHits);
         }
 
         var w3 = new double[count];
@@ -192,20 +195,33 @@ public sealed class WeightPipeline
                 }
             }
 
+            double unclipped = levelMult * filterMult;
+            if (unclipped > settings.MaxCombinedKeyMultiplier)
+            {
+                clampHits++;
+            }
+
             double stackedRuleMult = Math.Clamp(
-                levelMult * filterMult,
+                unclipped,
                 0.0,
                 settings.MaxCombinedKeyMultiplier);
             w3[i] = w2[i] * (stackedRuleMult / levelMult);
         }
 
-        return new ContainerWeightResult(m1, w3);
+        return new ContainerWeightResult(m1, w3, clampHits);
     }
 
     public double EvaluateLooseMultiplier(
         KeyDescriptor key,
         RaidSnapshot snapshot,
-        ResolvedSettings settings)
+        ResolvedSettings settings) =>
+        EvaluateLooseMultiplier(key, snapshot, settings, out _);
+
+    public double EvaluateLooseMultiplier(
+        KeyDescriptor key,
+        RaidSnapshot snapshot,
+        ResolvedSettings settings,
+        out bool wasClamped)
     {
         var target = new LootTarget(IsLooseLoot: true);
 
@@ -226,6 +242,7 @@ public sealed class WeightPipeline
             }
         }
 
+        wasClamped = combined > settings.MaxCombinedKeyMultiplier;
         return Math.Clamp(combined, 0.0, settings.MaxCombinedKeyMultiplier);
     }
 
