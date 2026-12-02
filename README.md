@@ -71,7 +71,7 @@ Everyday dials sit at the top of `config.jsonc` and work on **every** preset. On
 | :--- | :---: | :--- |
 | `enabled` | `true` | Turn the mod on or off without uninstalling. |
 | `preset` | `"Balanced"` | `"Hardcore"`, `"Balanced"`, `"Casual"`, or `"Custom"`. |
-| `spawnWeightMultiplier` | `1.0` | Global container key-odds multiplier (`1.0` = preset default, `1.5` = ~+35–48% more keys [~+40% on Balanced Jackets], `0.5` = roughly half). |
+| `spawnWeightMultiplier` | `1.0` | Global container key-odds multiplier (`1.0` = preset default, `1.5` = about +35–48% more keys [+40% on Balanced Jackets], `0.5` = roughly half). |
 | `banKeysFromFlea` / `banKeysFromFence` | `false` | Opt-in toggles blocking all cataloged keys & keycards from the Flea Market or Fence's shop. |
 | `mapMultipliers` | `{ "customs": 1.20, "laboratory": 1.25, "labyrinth": 1.25 }` | Case-insensitive per-map container multipliers across all 13 built-in maps (`customs`, `factory_day`, `factory_night`, `ground_zero`, `ground_zero_high`, `interchange`, `laboratory`, `labyrinth`, `lighthouse`, `reserve`, `shoreline`, `streets`, `woods`), EFT internal IDs (`bigmap`, `rezervbase`, `sandbox`, `sandbox_high`, `tarkovstreets`, etc.), or modded map IDs. |
 | `containerMultipliers` | `{}` | Optional case-insensitive per-family multipliers (`jacket`/`jackets`, `duffle`/`duffleBag`/`duffleBags`, `deadScav`/`deadScavs`, `drawer`/`drawers`/`filingCabinet`/`filingCabinetDrawer`, `safe`/`safes`). |
