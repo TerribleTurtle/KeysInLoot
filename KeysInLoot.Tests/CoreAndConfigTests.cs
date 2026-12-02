@@ -36,8 +36,10 @@ public sealed class CoreAndConfigTests
 
         Assert.Equal("com.musicmaniac.keysinloot", meta.ModGuid);
         Assert.Matches(new Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$"), meta.ModGuid);
-        Assert.Equal("Keys In Loot", meta.Name);
+        Assert.Equal("KeysInLoot", meta.Name);
+        Assert.Matches(new Regex("^[A-Za-z0-9]+$"), meta.Name);
         Assert.Equal("MusicManiac", meta.Author);
+        Assert.Matches(new Regex("^[A-Za-z0-9]+$"), meta.Author);
         Assert.Equal("https://github.com/TerribleTurtle/KeysInLoot", meta.Url);
         Assert.Equal("2.0.0", meta.Version.ToString());
         Assert.Equal("~4.1.0", meta.SptVersion.ToString());

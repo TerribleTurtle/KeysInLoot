@@ -11,7 +11,7 @@ namespace KeysInLoot.Core;
 public static class BalanceConstants
 {
     public const string ModGuid = "com.musicmaniac.keysinloot";
-    public const string ModName = "Keys In Loot";
+    public const string ModName = "KeysInLoot";
     public const string ModAuthor = "MusicManiac";
     public const string ModVersion = "2.0.0";
     public const string SptVersionRange = "~4.1.0";
