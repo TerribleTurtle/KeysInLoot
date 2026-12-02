@@ -1,4 +1,4 @@
-# Dynamic Key Loot
+# Keys In Loot (KIL)
 
 ![SPT 4.1.x](https://img.shields.io/badge/SPT-4.1.x-2ea043?style=flat-square)
 ![.NET 10](https://img.shields.io/badge/.NET-10.0-512bd4?style=flat-square)
@@ -10,7 +10,7 @@
 
 ---
 
-In vanilla Tarkov, nearly a third of all keys have a `0%` chance to spawn in containers, Safes drop zero keys, and dozens of loose world key spawns sit below `0.3%`. Dynamic Key Loot makes all 217 tradable keys and keycards findable in raid across all 13 maps (including Labyrinth) without pushing standard barter loot out of containers.
+In vanilla Tarkov, nearly a third of all keys have a `0%` chance to spawn in containers, Safes drop zero keys, and dozens of loose world key spawns sit below `0.3%`. Keys In Loot makes all 217 tradable keys and keycards findable in raid across all 13 maps (including Labyrinth) without pushing standard barter loot out of containers.
 
 What it changes:
 - **Adaptive container drops:** Jackets, Filing Cabinets, Duffle Bags, Safes, and Dead Scavs scale key rarity with your PMC level. They also favor keys for the current map, trim repeats of standard keys you already own, and boost unowned active quest keys.
@@ -23,20 +23,21 @@ What it changes:
 ## Install
 
 1. Stop your SPT server.
-2. Download `DynamicKeyLoot-3.0.0.zip` from [Releases](https://github.com/TerribleTurtle/DynamicKeyLoot/releases).
-3. Extract the archive directly into your SPT server folder (the folder containing `SPT.Server.exe`, typically `<Game_Root>/SPT/`):
+2. Download `KeysInLoot-2.0.0.zip` from [The Forge (Keys In Loot)](https://sp-mod.com/mod/1248/keys-in-loot-kil) or [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases).
+3. Extract the archive directly into your SPT root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`):
    ```text
-   <Game_Root>/SPT/
-   └── user/mods/DynamicKeyLoot/
-       ├── DynamicKeyLoot.dll
-       ├── LICENSE
-       ├── config.jsonc
-       ├── data/key_catalog.jsonc
-       └── schemas/
+   <SPT_Root>/
+   └── SPT_Runtime/
+       └── user/mods/KeysInLoot/
+           ├── KeysInLoot.dll
+           ├── LICENSE
+           ├── config.jsonc
+           ├── data/key_catalog.jsonc
+           └── schemas/
    ```
 4. Start the server and check the console for:
    ```text
-   [DynamicKeyLoot] Ready v3.0.0 (preset: Balanced, catalog: 217 keys/keycards across 13 locations).
+   [KeysInLoot] Ready v2.0.0 (preset: Balanced, catalog: 217 keys/keycards across 13 locations).
    ```
 
 > [!NOTE]
@@ -108,23 +109,23 @@ The everyday settings sit at the top of `config.jsonc` and work on every preset.
 | Gilded Key Storage / Cases | **Compatible.** Keys stored in Gilded Key Storage cases, Keytools, Docs Cases, and SICC Cases are detected normally for anti-dupe and active quest checks. |
 | WTT-CommonLib & Custom Maps/Keys | **Compatible.** Picks up custom keys, durability edits, and custom maps automatically whether those mods load early or late. |
 | AI, Spawning & UI Mods | **No overlap** with SAIN, BigBrain, Waypoints, Questing Bots, Acid's Bot Systems, BetterKeys, UI Fixes, MoreCheckmarks, Show Me The Money, or Dynamic Maps. |
-| Other Key Loot Overhauls | **Not compatible** with mods that overwrite container key tables directly (KeysInLootExtended, Keys In Loot, KeyHunter). |
+| Other Key Loot Overhauls | **Not compatible** with other mods that overwrite container key tables directly (such as KeyHunter). |
 
 ---
 
 ## FAQ & Troubleshooting
 
 - **Is this safe to add or remove mid-wipe?** Yes. Loot tables change in memory per raid, so nothing custom gets written to your player profile.
-- **How do I tell if it's running?** Look for `[DynamicKeyLoot] Ready v3.0.0 ...` in the SPT server console at startup, or set `"debugLogs": true` in `config.jsonc` to print per-raid map and party-level info.
+- **How do I tell if it's running?** Look for `[KeysInLoot] Ready v2.0.0 ...` in the SPT server console at startup, or set `"debugLogs": true` in `config.jsonc` to print per-raid map and party-level info.
 - **What happens if I make a typo in `config.jsonc`?** Your file stays untouched on disk so you don't lose edits. The server prints a startup warning for broken syntax, unrecognized keys, out-of-range or whole-number percentage values, and Section 3 overrides on `"Custom"`—falling back to `Balanced` defaults in memory if the file cannot be parsed.
 - **Does this lower GPU, LedX, or Hideout barter spawns?** No. Container key weights calibrate against the active non-key pool (`Casual` adds occasional 2-item Jacket rolls so higher key rates stay additive), and mixed valuable world spawns (Giving Tree, Marked Rooms) keep `100%` of their non-key share.
-- **Found a bug or mod conflict?** Open a report with the [Bug Report Form](https://github.com/TerribleTurtle/DynamicKeyLoot/issues/new?template=bug_report.yml).
+- **Found a bug or mod conflict?** Open a report with the [Bug Report Form](https://github.com/TerribleTurtle/KeysInLoot/issues/new?template=bug_report.yml).
 
 ---
 
 ## Credits & License
 
-Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot). Their original *Keys In Loot* mod sparked this project and showed how much better SPT feels when keys turn up naturally in raid.
+Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot) for creating the original [*Keys In Loot (KIL)*](https://sp-mod.com/mod/1248/keys-in-loot-kil) mod and showing how much better SPT feels when keys turn up naturally in raid, and to Solethia for the SPT 3.11 per-location and rarity-tier work that preceded this SPT 4.1 release.
 
 Licensed under the [MIT License](LICENSE).
 
@@ -135,7 +136,7 @@ Licensed under the [MIT License](LICENSE).
 <details>
 <summary><strong>How All the Numbers & Smart Rules Work Together (Centralized Math Reference)</strong></summary>
 
-All constants, thresholds, container template IDs, currency IDs, and built-in preset tables live in [`DynamicKeyLoot/Core/BalanceConstants.cs`](DynamicKeyLoot/Core/BalanceConstants.cs).
+All constants, thresholds, container template IDs, currency IDs, and built-in preset tables live in [`KeysInLoot/Core/BalanceConstants.cs`](KeysInLoot/Core/BalanceConstants.cs).
 
 ### 1. Curated 4-Tier Key Catalog (`data/key_catalog.jsonc`)
 `KeyCatalog` runs at load priority `499,900` (`OnLoadOrder.HandbookCallbacks - 100`) and re-hydrates at `PostLoad` (`1,000,000`). It filters `TemplateTable.Items` down to 217 tradable keys and keycards (`Handbook.Price > 1.0 RUB`, non-`QuestItem`, `Type != "Node"`, non-blacklisted) and reads live `MaximumNumberOfUsage ?? 1` so both early and late durability or content mods are respected automatically:
@@ -217,17 +218,17 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
 
 - **Build (`Release`):**
   ```powershell
-  dotnet build .\DynamicKeyLoot\DynamicKeyLoot.csproj -c Release
+  dotnet build .\KeysInLoot\KeysInLoot.csproj -c Release
   ```
 - **Run Unit, Schema & Golden-Fixture Simulation Tests (`~3s`, no SPT install needed; live SPT tests report `Skipped`):**
   ```powershell
-  dotnet test .\DynamicKeyLoot.Tests\DynamicKeyLoot.Tests.csproj -c Release
+  dotnet test .\KeysInLoot.Tests\KeysInLoot.Tests.csproj -c Release
   ```
 - **Run Optional Live `SPT_Data` & Whole-Raid `LocationLootGenerator` Parity Check (Read-Only):**
   ```powershell
-  $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Data"
-  dotnet test .\DynamicKeyLoot.Tests\DynamicKeyLoot.Tests.csproj -c Release
+  $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Runtime\SPT_Data"
+  dotnet test .\KeysInLoot.Tests\KeysInLoot.Tests.csproj -c Release
   ```
-- **Release Packaging:** `.\release.ps1 -PackageOnly` validates `config.jsonc` and `data/key_catalog.jsonc` against their Draft 2020-12 schemas, runs the Release test suite, builds the mod, enforces the 6-file staging allowlist (including `LICENSE`), and verifies `DynamicKeyLoot-<Version>.zip`.
+- **Release Packaging:** `.\release.ps1 -PackageOnly` validates `config.jsonc` and `data/key_catalog.jsonc` against their Draft 2020-12 schemas, runs the Release test suite, builds the mod, enforces the 6-file `SPT_Runtime/user/mods/KeysInLoot/` staging allowlist (including `LICENSE`), and verifies `KeysInLoot-<Version>.zip`.
 
 </details>

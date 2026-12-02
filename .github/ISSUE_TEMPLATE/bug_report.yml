@@ -1,12 +1,12 @@
 name: Bug Report
-description: Report a bug, unexpected key drop behavior, or mod conflict in Dynamic Key Loot.
+description: Report a bug, unexpected key drop behavior, or mod conflict in Keys In Loot.
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Include your SPT version, active preset, and any `[DynamicKeyLoot]` lines from your server console so we can reproduce the problem.
+        Include your SPT version, active preset, and any `[KeysInLoot]` lines from your server console so we can reproduce the problem.
 
   - type: input
     id: spt-version
@@ -20,8 +20,8 @@ body:
   - type: input
     id: mod-version
     attributes:
-      label: Dynamic Key Loot Version
-      placeholder: "3.0.0"
+      label: Keys In Loot Version
+      placeholder: "2.0.0"
     validations:
       required: true
 
@@ -41,7 +41,7 @@ body:
     id: mode
     attributes:
       label: Play Mode
-      description: Dynamic Key Loot installs on the SPT server only.
+      description: Keys In Loot installs on the SPT server only.
       options:
         - Solo SPT
         - FIKA Co-op (Player-Hosted Raid)
@@ -62,7 +62,7 @@ body:
     id: logs
     attributes:
       label: Server Console Log & Edited Config (Optional)
-      description: Paste any `[DynamicKeyLoot]` lines from your server console (or `SPT/user/logs/server-*.log`) and any non-default `config.jsonc` settings.
+      description: Paste any `[KeysInLoot]` lines from your server console (or `SPT_Runtime/user/logs/spt/spt*.log`) and any non-default `config.jsonc` settings.
       render: text
     validations:
       required: false

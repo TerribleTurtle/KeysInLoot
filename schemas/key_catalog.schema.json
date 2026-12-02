@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/TerribleTurtle/DynamicKeyLoot/main/schemas/key_catalog.schema.json",
-  "title": "Dynamic Key Loot Curated Key Catalog Schema (v1)",
-  "description": "4-tier gameplay/economic rarity and relationship catalog for Dynamic Key Loot v3.0.0+.",
+  "$id": "https://raw.githubusercontent.com/TerribleTurtle/KeysInLoot/main/schemas/key_catalog.schema.json",
+  "title": "Keys In Loot Curated Key Catalog Schema (v1)",
+  "description": "4-tier gameplay/economic rarity and relationship catalog for Keys In Loot v2.0.0+.",
   "type": "object",
   "required": [
     "schemaVersion",

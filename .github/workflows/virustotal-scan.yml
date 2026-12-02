@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to scan (e.g. 3.0.0)"
+        description: "Release tag to scan (e.g. 2.0.0)"
         required: true
         type: string
 
@@ -71,7 +71,7 @@ jobs:
           $cleanBody = [regex]::Replace($bodyText, '(?s)\r?\n*🛡\uFE0F? \[VirusTotal GitHub Action\].*$', '').TrimEnd()
           $vtSection = "`n`n🛡 [VirusTotal GitHub Action](https://github.com/crazy-max/ghaction-virustotal) analysis:`n" + ($links -join "`n")
           $updatedBody = $cleanBody + $vtSection + "`n"
-          $tempBody = Join-Path ([System.IO.Path]::GetTempPath()) "dkl_vt_dispatch_$([Guid]::NewGuid().ToString('N')).md"
+          $tempBody = Join-Path ([System.IO.Path]::GetTempPath()) "kil_vt_dispatch_$([Guid]::NewGuid().ToString('N')).md"
           try {
               [System.IO.File]::WriteAllText($tempBody, $updatedBody, [System.Text.UTF8Encoding]::new($false))
               & gh @("release", "edit", $env:RELEASE_TAG, "--repo", $env:GITHUB_REPOSITORY, "--notes-file", $tempBody)

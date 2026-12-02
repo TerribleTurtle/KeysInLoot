@@ -38,7 +38,7 @@ jobs:
         shell: pwsh
         run: |
           ./release.ps1 -PackageOnly
-          Remove-Item -Path "DynamicKeyLoot-*.zip" -Force
+          Remove-Item -Path "KeysInLoot-*.zip" -Force
 
   release:
     name: Package & Publish Release
@@ -66,7 +66,7 @@ jobs:
           FORCE_OVERWRITE: ${{ inputs.overwrite }}
         run: |
           $ErrorActionPreference = "Stop"
-          $csprojPath = "./DynamicKeyLoot/DynamicKeyLoot.csproj"
+          $csprojPath = "./KeysInLoot/KeysInLoot.csproj"
           [xml]$project = Get-Content -LiteralPath $csprojPath -Raw -Encoding UTF8
           $versionNode = $project.SelectSingleNode("/Project/PropertyGroup/Version")
           $version = if ($null -ne $versionNode) { $versionNode.InnerText.Trim() } else { "" }
@@ -129,7 +129,7 @@ jobs:
           vt_api_key: ${{ secrets.VT_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           files: |
-            DynamicKeyLoot-${{ steps.package.outputs.version }}.zip
+            KeysInLoot-${{ steps.package.outputs.version }}.zip
 
       - name: Ensure VirusTotal Analysis Link in Release Body
         if: steps.package.outputs.published == 'true' && steps.vt.outputs.analysis != ''
@@ -159,7 +159,7 @@ jobs:
           $cleanBody = [regex]::Replace($bodyText, '(?s)\r?\n*🛡\uFE0F? \[VirusTotal GitHub Action\].*$', '').TrimEnd()
           $vtSection = "`n`n🛡 [VirusTotal GitHub Action](https://github.com/crazy-max/ghaction-virustotal) analysis:`n" + ($links -join "`n")
           $updatedBody = $cleanBody + $vtSection + "`n"
-          $tempBody = Join-Path ([System.IO.Path]::GetTempPath()) "dkl_vt_notes_$([Guid]::NewGuid().ToString('N')).md"
+          $tempBody = Join-Path ([System.IO.Path]::GetTempPath()) "kil_vt_notes_$([Guid]::NewGuid().ToString('N')).md"
           try {
               [System.IO.File]::WriteAllText($tempBody, $updatedBody, [System.Text.UTF8Encoding]::new($false))
               & gh @("release", "edit", $env:RELEASE_TAG, "--notes-file", $tempBody)

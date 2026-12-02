@@ -11,11 +11,12 @@ if ([string]::IsNullOrWhiteSpace($repoRoot)) {
     $repoRoot = (Get-Location).ProviderPath
 }
 
-$csprojPath = [System.IO.Path]::Combine($repoRoot, "DynamicKeyLoot", "DynamicKeyLoot.csproj")
-$testCsprojPath = [System.IO.Path]::Combine($repoRoot, "DynamicKeyLoot.Tests", "DynamicKeyLoot.Tests.csproj")
-$pluginPath = [System.IO.Path]::Combine($repoRoot, "DynamicKeyLoot", "DynamicKeyLootPlugin.cs")
+$csprojPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot", "KeysInLoot.csproj")
+$testCsprojPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot.Tests", "KeysInLoot.Tests.csproj")
+$pluginPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot", "KeysInLootPlugin.cs")
 $changelogPath = [System.IO.Path]::Combine($repoRoot, "CHANGELOG.md")
-$distSptPath = [System.IO.Path]::Combine($repoRoot, "dist", "SPT")
+$distRootPath = [System.IO.Path]::Combine($repoRoot, "dist")
+$distModPath = [System.IO.Path]::Combine($distRootPath, "SPT_Runtime", "user", "mods", "KeysInLoot")
 $configJsoncPath = [System.IO.Path]::Combine($repoRoot, "config.jsonc")
 $catalogJsoncPath = [System.IO.Path]::Combine($repoRoot, "data", "key_catalog.jsonc")
 $configSchemaPath = [System.IO.Path]::Combine($repoRoot, "schemas", "config.schema.json")
@@ -84,7 +85,7 @@ $rawVersionExpr = $matches[1].Trim()
 if ($rawVersionExpr -match '^"([^"]+)"$') {
     $metadataVersion = $matches[1].Trim()
 } elseif ($rawVersionExpr -eq 'BalanceConstants.ModVersion') {
-    $constantsPath = [System.IO.Path]::Combine($repoRoot, "DynamicKeyLoot", "Core", "BalanceConstants.cs")
+    $constantsPath = [System.IO.Path]::Combine($repoRoot, "KeysInLoot", "Core", "BalanceConstants.cs")
     $constantsSource = Get-Content -LiteralPath $constantsPath -Raw -Encoding UTF8
     if ($constantsSource -notmatch 'ModVersion\s*=\s*"([^"]+)"') {
         throw "Could not resolve BalanceConstants.ModVersion in $constantsPath"
@@ -95,7 +96,7 @@ if ($rawVersionExpr -match '^"([^"]+)"$') {
 }
 
 if ($metadataVersion -ne $version) {
-    throw "Version mismatch: DynamicKeyLoot.csproj <Version> is '$version', whereas ModMetadata.Version is '$metadataVersion'."
+    throw "Version mismatch: KeysInLoot.csproj <Version> is '$version', whereas ModMetadata.Version is '$metadataVersion'."
 }
 
 $releaseTag = if ([string]::IsNullOrWhiteSpace($TagName)) { $version } else { $TagName.Trim() }
@@ -191,21 +192,21 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "Building mod in Release mode for version $version..."
-if (Test-Path -LiteralPath $distSptPath) {
-    Remove-Item -LiteralPath $distSptPath -Recurse -Force
+if (Test-Path -LiteralPath $distRootPath) {
+    Remove-Item -LiteralPath $distRootPath -Recurse -Force
 }
 & dotnet @("build", $csprojPath, "-c", "Release", "--no-incremental")
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet build failed with exit code $LASTEXITCODE"
 }
 
-if (-not (Test-Path -LiteralPath $distSptPath)) {
-    throw "Expected build output directory '$distSptPath' was not created."
+if (-not (Test-Path -LiteralPath $distModPath)) {
+    throw "Expected build output directory '$distModPath' was not created."
 }
 
-$distSptFull = [System.IO.Path]::GetFullPath($distSptPath)
-$stagePrefix = $distSptFull.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-$stagedFiles = @(Get-ChildItem -LiteralPath $distSptFull -File -Recurse | Sort-Object FullName)
+$distRootFull = [System.IO.Path]::GetFullPath($distRootPath)
+$stagePrefix = $distRootFull.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+$stagedFiles = @(Get-ChildItem -LiteralPath $distRootFull -File -Recurse | Sort-Object FullName)
 
 $forbiddenFiles = @($stagedFiles | Where-Object {
     $_.Name -like "*.pdb" -or
@@ -214,17 +215,17 @@ $forbiddenFiles = @($stagedFiles | Where-Object {
 })
 if ($forbiddenFiles.Count -gt 0) {
     $badList = ($forbiddenFiles | ForEach-Object { $_.FullName }) -join ", "
-    throw "Forbidden debug/dependency/source files staged in dist/SPT: $badList"
+    throw "Forbidden debug/dependency/source files staged in dist: $badList"
 }
 
 $expectedEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 @(
-    "user/mods/DynamicKeyLoot/DynamicKeyLoot.dll",
-    "user/mods/DynamicKeyLoot/LICENSE",
-    "user/mods/DynamicKeyLoot/config.jsonc",
-    "user/mods/DynamicKeyLoot/data/key_catalog.jsonc",
-    "user/mods/DynamicKeyLoot/schemas/config.schema.json",
-    "user/mods/DynamicKeyLoot/schemas/key_catalog.schema.json"
+    "SPT_Runtime/user/mods/KeysInLoot/KeysInLoot.dll",
+    "SPT_Runtime/user/mods/KeysInLoot/LICENSE",
+    "SPT_Runtime/user/mods/KeysInLoot/config.jsonc",
+    "SPT_Runtime/user/mods/KeysInLoot/data/key_catalog.jsonc",
+    "SPT_Runtime/user/mods/KeysInLoot/schemas/config.schema.json",
+    "SPT_Runtime/user/mods/KeysInLoot/schemas/key_catalog.schema.json"
 ) | ForEach-Object { [void]$expectedEntries.Add($_) }
 
 $seenEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
@@ -236,7 +237,7 @@ foreach ($file in $stagedFiles) {
     }
     $relPosix = $file.FullName.Substring($stagePrefix.Length).Replace('\', '/')
     if (-not $expectedEntries.Contains($relPosix)) {
-        throw "Unexpected file staged in dist/SPT: '$relPosix'"
+        throw "Unexpected file staged in dist: '$relPosix'"
     }
     [void]$seenEntries.Add($relPosix)
     $entryPairs += [PSCustomObject]@{
@@ -247,10 +248,10 @@ foreach ($file in $stagedFiles) {
 
 if ($seenEntries.Count -ne $expectedEntries.Count) {
     $missing = @($expectedEntries | Where-Object { -not $seenEntries.Contains($_) }) -join ", "
-    throw "Incomplete staging tree in dist/SPT; missing required files: $missing"
+    throw "Incomplete staging tree in dist; missing required files: $missing"
 }
 
-$zipName = "DynamicKeyLoot-$version.zip"
+$zipName = "KeysInLoot-$version.zip"
 $zipPath = [System.IO.Path]::Combine($repoRoot, $zipName)
 if (Test-Path -LiteralPath $zipPath) {
     Remove-Item -LiteralPath $zipPath -Force
@@ -290,10 +291,22 @@ try {
     if ($verifyArchive.Entries.Count -ne $entryPairs.Count) {
         throw "Zip verification failed: expected $($entryPairs.Count) entries, got $($verifyArchive.Entries.Count)."
     }
+    $verifiedEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($entry in $verifyArchive.Entries) {
         if ($entry.FullName.Contains('\')) {
             throw "Zip verification failed: backslash found in archive entry '$($entry.FullName)'."
         }
+        if (-not $entry.FullName.StartsWith("SPT_Runtime/user/mods/KeysInLoot/", [System.StringComparison]::Ordinal)) {
+            throw "Zip verification failed: entry '$($entry.FullName)' does not reside under 'SPT_Runtime/user/mods/KeysInLoot/'."
+        }
+        if (-not $expectedEntries.Contains($entry.FullName)) {
+            throw "Zip verification failed: unexpected archive entry '$($entry.FullName)'."
+        }
+        [void]$verifiedEntries.Add($entry.FullName)
+    }
+    if ($verifiedEntries.Count -ne $expectedEntries.Count) {
+        $missingZip = @($expectedEntries | Where-Object { -not $verifiedEntries.Contains($_) }) -join ", "
+        throw "Zip verification failed: missing expected archive entries: $missingZip"
     }
 } finally {
     $verifyArchive.Dispose()
@@ -307,7 +320,7 @@ if ($PackageOnly) {
 }
 
 $tempDir = if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
-$notesFile = [System.IO.Path]::Combine($tempDir, "DynamicKeyLoot_release_notes_${version}_$([Guid]::NewGuid().ToString('N')).md")
+$notesFile = [System.IO.Path]::Combine($tempDir, "KeysInLoot_release_notes_${version}_$([Guid]::NewGuid().ToString('N')).md")
 
 try {
     $utf8NoBom = [System.Text.UTF8Encoding]::new($false)

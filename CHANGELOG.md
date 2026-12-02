@@ -1,9 +1,9 @@
 # Changelog
 
-## [3.0.0]
+## [2.0.0]
 
 > **SPT `4.1.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**
-> Extract `DynamicKeyLoot-3.0.0.zip` directly into your SPT server folder (the folder with `SPT.Server.exe`, typically `<Game_Root>/SPT/`, creating `user/mods/DynamicKeyLoot/`).
+> Extract `KeysInLoot-2.0.0.zip` directly into your SPT root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
 
 ### Highlights
 * **Container key drops (`Balanced` default):** Makes all 217 tradable keys and keycards findable across Jackets (including Labyrinth), Filing Cabinet Drawers, Duffle Bags, Safes (excluding Streets' cash-only teller drawer), and Dead Scavs (including Labyrinth). Works on all 13 vanilla maps plus modded maps without pushing out standard barter loot.
@@ -31,6 +31,6 @@
 * **Thread-safe `LazyLoad` transforms:** `ContainerLootFeature` and `LooseLootFeature` return shallow-cloned `StaticLoot`/`StaticLootDetails` and `LooseLoot`/`Spawnpoint`/`LooseLootItemDistribution` views from immutable `ConditionalWeakTable` baselines. Non-key loose spawns skip before `Dictionary`/`ToArray` allocations, concurrent mutation races are avoided, and baseline pools restore if `wNonKey <= 0` or `eCal <= 0`.
 * **Two-phase load order (`500,001..999,999` compatibility):** `EarlyPlugin` (`499,900`, before `HandbookCallbacks`) and `LatePlugin` (`1,000,000`, `PostLoad`) re-hydrate `KeyCatalog` atomically, run `ContainerGridFeature.RefreshPostLoad()` non-destructively, sync `banKeysFromFlea` and `banKeysFromFence` across early and late-loaded keys, and warn on unmatched `mapMultipliers` keys.
 * **Dynamic `cap=1` check & zero-warning loose omission:** Scans live `LocationConfig.LootMaxSpawnLimits == 1` across `WeightPipeline` and `ApplyFocusedNativeQuestFloors`. Non-guaranteed zero-probability Pure Key loose spawnpoints (`ownedKeyMultiplier == 0.0`) are omitted so SPT's `ProbabilityObjectArray.DrawAndRemove` logs zero `NaN` warnings.
-* **Non-destructive config, session tracking & packaging:** `ConfigLoader` only writes `config.jsonc` when missing and falls back to `Balanced` in memory without overwriting broken or outdated files, warning on unknown `[JsonExtensionData]` fields, clamped out-of-range or percentage values, and Section 3 settings overriding `"Custom"`. `SessionRouteTracker` watches `/client/game/start` alongside `/client/match/local/start`, `/fika/raid/create`, and `/client/game/logout` (whole-Unix-second truncation, 20m TTL eviction, reflection-null fail-open). Release packaging builds a 6-entry deterministic POSIX zip including `LICENSE`.
+* **Non-destructive config, session tracking & packaging:** `ConfigLoader` only writes `config.jsonc` when missing and falls back to `Balanced` in memory without overwriting broken or outdated files, warning on unknown `[JsonExtensionData]` fields, clamped out-of-range or percentage values, and Section 3 settings overriding `"Custom"`. `SessionRouteTracker` watches `/client/game/start` alongside `/client/match/local/start`, `/fika/raid/create`, and `/client/game/logout` (whole-Unix-second truncation, 20m TTL eviction, reflection-null fail-open). Release packaging builds a 6-entry deterministic POSIX zip rooted at `SPT_Runtime/user/mods/KeysInLoot/` (including `LICENSE`) for SPT 4.1 Forge verification.
 
 </details>

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/TerribleTurtle/DynamicKeyLoot/main/schemas/config.schema.json",
-  "title": "Dynamic Key Loot Configuration Schema (v4)",
-  "description": "Configuration schema for Dynamic Key Loot v3.0.0+ (configVersion 4).",
+  "$id": "https://raw.githubusercontent.com/TerribleTurtle/KeysInLoot/main/schemas/config.schema.json",
+  "title": "Keys In Loot Configuration Schema (v4)",
+  "description": "Configuration schema for Keys In Loot v2.0.0+ (configVersion 4).",
   "type": "object",
   "required": [
     "configVersion",
@@ -21,7 +21,7 @@
     "enabled": {
       "type": "boolean",
       "default": true,
-      "description": "Master switch. Set to false to disable all Dynamic Key Loot features without uninstalling."
+      "description": "Master switch. Set to false to disable all Keys In Loot features without uninstalling."
     },
     "preset": {
       "type": "string",
