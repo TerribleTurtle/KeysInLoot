@@ -3,8 +3,11 @@ using System.Collections.Frozen;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using KeysInLoot.Core;
+using KeysInLoot.Diagnostics;
 using KeysInLoot.Features;
 using KeysInLoot.Tests.Simulation;
+using Microsoft.Extensions.DependencyInjection;
+using SPTarkov.DI;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
@@ -13,6 +16,7 @@ using SPTarkov.Server.Core.Models.Enums;
 using SPTarkov.Server.Core.Models.Spt.Services;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Servers;
+using SPTarkov.Server.Core.Services.Items;
 using SPTarkov.Server.Core.Services.Profile;
 using SPTarkov.Server.Core.Utils;
 using PmcInfo = SPTarkov.Server.Core.Models.Eft.Common.Tables.Info;
@@ -1429,6 +1433,211 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         RaidSnapshot snapIdle = providerIdle.Capture("woods");
         Assert.Null(snapIdle.PartyLevel);
         Assert.True(snapIdle.ActivePlayers.IsDefaultOrEmpty);
+    }
+
+    [Fact]
+    public async Task PostLoadDurabilityMutation_ShouldKeepOwnedKeyDampening_WeightPipeline_AndLooseLootConsistentWithLiveTemplateTable()
+    {
+        var dbSnapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var env = dbSnapshot.CreateFreshEnvironment();
+
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af"); // curated 1-use Unknown key (ExemptFromDampening: true)
+        var modded5KeyId = new MongoId("999999999999999999999995"); // uncurated 5-use modded key
+
+        env.TemplateTable.Items[modded5KeyId] = new TemplateItem
+        {
+            Id = modded5KeyId,
+            Name = "Modded_5_Use_Key",
+            Parent = BalanceConstants.KeyMechanicalBaseclassId,
+            Type = "Item",
+            Properties = new TemplateItemProperties
+            {
+                MaximumNumberOfUsage = 5,
+                RarityPvE = "rare"
+            }
+        };
+        env.TemplateTable.Handbook.Items.Add(new HandbookItem
+        {
+            Id = modded5KeyId,
+            ParentId = BalanceConstants.KeyMechanicalBaseclassId,
+            Price = 50_000
+        });
+
+        MongoId standard40KeyId = new("5780cf942459777df90dcb72"); // Dorm room 206 key (40-use curated non-exempt)
+        env.TemplateTable.Items[unknownKeyId].Properties!.MaximumNumberOfUsage = 1;
+        env.TemplateTable.Items[standard40KeyId].Properties!.MaximumNumberOfUsage = 40;
+
+        var soloId = new MongoId("111111111111111111111111");
+        DateTimeOffset nowUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile>
+        {
+            [soloId] = CreateProfile(
+                soloId,
+                "solo_unbreakable",
+                MemberCategory.Default,
+                level: 25,
+                items:
+                [
+                    CreateKeyItem(unknownKeyId, used: 1),    // ineligible if 1-use, eligible once UnbreakableKeys sets maxUses = 0
+                    CreateKeyItem(modded5KeyId, used: 5),    // ineligible if 5-use, eligible once UnbreakableKeys sets maxUses = 0
+                    CreateKeyItem(standard40KeyId, used: 0), // unused 1/1 once post-PostLoad mod sets maxUses = 1
+                ],
+                quests: [])
+        });
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset> { [soloId] = nowUtc });
+
+        var services = new ServiceCollection();
+        services.AddSingleton(env.TemplateTable);
+        services.AddSingleton(env.LocationTable);
+        services.AddSingleton(env.ItemConfig);
+        services.AddSingleton(env.TraderConfig);
+        services.AddSingleton(env.LocationConfig);
+        services.AddSingleton(env.RagfairConfig);
+        services.AddSingleton(new ItemFilterService(env.ItemConfig));
+        services.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
+        services.AddSingleton(saveServer);
+        services.AddSingleton(activityService);
+        services.AddSingleton(ContainerLootSimulator.CreateTestSeasonalEventService());
+        services.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
+        services.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
+        services.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
+        services.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());
+        services.AddSingleton(TestLoggerProxy.Create<EconomyFeature>());
+        services.AddSingleton(TestLoggerProxy.Create<ContainerGridFeature>());
+        services.AddSingleton(TestLoggerProxy.Create<ContainerLootFeature>());
+        services.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
+        services.AddSingleton(TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
+        services.AddSingleton(TestLoggerProxy.Create<KeysInLootLatePlugin>());
+        services.AddSingleton(TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());
+        services.AddSingleton(TestLoggerProxy.Create<RaidLootReceiptFeature>());
+
+        var diHandler = new DependencyInjectionHandler(services);
+        diHandler.AddInjectableTypesFromAssembly(typeof(ModMetadata).Assembly);
+        diHandler.InjectAll();
+        using ServiceProvider provider = services.BuildServiceProvider(validateScopes: true);
+
+        var keyCatalog = provider.GetRequiredService<IKeyCatalog>();
+        keyCatalog.Hydrate(); // Runs at TypePriority = 1,000,000 (PostLoad)
+
+        Assert.Equal(1, keyCatalog.ById[unknownKeyId].MaxUses);
+        Assert.Equal(5, keyCatalog.ById[modded5KeyId].MaxUses);
+        Assert.Equal(40, keyCatalog.ById[standard40KeyId].MaxUses);
+        Assert.False(keyCatalog.ById[standard40KeyId].ExemptFromDampening);
+
+        // Emulate UnbreakableKeys (TypePriority = 1,000,001, 1 tick AFTER KeysInLootLatePlugin)
+        // setting MaximumNumberOfUsage = 0, plus a post-PostLoad single-use mutation (40 -> 1) WITHOUT re-hydrating KeyCatalog.
+        env.TemplateTable.Items[unknownKeyId].Properties!.MaximumNumberOfUsage = 0;
+        env.TemplateTable.Items[modded5KeyId].Properties!.MaximumNumberOfUsage = 0;
+        env.TemplateTable.Items[standard40KeyId].Properties!.MaximumNumberOfUsage = 1;
+
+        var tracker = provider.GetRequiredService<SessionRouteTracker>();
+        tracker.SetClockForTest(() => nowUtc);
+        await tracker.HandleStaticAsync(
+            BalanceConstants.LocalRaidStartRoute,
+            "{\"location\":\"bigmap\",\"savage\":false}",
+            soloId,
+            "{}",
+            CancellationToken.None);
+
+        var snapshotProvider = provider.GetRequiredService<IRaidSnapshotProvider>();
+        RaidSnapshot snap = snapshotProvider.Capture("bigmap");
+        Assert.Single(snap.ActivePlayers);
+        Assert.Contains(unknownKeyId, (IEnumerable<MongoId>)snap.ActivePlayers[0].EligibleOwnedKeyIds);
+        Assert.Contains(modded5KeyId, (IEnumerable<MongoId>)snap.ActivePlayers[0].EligibleOwnedKeyIds);
+        Assert.Contains(standard40KeyId, (IEnumerable<MongoId>)snap.ActivePlayers[0].EligibleOwnedKeyIds);
+
+        var dampFeature = provider.GetRequiredService<OwnedKeyDampeningFeature>();
+        var weightPipeline = provider.GetRequiredService<WeightPipeline>();
+        var looseFeature = provider.GetRequiredService<LooseLootFeature>();
+        var target = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
+
+        KeyDescriptor unknownDesc = keyCatalog.ById[unknownKeyId];
+        KeyDescriptor modded5Desc = keyCatalog.ById[modded5KeyId];
+        KeyDescriptor standard40Desc = keyCatalog.ById[standard40KeyId];
+
+        // 1. Default Casual (exemptJackpotKeysFromDampening: true, ownedKeyMultiplier: 0.45):
+        //    - modded5Desc cached MaxUses=5, live MaximumNumberOfUsage=0 -> NO LONGER <=10-use consumable -> dampened (0.45)
+        //    - standard40Desc cached MaxUses=40, live MaximumNumberOfUsage=1 -> NOW 1-use consumable -> spared (1.0)
+        //    - unknownDesc curated ExemptFromDampening=true -> stays spared (1.0) while exemptJackpotKeysFromDampening is true
+        ResolvedSettings casual = ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Casual" });
+        Assert.Equal(0.45, dampFeature.Evaluate(modded5Desc, target, snap, casual), precision: 6);
+        Assert.Equal(1.0, dampFeature.Evaluate(standard40Desc, target, snap, casual), precision: 6);
+        Assert.Equal(1.0, dampFeature.Evaluate(unknownDesc, target, snap, casual), precision: 6);
+
+        // 2. Casual with exemptJackpotKeysFromDampening: false (and ownedKeyMultiplier: 0.0 for Pure Key loose check):
+        //    - unknownDesc cached MaxUses=1, live MaximumNumberOfUsage=0 -> NO LONGER 1-use consumable -> dampened (0.45 / 0.0)
+        //    - standard40Desc live MaximumNumberOfUsage=1 -> ALWAYS spared (1.0)
+        ResolvedSettings casualNoExempt = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Casual",
+            ExemptJackpotKeysFromDampening = false
+        });
+        Assert.Equal(0.45, dampFeature.Evaluate(unknownDesc, target, snap, casualNoExempt), precision: 6);
+        Assert.Equal(1.0, dampFeature.Evaluate(standard40Desc, target, snap, casualNoExempt), precision: 6);
+
+        ContainerWeightResult contNoOwn = weightPipeline.EvaluateContainer(
+            [unknownDesc, modded5Desc, standard40Desc],
+            ContainerFamily.Jacket,
+            new RaidSnapshot("bigmap", 25, [new PlayerRaidState(25, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]),
+            casualNoExempt);
+        ContainerWeightResult contOwned = weightPipeline.EvaluateContainer(
+            [unknownDesc, modded5Desc, standard40Desc],
+            ContainerFamily.Jacket,
+            snap,
+            casualNoExempt);
+        Assert.Equal(contNoOwn.FinalWeights[0] * 0.45, contOwned.FinalWeights[0], precision: 8);
+        Assert.Equal(contNoOwn.FinalWeights[1] * 0.45, contOwned.FinalWeights[1], precision: 8);
+        Assert.Equal(contNoOwn.FinalWeights[2], contOwned.FinalWeights[2], precision: 8);
+
+        ResolvedSettings zeroOwnedNoExempt = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Casual",
+            EnableLevelScaling = false,
+            OwnedKeyMultiplier = 0.0,
+            ExemptJackpotKeysFromDampening = false
+        });
+        Assert.Equal(0.0, weightPipeline.EvaluateLooseMultiplier(unknownDesc, snap, zeroOwnedNoExempt), precision: 6);
+        Assert.Equal(1.0, weightPipeline.EvaluateLooseMultiplier(standard40Desc, snap, zeroOwnedNoExempt), precision: 6);
+
+        var syntheticLoose = new LooseLoot
+        {
+            Spawnpoints =
+            [
+                new Spawnpoint
+                {
+                    LocationId = "loc_unknown_zero",
+                    Probability = 0.20,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "sp_unknown_zero",
+                        IsAlwaysSpawn = false,
+                        Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaaa1"), Template = unknownKeyId, ComposedKey = "ck_u" }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_u" }, RelativeProbability = 1.0 }]
+                },
+                new Spawnpoint
+                {
+                    LocationId = "loc_std1_spared",
+                    Probability = 0.20,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "sp_std1_spared",
+                        IsAlwaysSpawn = false,
+                        Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaaa2"), Template = standard40KeyId, ComposedKey = "ck_s" }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_s" }, RelativeProbability = 1.0 }]
+                }
+            ]
+        };
+
+        LooseLoot transformedLoose = looseFeature.BuildTransformedLooseLoot(syntheticLoose, snap, zeroOwnedNoExempt);
+        Spawnpoint singleRetained = Assert.Single(transformedLoose.Spawnpoints!);
+        Assert.Equal("sp_std1_spared", singleRetained.Template!.Id);
+
+        // 3. Direct RaidLootReceiptFeature helper parity: IsExemptFromDampening(..., env.TemplateTable) reflects live mutations
+        Assert.False(OwnedKeyDampeningFeature.IsExemptFromDampening(unknownDesc, exemptJackpotKeysFromDampening: false, env.TemplateTable));
+        Assert.False(OwnedKeyDampeningFeature.IsExemptFromDampening(modded5Desc, exemptJackpotKeysFromDampening: true, env.TemplateTable));
+        Assert.True(OwnedKeyDampeningFeature.IsExemptFromDampening(standard40Desc, exemptJackpotKeysFromDampening: false, env.TemplateTable));
     }
 
     private static TemplateTable CreateKeyTemplateTable(params (MongoId Id, MongoId ParentId, int? MaxUses)[] keyDefs)

@@ -50,7 +50,7 @@ public sealed class RaidLootReceiptFeature(
 
     private readonly ActiveQuestBoostFeature _questBoostEvaluator = new();
     private readonly HomeMapAffinityFeature _homeMapEvaluator = new();
-    private readonly OwnedKeyDampeningFeature _ownedDampeningEvaluator = new();
+    private readonly OwnedKeyDampeningFeature _ownedDampeningEvaluator = new(templateTable);
 
     public bool IsInitialized { get; private set; }
 
@@ -644,7 +644,7 @@ public sealed class RaidLootReceiptFeature(
             if (!snapshot.ActivePlayers.IsDefaultOrEmpty
                 && snapshot.ActivePlayers.All(p => p.EligibleOwnedKeyIds.Contains(k.Id)))
             {
-                if (OwnedKeyDampeningFeature.IsExemptFromDampening(k, settings.SmartRules.ExemptJackpotKeysFromDampening))
+                if (OwnedKeyDampeningFeature.IsExemptFromDampening(k, settings.SmartRules.ExemptJackpotKeysFromDampening, templateTable))
                 {
                     exemptOwnedCount++;
                 }

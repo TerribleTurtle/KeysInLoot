@@ -1457,7 +1457,7 @@ public sealed class ContainerAndLooseSimulationTests
         var pipeline = new WeightPipeline([
             new LevelProgressionFeature(),
             new HomeMapAffinityFeature(),
-            new OwnedKeyDampeningFeature(),
+            new OwnedKeyDampeningFeature(env.TemplateTable),
             new ActiveQuestBoostFeature()
         ]);
 

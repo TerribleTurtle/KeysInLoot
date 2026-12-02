@@ -259,7 +259,7 @@ public sealed class ContainerGridAndLifecycleTests
             new WeightPipeline([
                 new LevelProgressionFeature(),
                 new HomeMapAffinityFeature(),
-                new OwnedKeyDampeningFeature(),
+                new OwnedKeyDampeningFeature(env.TemplateTable),
                 new ActiveQuestBoostFeature()
             ]),
             grid,

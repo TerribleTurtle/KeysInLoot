@@ -252,7 +252,7 @@ public sealed class RealSptRaidEngineHarness
         var weightPipeline = new WeightPipeline([
             new LevelProgressionFeature(),
             new HomeMapAffinityFeature(),
-            new OwnedKeyDampeningFeature(),
+            new OwnedKeyDampeningFeature(templateTable),
             new ActiveQuestBoostFeature()
         ]);
 

@@ -408,7 +408,7 @@ public sealed class RaidLootReceiptTests
             var pipeline = new WeightPipeline([
                 new LevelProgressionFeature(),
                 new HomeMapAffinityFeature(),
-                new OwnedKeyDampeningFeature(),
+                new OwnedKeyDampeningFeature(env.TemplateTable),
                 new ActiveQuestBoostFeature()
             ]);
             var econ = new EconomyFeature(cfgProvider, keyCatalog, env.TemplateTable, env.TraderConfig, env.RagfairConfig, TestLoggerProxy.Create<EconomyFeature>());
@@ -780,7 +780,7 @@ public sealed class RaidLootReceiptTests
             var pipeline = new WeightPipeline([
                 new LevelProgressionFeature(),
                 new HomeMapAffinityFeature(),
-                new OwnedKeyDampeningFeature(),
+                new OwnedKeyDampeningFeature(env.TemplateTable),
                 new ActiveQuestBoostFeature()
             ]);
             var looseFeature = new LooseLootFeature(cfgProvider, keyCatalog, snapshotProvider, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
