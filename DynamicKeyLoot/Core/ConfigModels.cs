@@ -109,16 +109,20 @@ public sealed record TargetKeysPer100Settings(
     };
 }
 
-public sealed record PresetDefinition(
-    PresetName Name,
-    double FleaPriceMultiplier,
-    double TraderPriceMultiplier,
+public sealed record EconomySettings(
+    bool BanKeysFromFlea = false,
+    bool BanKeysFromFence = false);
+
+public sealed record ContainerDistributionSettings(
     bool OverrideLootDistribution,
     int MinCellsH,
     int MinCellsV,
     IReadOnlyList<ItemCountWeight>? JacketsItemCounts,
     IReadOnlyList<ItemCountWeight>? DuffleBagsItemCounts,
     IReadOnlyList<ItemCountWeight>? DeadScavsItemCounts,
+    bool HasUserCustomItemCountOverride = false);
+
+public sealed record SmartRulesSettings(
     bool EnableLevelScaling,
     LevelCurveSettings LevelCurve,
     bool EnableHomeMapBoost,
@@ -127,10 +131,18 @@ public sealed record PresetDefinition(
     double OwnedKeyMultiplier,
     bool ExemptJackpotKeysFromDampening,
     bool EnableQuestKeyBoost,
-    double QuestKeyBoostMultiplier,
+    double QuestKeyBoostMultiplier);
+
+public sealed record LooseLootSettings(
     bool EnableLooseKeyBoost,
     double LooseKeyMultiplier,
-    double MaxLooseKeyProbability,
+    double MaxLooseKeyProbability);
+
+public sealed record PresetDefinition(
+    PresetName Name,
+    ContainerDistributionSettings Distribution,
+    SmartRulesSettings SmartRules,
+    LooseLootSettings LooseLoot,
     TargetKeysPer100Settings TargetKeysPer100,
     TierRatiosSettings TierRatios);
 
@@ -142,30 +154,12 @@ public sealed record ResolvedSettings(
     PresetName Preset,
     double SpawnWeightMultiplier,
     double MaxCombinedKeyMultiplier,
-    double FleaPriceMultiplier,
-    double TraderPriceMultiplier,
-    bool BanKeysFromFence,
-    bool OverrideLootDistribution,
-    int MinCellsH,
-    int MinCellsV,
-    IReadOnlyList<ItemCountWeight>? JacketsItemCounts,
-    IReadOnlyList<ItemCountWeight>? DuffleBagsItemCounts,
-    IReadOnlyList<ItemCountWeight>? DeadScavsItemCounts,
-    bool HasUserCustomItemCountOverride,
-    bool EnableLevelScaling,
-    LevelCurveSettings LevelCurve,
-    bool EnableHomeMapBoost,
-    double HomeMapBoostMultiplier,
-    bool EnableOwnedKeyDampening,
-    double OwnedKeyMultiplier,
-    bool ExemptJackpotKeysFromDampening,
-    bool EnableQuestKeyBoost,
-    double QuestKeyBoostMultiplier,
-    bool EnableLooseKeyBoost,
-    double LooseKeyMultiplier,
-    double MaxLooseKeyProbability,
     bool ProtectCappedWorldKeySpawns,
     bool DebugLogs,
+    EconomySettings Economy,
+    ContainerDistributionSettings Distribution,
+    SmartRulesSettings SmartRules,
+    LooseLootSettings LooseLoot,
     TargetKeysPer100Settings TargetKeysPer100,
     TierRatiosSettings TierRatios,
     FrozenDictionary<string, double> MapMultipliers,
@@ -181,12 +175,6 @@ public sealed record ResolvedSettings(
 /// </summary>
 public abstract class KeyLootOverrideOptions
 {
-    [JsonPropertyName("fleaPriceMultiplier")]
-    public double? FleaPriceMultiplier { get; set; }
-
-    [JsonPropertyName("traderPriceMultiplier")]
-    public double? TraderPriceMultiplier { get; set; }
-
     [JsonPropertyName("enableLevelScaling")]
     public bool? EnableLevelScaling { get; set; }
 
@@ -230,7 +218,7 @@ public sealed class DynamicKeyLootConfig : KeyLootOverrideOptions
     public string? Schema { get; set; }
 
     [JsonPropertyName("configVersion")]
-    public int ConfigVersion { get; set; } = BalanceConstants.CurrentConfigVersion;
+    public int? ConfigVersion { get; set; }
 
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
@@ -243,6 +231,9 @@ public sealed class DynamicKeyLootConfig : KeyLootOverrideOptions
 
     [JsonPropertyName("maxCombinedKeyMultiplier")]
     public double MaxCombinedKeyMultiplier { get; set; } = BalanceConstants.DefaultMaxCombinedKeyMultiplier;
+
+    [JsonPropertyName("banKeysFromFlea")]
+    public bool BanKeysFromFlea { get; set; }
 
     [JsonPropertyName("banKeysFromFence")]
     public bool BanKeysFromFence { get; set; }

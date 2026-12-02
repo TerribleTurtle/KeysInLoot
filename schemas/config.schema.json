@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/TerribleTurtle/DynamicKeyLoot/schemas/config.schema.json",
+  "$id": "https://raw.githubusercontent.com/TerribleTurtle/DynamicKeyLoot/main/schemas/config.schema.json",
   "title": "Dynamic Key Loot Configuration Schema (v4)",
   "description": "Configuration schema for Dynamic Key Loot v3.0.0+ (configVersion 4).",
   "type": "object",
@@ -29,46 +29,32 @@
         "Hardcore",
         "Balanced",
         "Casual",
-        "Custom",
-        "Disabled"
+        "Custom"
       ],
       "default": "Balanced",
-      "description": "Built-in balance personality ('Hardcore', 'Balanced', 'Casual'), 'Custom' for manual control, or 'Disabled' to turn the mod off."
+      "description": "Built-in balance personality ('Hardcore', 'Balanced', 'Casual') or 'Custom' for manual control. Use 'enabled': false to turn the mod off."
     },
     "spawnWeightMultiplier": {
       "type": "number",
       "minimum": 0.0,
       "default": 1.0,
-      "description": "Global container key-rate multiplier applied on top of the active preset (1.0 = preset default)."
+      "description": "Global container key-odds multiplier applied on top of the active preset (1.0 = preset default, 1.5 = ~+35-48% more keys, 0.5 = roughly half)."
     },
     "maxCombinedKeyMultiplier": {
       "type": "number",
       "minimum": 1.0,
       "default": 15.0,
-      "description": "Safety ceiling on stacked per-key smart rules (LevelProgression * OwnedKeyDampening * ActiveQuestBoost)."
+      "description": "Safety ceiling on stacked per-key smart rules (level scaling * owned-key reduction * active quest boost)."
     },
-    "fleaPriceMultiplier": {
-      "type": [
-        "number",
-        "null"
-      ],
-      "minimum": 0.0,
-      "default": null,
-      "description": "Optional Flea Market price multiplier override. Leave null to use the active preset (1.0 across all built-in presets)."
-    },
-    "traderPriceMultiplier": {
-      "type": [
-        "number",
-        "null"
-      ],
-      "minimum": 0.0,
-      "default": null,
-      "description": "Optional Handbook & Trader cash key price multiplier override. Leave null to use the active preset (1.0 across all built-in presets, preserving Cultist Circle 400k thresholds)."
+    "banKeysFromFlea": {
+      "type": "boolean",
+      "default": false,
+      "description": "Opt-in toggle to block all cataloged keys and keycards from the Flea Market (defaults to false across all presets)."
     },
     "banKeysFromFence": {
       "type": "boolean",
       "default": false,
-      "description": "Opt-in toggle to add all cataloged keys to Fence's shop blacklist (defaults to false across all presets)."
+      "description": "Opt-in toggle to block all cataloged keys and keycards from Fence's shop (defaults to false across all presets)."
     },
     "enableLevelScaling": {
       "type": [
@@ -76,7 +62,7 @@
         "null"
       ],
       "default": null,
-      "description": "Smoothly interpolates Rare, SuperRare, Apex, and Keycard weights by PMC/party level while keeping total container keys/100 steady."
+      "description": "Shifts Rare, SuperRare, Apex, and Keycard quality upward as your PMC or party levels up while keeping total keys per 100 containers steady."
     },
     "enableHomeMapBoost": {
       "type": [
@@ -84,7 +70,7 @@
         "null"
       ],
       "default": null,
-      "description": "Subtly skews container key drops toward keys belonging to the current map without changing total keys per 100 containers."
+      "description": "Tilts container key drops toward keys that unlock doors on the current map without changing total keys per 100 containers."
     },
     "homeMapBoostMultiplier": {
       "type": [
@@ -93,7 +79,7 @@
       ],
       "minimum": 1.0,
       "default": null,
-      "description": "Multiplicative weight boost for keys belonging to the current map before mass-preserving normalization (null = preset: 2.2 Hardcore, 1.6 Balanced, 3.0 Casual)."
+      "description": "Boost multiplier for keys that unlock doors on the current map without changing total keys per 100 containers (null = preset: 2.2 Hardcore, 1.6 Balanced, 3.0 Casual)."
     },
     "enableOwnedKeyDampening": {
       "type": [
@@ -101,7 +87,7 @@
         "null"
       ],
       "default": null,
-      "description": "Reduces weights of standard keys already owned in usable condition by all active human squadmates (null = preset: false Hardcore, true Balanced/Casual)."
+      "description": "Reduces drop odds for standard keys already owned in usable condition by all active human squadmates (null = preset: false Hardcore, true Balanced/Casual)."
     },
     "ownedKeyMultiplier": {
       "type": [
@@ -111,7 +97,7 @@
       "minimum": 0.0,
       "maximum": 1.0,
       "default": null,
-      "description": "Multiplier applied to already-owned non-exempt standard keys (0.65 Balanced [-35%], 0.45 Casual [-55%], 1.0 Hardcore [Off], 0.0 removes owned standard keys)."
+      "description": "Decimal multiplier (0.0-1.0, not a percentage) applied to already-owned non-exempt standard keys: 0.65 = 35% fewer (Balanced), 0.45 = 55% fewer (Casual), 1.0 = off (Hardcore), 0.0 = remove owned standard keys."
     },
     "exemptJackpotKeysFromDampening": {
       "type": [
@@ -119,7 +105,7 @@
         "null"
       ],
       "default": null,
-      "description": "Spares all 43 curated jackpot/consumable items (all 13 Keycards, 29 1..10-use keys, and Chekannaya 15), uncurated Keycards, and <=10-use modded keys from anti-duplicate dampening."
+      "description": "1-use keys are always spared from anti-duplicate reduction. When true, also spares all 43 curated jackpot/consumable items (all 13 Keycards, 29 1..10-use keys, and Chekannaya 15), uncurated Keycards, and <=10-use modded keys."
     },
     "enableQuestKeyBoost": {
       "type": [
@@ -127,7 +113,7 @@
         "null"
       ],
       "default": null,
-      "description": "Boosts door keys needed for currently active (Started) quests when at least one active player still lacks a usable copy."
+      "description": "Boosts door keys needed for active quests you have accepted when at least one active player still lacks a usable copy."
     },
     "questKeyBoostMultiplier": {
       "type": [
@@ -144,7 +130,7 @@
         "null"
       ],
       "default": null,
-      "description": "Revives broken ultra-low world loose key hooks using smooth odds-saturation while keeping Mixed valuable spots 100% mass-neutral."
+      "description": "Lifts ultra-low world key spawns smoothly toward maxLooseKeyProbability while scaling non-guaranteed key spots with level, active quest, and owned-key rules (mixed valuable spots like Giving Tree and Marked Rooms keep 100% of their non-key drop rates)."
     },
     "looseKeyMultiplier": {
       "type": [
@@ -153,7 +139,7 @@
       ],
       "minimum": 0.0,
       "default": null,
-      "description": "Odds multiplier for non-guaranteed Pure Key loose spawns below maxLooseKeyProbability (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual)."
+      "description": "Base multiplier combined with per-key smart rules (level, owned-key reduction, active quest) for non-guaranteed key-only world spawns (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual)."
     },
     "maxLooseKeyProbability": {
       "type": [
@@ -163,24 +149,24 @@
       "minimum": 0.01,
       "maximum": 0.95,
       "default": null,
-      "description": "Asymptotic ceiling for boosted loose key spawnpoints; vanilla hooks already >= this value stay untouched (null = preset: 0.15 Hardcore/Balanced, 0.25 Casual)."
+      "description": "Decimal ceiling (0.01-0.95, not a percentage: use 0.15 for 15%, 0.25 for 25%) for boosted static world key spawns; vanilla spots already >= this value are never boosted higher, though early-level rarity scaling and anti-duplicate rules still apply to non-guaranteed spots (null = preset: 0.15 Hardcore/Balanced, 0.25 Casual)."
     },
     "protectCappedWorldKeySpawns": {
       "type": "boolean",
       "default": true,
-      "description": "Excludes keys with live LootMaxSpawnLimits == 1 (Relaxation, Skybridge, Labs residential) from containers globally so containers never steal guaranteed world spawns."
+      "description": "Keeps single-copy (1-per-raid) world keys (Relaxation, Skybridge, Labs residential, plus any modded single-copy keys) out of containers globally so containers never steal their world spawn. Unlocks automatically if another mod raises spawn limits."
     },
     "debugLogs": {
       "type": "boolean",
       "default": false,
-      "description": "Logs startup container grid-area snapshots and per-raid map, party level, and active player count to the server console."
+      "description": "Logs startup container grid details and each raid's map, party level, and active player count to the server console."
     },
     "mapMultipliers": {
       "type": [
         "object",
         "null"
       ],
-      "description": "Case-insensitive per-map container key multipliers merged over built-in defaults (customs: 1.20, laboratory: 1.25, labyrinth: 1.25).",
+      "description": "Case-insensitive per-map container key multipliers merged over built-in defaults (customs: 1.20, laboratory: 1.25, labyrinth: 1.25). Built-in slugs: customs (bigmap), factory_day (factory4_day), factory_night (factory4_night), ground_zero (sandbox), ground_zero_high (sandbox_high), interchange, laboratory, labyrinth, lighthouse, reserve (rezervbase), shoreline, streets (tarkovstreets), woods, plus any modded map IDs.",
       "additionalProperties": {
         "type": "number",
         "minimum": 0.0
@@ -191,7 +177,7 @@
         "object",
         "null"
       ],
-      "description": "Case-insensitive per-container-family multipliers (jacket/jackets, duffle/duffleBag/duffleBags, deadScav/deadScavs, filingCabinet/filingCabinetDrawer/drawer/drawers, safe/safes).",
+      "description": "Case-insensitive per-container-family multipliers. Exact valid keys: jacket, jackets, duffle, duffleBag, duffleBags, deadScav, deadScavs, drawer, drawers, filingCabinet, filingCabinetDrawer, safe, safes.",
       "propertyNames": {
         "pattern": "^([jJ][aA][cC][kK][eE][tT][sS]?|[dD][uU][fF][fF][lL][eE]([bB][aA][gG][sS]?)?|[dD][eE][aA][dD][sS][cC][aA][vV][sS]?|[fF][iI][lL][iI][nN][gG][cC][aA][bB][iI][nN][eE][tT]([dD][rR][aA][wW][eE][rR])?|[dD][rR][aA][wW][eE][rR][sS]?|[sS][aA][fF][eE][sS]?)$"
       },
@@ -201,7 +187,8 @@
       }
     },
     "custom": {
-      "$ref": "#/$defs/customPresetSettings"
+      "$ref": "#/$defs/customPresetSettings",
+      "description": "Full manual override block used only when preset is 'Custom'. Keep top-level Section 3 smart rules set to null so they do not override matching fields here."
     }
   },
   "$defs": {
@@ -217,7 +204,8 @@
             "number",
             "null"
           ],
-          "minimum": 0.0
+          "minimum": 0.0,
+          "description": "Relative weight for uncurated modded keys whose vanilla RarityPvE is 'NotExist' or unrecognized."
         },
         "common": {
           "type": [
@@ -404,20 +392,6 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "fleaPriceMultiplier": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0.0
-        },
-        "traderPriceMultiplier": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0.0
-        },
         "enableLevelScaling": {
           "type": [
             "boolean",
@@ -452,13 +426,15 @@
             "null"
           ],
           "minimum": 0.0,
-          "maximum": 1.0
+          "maximum": 1.0,
+          "description": "Decimal multiplier (0.0-1.0, not a percentage): 0.65 = 35% fewer owned duplicates, 0.45 = 55% fewer, 1.0 = off, 0.0 = remove."
         },
         "exemptJackpotKeysFromDampening": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "1-use keys are always spared. When true, also spares Keycards, 1..10-use keys, Chekannaya 15, and <=10-use modded keys."
         },
         "enableQuestKeyBoost": {
           "type": [
@@ -492,13 +468,15 @@
             "null"
           ],
           "minimum": 0.01,
-          "maximum": 0.95
+          "maximum": 0.95,
+          "description": "Decimal ceiling (0.01-0.95, not a percentage: use 0.15 for 15%, 0.25 for 25%) for boosted loose world key spawns; spots already >= this value are never boosted higher, though early-level rarity scaling and anti-duplicate rules still apply to non-guaranteed spots."
         },
         "overrideLootDistribution": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "When true in Custom mode, activates minCellsH, minCellsV, and *ItemCounts overrides for Jackets, Duffle Bags, and Dead Scavs (Filing Cabinets, Safes, and customContainerTargets are never grid-modified)."
         },
         "minCellsH": {
           "type": [
@@ -506,7 +484,8 @@
             "null"
           ],
           "minimum": 1,
-          "maximum": 14
+          "maximum": 14,
+          "description": "Minimum horizontal grid width (1-14 cells) when overrideLootDistribution is true. Only expands smaller containers; never shrinks them."
         },
         "minCellsV": {
           "type": [
@@ -514,13 +493,15 @@
             "null"
           ],
           "minimum": 1,
-          "maximum": 14
+          "maximum": 14,
+          "description": "Minimum vertical grid height (1-14 cells) when overrideLootDistribution is true. Only expands smaller containers; never shrinks them."
         },
         "jacketsItemCounts": {
           "type": [
             "array",
             "null"
           ],
+          "description": "Optional custom item-roll count distribution for Jackets when overrideLootDistribution is true (null keeps vanilla roll counts).",
           "items": {
             "$ref": "#/$defs/itemCountEntry"
           }
@@ -530,6 +511,7 @@
             "array",
             "null"
           ],
+          "description": "Optional custom item-roll count distribution for Duffle Bags when overrideLootDistribution is true (null keeps vanilla roll counts).",
           "items": {
             "$ref": "#/$defs/itemCountEntry"
           }
@@ -539,6 +521,7 @@
             "array",
             "null"
           ],
+          "description": "Optional custom item-roll count distribution for Dead Scavs when overrideLootDistribution is true (null keeps vanilla roll counts).",
           "items": {
             "$ref": "#/$defs/itemCountEntry"
           }

@@ -93,7 +93,7 @@ public sealed class RealSptRaidEngineHarness
     {
         string root = System.IO.Path.GetFullPath(sptDataPath);
         JsonUtil jsonUtil = SptDatabaseLoader.CreateSptJsonUtil();
-        ICloner cloner = new SPTarkov.Server.Core.Utils.Cloners.FastCloner();
+        var cloner = new SPTarkov.Server.Core.Utils.Cloners.FastCloner();
 
         var items = jsonUtil.DeserializeFromFile<Dictionary<MongoId, TemplateItem>>(
             System.IO.Path.Combine(root, "database", "templates", "items.json"))!;
@@ -200,8 +200,8 @@ public sealed class RealSptRaidEngineHarness
         var rawConfig = new DynamicKeyLootConfig
         {
             ConfigVersion = BalanceConstants.CurrentConfigVersion,
-            Enabled = !string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase),
-            Preset = string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase) ? "Balanced" : presetName
+            Enabled = true,
+            Preset = presetName
         };
         configure?.Invoke(rawConfig);
         var configProvider = new ConfigProvider(ConfigLoader.Resolve(rawConfig), AppContext.BaseDirectory);
@@ -220,15 +220,15 @@ public sealed class RealSptRaidEngineHarness
             new ActiveQuestBoostFeature()
         ]);
 
-        var genFlea = (GenerateFleaPrices)RuntimeHelpers.GetUninitializedObject(typeof(GenerateFleaPrices));
-        genFlea.UseHandbookPrice = true;
+        var ragfairBlacklist = (RagfairBlacklist)RuntimeHelpers.GetUninitializedObject(typeof(RagfairBlacklist));
+        ragfairBlacklist.Custom = [];
         var dynRagfair = (Dynamic)RuntimeHelpers.GetUninitializedObject(typeof(Dynamic));
-        typeof(Dynamic).GetProperty("GenerateBaseFleaPrices")!.SetValue(dynRagfair, genFlea);
+        dynRagfair.Blacklist = ragfairBlacklist;
         var ragfairCfg = (RagfairConfig)RuntimeHelpers.GetUninitializedObject(typeof(RagfairConfig));
         typeof(RagfairConfig).GetProperty("Dynamic")!.SetValue(ragfairCfg, dynRagfair);
 
         var economyFeature = new EconomyFeature(
-            configProvider, keyCatalog, templateTable, new TradersTable(), traderCfg, ragfairCfg,
+            configProvider, keyCatalog, templateTable, traderCfg, ragfairCfg,
             TestLoggerProxy.Create<EconomyFeature>());
         var gridFeature = new ContainerGridFeature(configProvider, templateTable, TestLoggerProxy.Create<ContainerGridFeature>());
         var containerLootFeature = new ContainerLootFeature(
@@ -240,7 +240,7 @@ public sealed class RealSptRaidEngineHarness
         var earlyPlugin = new DynamicKeyLootEarlyPlugin(
             configProvider, keyCatalog, [economyFeature, gridFeature], TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
         var latePlugin = new DynamicKeyLootLatePlugin(
-            configProvider, keyCatalog, locationTable, economyFeature, gridFeature, [containerLootFeature, looseLootFeature],
+            configProvider, keyCatalog, locationTable, [gridFeature, economyFeature], [containerLootFeature, looseLootFeature],
             TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
 
         await earlyPlugin.OnLoadAsync(CancellationToken.None);
@@ -305,9 +305,10 @@ public sealed class RealSptRaidEngineHarness
             .Select(static f => (ContainerId: f.ContainerId!, f.ItemTpl))
             .ToHashSet();
 
-        var cappedKeyIds = KeyCatalog.Keys
-            .Where(static k => k.CappedLooseSpawnMaps.Count > 0)
-            .Select(static k => k.Id)
+        var cappedKeyIds = (_locationConfig.LootMaxSpawnLimits ?? [])
+            .SelectMany(static kv => kv.Value ?? [])
+            .Where(kv => kv.Value == BalanceConstants.SingleCopyWorldSpawnCap && KeyCatalog.ById.ContainsKey(kv.Key))
+            .Select(static kv => kv.Key)
             .ToHashSet();
 
         int totalLooseCatalogKeys = 0;
@@ -425,7 +426,9 @@ public sealed class RealSptRaidEngineHarness
         }
     }
 
+#pragma warning disable CA1852 // DispatchProxy.Create<T, TProxy> requires an unsealed proxy base class at runtime.
     private class ValueSafeNoOpProxy : DispatchProxy
+#pragma warning restore CA1852
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {

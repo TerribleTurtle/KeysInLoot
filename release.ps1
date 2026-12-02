@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 param(
     [switch]$Overwrite,
     [switch]$PackageOnly,
@@ -103,6 +104,86 @@ if ($normalizedTag -ne $version) {
     throw "Release tag '$releaseTag' does not match project <Version> '$version'."
 }
 
+Write-Host "Verifying CHANGELOG.md contains release notes for [$version]..."
+if (-not (Test-Path -LiteralPath $changelogPath)) {
+    throw "Required CHANGELOG.md not found at '$changelogPath'."
+}
+$changelogLines = Get-Content -LiteralPath $changelogPath -Encoding UTF8
+$inVersion = $false
+$changelogNotes = @()
+foreach ($line in $changelogLines) {
+    if ($line -match "^## \[([^\]]+)\]") {
+        $matchedVersion = $matches[1].Trim()
+        if ($matchedVersion -eq $version) {
+            $inVersion = $true
+            continue
+        } elseif ($inVersion) {
+            break
+        }
+    }
+    if ($inVersion) {
+        $changelogNotes += $line
+    }
+}
+$firstNoteIdx = 0
+while ($firstNoteIdx -lt $changelogNotes.Count -and [string]::IsNullOrWhiteSpace($changelogNotes[$firstNoteIdx])) { $firstNoteIdx++ }
+$lastNoteIdx = $changelogNotes.Count - 1
+while ($lastNoteIdx -ge $firstNoteIdx -and [string]::IsNullOrWhiteSpace($changelogNotes[$lastNoteIdx])) { $lastNoteIdx-- }
+$changelogNotes = if ($firstNoteIdx -le $lastNoteIdx) { $changelogNotes[$firstNoteIdx..$lastNoteIdx] } else { @() }
+if ($changelogNotes.Count -eq 0) {
+    throw "CHANGELOG.md does not contain non-empty release notes under heading '## [$version]'."
+}
+
+if (-not $PackageOnly) {
+    Write-Host "Verifying clean git working tree and pushed HEAD against origin/main or tag '$releaseTag'..."
+    $dirtyStatus = @(& git @("-C", $repoRoot, "status", "--porcelain"))
+    if ($LASTEXITCODE -ne 0) {
+        throw "git status failed with exit code $LASTEXITCODE"
+    }
+    if ($dirtyStatus.Count -gt 0) {
+        $preview = ($dirtyStatus | Select-Object -First 10) -join "; "
+        throw "Refusing to publish GitHub Release from a dirty working tree: $preview"
+    }
+
+    $localHead = (& git @("-C", $repoRoot, "rev-parse", "HEAD")).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($localHead)) {
+        throw "Failed to resolve local HEAD commit SHA."
+    }
+
+    & git @("-C", $repoRoot, "fetch", "origin", "main", "--quiet")
+    if ($LASTEXITCODE -ne 0) {
+        throw "git fetch origin main failed with exit code $LASTEXITCODE"
+    }
+    $originMain = (& git @("-C", $repoRoot, "rev-parse", "FETCH_HEAD")).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($originMain)) {
+        throw "Failed to resolve fetched origin/main commit SHA."
+    }
+
+    $headMatchesRemote = ($localHead -eq $originMain)
+    if (-not $headMatchesRemote) {
+        $prevFetchEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & git @("-C", $repoRoot, "fetch", "origin", "refs/tags/$releaseTag", "--quiet") *> $null
+            $tagFetchExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevFetchEap
+        }
+
+        if ($tagFetchExit -eq 0) {
+            $originTagCommit = (& git @("-C", $repoRoot, "rev-parse", "FETCH_HEAD^{commit}")).Trim()
+            if ($LASTEXITCODE -eq 0 -and $originTagCommit -eq $localHead) {
+                Write-Host "Verified local HEAD ($localHead) matches pushed remote tag 'refs/tags/$releaseTag'."
+                $headMatchesRemote = $true
+            }
+        }
+    }
+
+    if (-not $headMatchesRemote) {
+        throw "Refusing to publish GitHub Release: local HEAD ($localHead) does not match origin/main ($originMain) or pushed remote tag 'refs/tags/$releaseTag'. Push main or the release tag first."
+    }
+}
+
 Write-Host "Running test suite in Release mode..."
 & dotnet @("test", $testCsprojPath, "-c", "Release")
 if ($LASTEXITCODE -ne 0) {
@@ -177,17 +258,25 @@ if (Test-Path -LiteralPath $zipPath) {
 
 Write-Host "Creating deterministic POSIX zip archive at $zipPath..."
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$deterministicZipEpoch = [System.DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [System.TimeSpan]::Zero)
 $zipStream = [System.IO.File]::Open($zipPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
 try {
     $archive = [System.IO.Compression.ZipArchive]::new($zipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false)
     try {
         foreach ($pair in $entryPairs) {
-            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive,
-                $pair.FullName,
-                $pair.EntryName,
-                [System.IO.Compression.CompressionLevel]::Optimal
-            )
+            $entry = $archive.CreateEntry($pair.EntryName, [System.IO.Compression.CompressionLevel]::Optimal)
+            $entry.LastWriteTime = $deterministicZipEpoch
+            $srcStream = [System.IO.File]::OpenRead($pair.FullName)
+            try {
+                $dstStream = $entry.Open()
+                try {
+                    $srcStream.CopyTo($dstStream)
+                } finally {
+                    $dstStream.Dispose()
+                }
+            } finally {
+                $srcStream.Dispose()
+            }
         }
     } finally {
         $archive.Dispose()
@@ -217,106 +306,29 @@ if ($PackageOnly) {
     exit 0
 }
 
-Write-Host "Verifying clean git working tree and pushed HEAD against origin/main or tag '$releaseTag'..."
-$dirtyStatus = @(& git @("-C", $repoRoot, "status", "--porcelain"))
-if ($LASTEXITCODE -ne 0) {
-    throw "git status failed with exit code $LASTEXITCODE"
-}
-if ($dirtyStatus.Count -gt 0) {
-    $preview = ($dirtyStatus | Select-Object -First 10) -join "; "
-    throw "Refusing to publish GitHub Release from a dirty working tree: $preview"
-}
-
-$localHead = (& git @("-C", $repoRoot, "rev-parse", "HEAD")).Trim()
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($localHead)) {
-    throw "Failed to resolve local HEAD commit SHA."
-}
-
-& git @("-C", $repoRoot, "fetch", "origin", "main", "--quiet")
-if ($LASTEXITCODE -ne 0) {
-    throw "git fetch origin main failed with exit code $LASTEXITCODE"
-}
-$originMain = (& git @("-C", $repoRoot, "rev-parse", "FETCH_HEAD")).Trim()
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($originMain)) {
-    throw "Failed to resolve fetched origin/main commit SHA."
-}
-
-$headMatchesRemote = ($localHead -eq $originMain)
-if (-not $headMatchesRemote) {
-    $prevFetchEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        & git @("-C", $repoRoot, "fetch", "origin", "refs/tags/$releaseTag", "--quiet") *> $null
-        $tagFetchExit = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $prevFetchEap
-    }
-
-    if ($tagFetchExit -eq 0) {
-        $originTagCommit = (& git @("-C", $repoRoot, "rev-parse", "FETCH_HEAD^{commit}")).Trim()
-        if ($LASTEXITCODE -eq 0 -and $originTagCommit -eq $localHead) {
-            Write-Host "Verified local HEAD ($localHead) matches pushed remote tag 'refs/tags/$releaseTag'."
-            $headMatchesRemote = $true
-        }
-    }
-}
-
-if (-not $headMatchesRemote) {
-    throw "Refusing to publish GitHub Release: local HEAD ($localHead) does not match origin/main ($originMain) or pushed remote tag 'refs/tags/$releaseTag'. Push main or the release tag first."
-}
-
 $tempDir = if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
 $notesFile = [System.IO.Path]::Combine($tempDir, "DynamicKeyLoot_release_notes_${version}_$([Guid]::NewGuid().ToString('N')).md")
-$hasCustomNotes = $false
 
 try {
-    Write-Host "Extracting release notes from CHANGELOG.md..."
-    if (Test-Path -LiteralPath $changelogPath) {
-        $lines = Get-Content -LiteralPath $changelogPath -Encoding UTF8
-        $inVersion = $false
-        $notes = @()
-        foreach ($line in $lines) {
-            if ($line -match "^## \[([^\]]+)\]") {
-                $matchedVersion = $matches[1].Trim()
-                if ($matchedVersion -eq $version) {
-                    $inVersion = $true
-                    continue
-                } elseif ($inVersion) {
-                    break
-                }
-            }
-            if ($inVersion) {
-                $notes += $line
-            }
-        }
-
-        $first = 0
-        while ($first -lt $notes.Count -and [string]::IsNullOrWhiteSpace($notes[$first])) { $first++ }
-
-        $last = $notes.Count - 1
-        while ($last -ge $first -and [string]::IsNullOrWhiteSpace($notes[$last])) { $last-- }
-
-        if ($first -le $last) {
-            $notes = $notes[$first..$last]
-        } else {
-            $notes = @()
-        }
-
-        if ($notes.Count -gt 0) {
-            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-            [System.IO.File]::WriteAllLines($notesFile, [string[]]$notes, $utf8NoBom)
-            $hasCustomNotes = $true
-        }
-    }
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllLines($notesFile, [string[]]$changelogNotes, $utf8NoBom)
 
     Write-Host "Checking GitHub Releases for tag '$releaseTag'..."
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & gh @("release", "view", $releaseTag) *> $null
-        $releaseExists = ($LASTEXITCODE -eq 0)
+        $ghViewOutput = (& gh @("release", "view", $releaseTag) 2>&1 | Out-String)
+        $ghViewExit = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prevEap
+    }
+
+    if ($ghViewExit -eq 0) {
+        $releaseExists = $true
+    } elseif ($ghViewOutput -match "(?i)release not found") {
+        $releaseExists = $false
+    } else {
+        throw "gh release view '$releaseTag' failed (exit $ghViewExit): $($ghViewOutput.Trim())"
     }
 
     if ($releaseExists) {
@@ -335,12 +347,10 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "gh release upload failed with exit code $LASTEXITCODE"
         }
-        if ($hasCustomNotes) {
-            Write-Host "Updating release notes for '$releaseTag'..."
-            & gh @("release", "edit", $releaseTag, "--notes-file", $notesFile)
-            if ($LASTEXITCODE -ne 0) {
-                throw "gh release edit failed with exit code $LASTEXITCODE"
-            }
+        Write-Host "Updating release notes for '$releaseTag'..."
+        & gh @("release", "edit", $releaseTag, "--notes-file", $notesFile)
+        if ($LASTEXITCODE -ne 0) {
+            throw "gh release edit failed with exit code $LASTEXITCODE"
         }
         if ($env:GITHUB_ACTIONS -ne "true") {
             Write-Host "Triggering VirusTotal Release Scan workflow for overwritten release '$releaseTag'..."
@@ -358,13 +368,7 @@ try {
         }
     } else {
         Write-Host "Creating new GitHub Release '$releaseTag'..."
-        $ghCreateArgs = @("release", "create", $releaseTag, $zipPath, "--title", $releaseTag)
-        if ($hasCustomNotes) {
-            $ghCreateArgs += @("--notes-file", $notesFile)
-        } else {
-            $ghCreateArgs += @("--generate-notes")
-        }
-        & gh @ghCreateArgs
+        & gh @("release", "create", $releaseTag, $zipPath, "--title", $releaseTag, "--notes-file", $notesFile)
         if ($LASTEXITCODE -ne 0) {
             throw "gh release create failed with exit code $LASTEXITCODE"
         }

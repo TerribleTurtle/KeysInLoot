@@ -19,7 +19,7 @@ namespace DynamicKeyLoot.Features;
 /// </para>
 /// </summary>
 [Injectable(InjectionType.Singleton)]
-public sealed class ContainerGridFeature : IStartupFeature
+public sealed class ContainerGridFeature : IStartupFeature, IPostLoadFeature, IContainerGridProvider
 {
     private sealed record GridAreaSnapshot(
         FrozenDictionary<MongoId, int> VanillaAreas,
@@ -37,6 +37,9 @@ public sealed class ContainerGridFeature : IStartupFeature
     private GridAreaSnapshot _snapshot = EmptySnapshot;
 
     public int Order => BalanceConstants.ContainerGridFeatureOrder;
+    public int PostLoadOrder => BalanceConstants.ContainerGridPostLoadOrder;
+
+    public void OnPostLoad() => RefreshPostLoad();
 
     public ContainerGridFeature(
         IConfigProvider configProvider,
@@ -75,14 +78,14 @@ public sealed class ContainerGridFeature : IStartupFeature
             int oldCap = ReadEffectiveMaxCount(gridProps, oldH, oldV);
             vanillaAreas[cid] = oldArea;
 
-            if (!settings.Enabled || !settings.OverrideLootDistribution || !IsResizableFamily(family))
+            if (!settings.Enabled || !settings.Distribution.OverrideLootDistribution || !IsResizableFamily(family))
             {
                 postAreas[cid] = oldArea;
                 continue;
             }
 
-            int targetMinH = Math.Clamp(settings.MinCellsH, BalanceConstants.MinContainerGridCells, BalanceConstants.MaxContainerGridCells);
-            int targetMinV = Math.Clamp(settings.MinCellsV, BalanceConstants.MinContainerGridCells, BalanceConstants.MaxContainerGridCells);
+            int targetMinH = Math.Clamp(settings.Distribution.MinCellsH, BalanceConstants.MinContainerGridCells, BalanceConstants.MaxContainerGridCells);
+            int targetMinV = Math.Clamp(settings.Distribution.MinCellsV, BalanceConstants.MinContainerGridCells, BalanceConstants.MaxContainerGridCells);
             int newH = Math.Max(oldH, targetMinH);
             int newV = Math.Max(oldV, targetMinV);
             bool gridExpanded = newH > oldH || newV > oldV;
@@ -130,7 +133,7 @@ public sealed class ContainerGridFeature : IStartupFeature
 
         if (settings.DebugLogs)
         {
-            _logger.Info($"[DynamicKeyLoot] Snapshot container grid areas for {postAreas.Count} container templates (overrideLootDistribution: {settings.OverrideLootDistribution}).");
+            _logger.Info($"[DynamicKeyLoot] Snapshot container grid areas for {postAreas.Count} container templates (overrideLootDistribution: {settings.Distribution.OverrideLootDistribution}).");
         }
     }
 
@@ -265,9 +268,9 @@ public sealed class ContainerGridFeature : IStartupFeature
     {
         IReadOnlyList<ItemCountWeight>? dist = family switch
         {
-            ContainerFamily.Jacket => settings.JacketsItemCounts,
-            ContainerFamily.DuffleBag => settings.DuffleBagsItemCounts,
-            ContainerFamily.DeadScav => settings.DeadScavsItemCounts,
+            ContainerFamily.Jacket => settings.Distribution.JacketsItemCounts,
+            ContainerFamily.DuffleBag => settings.Distribution.DuffleBagsItemCounts,
+            ContainerFamily.DeadScav => settings.Distribution.DeadScavsItemCounts,
             _ => null
         };
 

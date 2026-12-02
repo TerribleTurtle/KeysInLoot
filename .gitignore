@@ -5,10 +5,6 @@ dist/
 TestResults/
 *.zip
 
-# Mod runtime backup artifacts
-config.backup.jsonc
-config.v*.backup.jsonc
-
 # IDE & user-specific files
 .vs/
 .vscode/

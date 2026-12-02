@@ -18,7 +18,6 @@ using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Servers;
 using SPTarkov.Server.Core.Services.Items;
 using SPTarkov.Server.Core.Services.Profile;
-using SPTarkov.Server.Core.Services.Ragfair;
 using SPTarkov.Server.Core.Services.Server;
 using SPTarkov.Server.Core.Utils;
 
@@ -49,6 +48,7 @@ public sealed class CoreAndConfigTests
         Assert.Equal(3, asmVer!.Major);
         Assert.Equal(0, asmVer.Minor);
         Assert.Equal(0, asmVer.Build);
+        Assert.Equal(BalanceConstants.ModVersion, $"{asmVer.Major}.{asmVer.Minor}.{asmVer.Build}");
     }
 
     [Fact]
@@ -59,15 +59,14 @@ public sealed class CoreAndConfigTests
         Assert.Equal(OnLoadOrder.HandbookCallbacks - 100, earlyAttr!.TypePriority);
         Assert.Equal(499900, earlyAttr.TypePriority);
 
-        var postRagfairAttr = typeof(DynamicKeyLootPostRagfairPlugin).GetCustomAttribute<Injectable>();
-        Assert.NotNull(postRagfairAttr);
-        Assert.Equal(OnLoadOrder.RagfairCallbacks + 100, postRagfairAttr!.TypePriority);
-        Assert.Equal(900_100, postRagfairAttr.TypePriority);
-
         var lateAttr = typeof(DynamicKeyLootLatePlugin).GetCustomAttribute<Injectable>();
         Assert.NotNull(lateAttr);
         Assert.Equal(OnLoadOrder.PostLoad, lateAttr!.TypePriority);
         Assert.Equal(1_000_000, lateAttr.TypePriority);
+
+        Assert.Null(typeof(ModMetadata).Assembly.GetType("DynamicKeyLoot.DynamicKeyLootPostRagfairPlugin"));
+        Assert.Null(typeof(ModMetadata).Assembly.GetType("DynamicKeyLoot.Features.IPostRagfairFeature"));
+        Assert.Null(typeof(ModMetadata).Assembly.GetType("DynamicKeyLoot.Features.RagfairOfferReconciler"));
 
         var routerAttr = typeof(SessionRouteTracker).GetCustomAttribute<Injectable>();
         Assert.NotNull(routerAttr);
@@ -108,7 +107,7 @@ public sealed class CoreAndConfigTests
             }
         }
 
-        foreach (Type pluginType in new[] { typeof(DynamicKeyLootEarlyPlugin), typeof(DynamicKeyLootPostRagfairPlugin), typeof(DynamicKeyLootLatePlugin) })
+        foreach (Type pluginType in new[] { typeof(DynamicKeyLootEarlyPlugin), typeof(DynamicKeyLootLatePlugin) })
         {
             foreach (ParameterInfo p in pluginType.GetConstructors().Single().GetParameters())
             {
@@ -116,13 +115,21 @@ public sealed class CoreAndConfigTests
             }
         }
 
-        // EconomyFeature must expose a single public DI ctor requiring RagfairOfferService (no optional default)
-        // and must not retain the dead ScalePriceDictionary helper.
+        // EconomyFeature must expose a single public DI ctor without unused RagfairOfferService or TradersTable dependencies
         ConstructorInfo econPublicCtor = Assert.Single(typeof(EconomyFeature).GetConstructors());
-        ParameterInfo ragfairParam = Assert.Single(
-            econPublicCtor.GetParameters(),
-            p => p.ParameterType == typeof(RagfairOfferService));
-        Assert.False(ragfairParam.HasDefaultValue, "EconomyFeature public DI ctor must require RagfairOfferService without an optional default.");
+        Type[] econParamTypes = econPublicCtor.GetParameters().Select(static p => p.ParameterType).ToArray();
+        Assert.Equal(
+            [
+                typeof(IConfigProvider),
+                typeof(IKeyCatalog),
+                typeof(TemplateTable),
+                typeof(TraderConfig),
+                typeof(RagfairConfig),
+                typeof(ISptLogger<EconomyFeature>)
+            ],
+            econParamTypes);
+        Assert.DoesNotContain(econPublicCtor.GetParameters(), static p => p.HasDefaultValue);
+        Assert.DoesNotContain(econParamTypes, static t => t == typeof(TradersTable));
         Assert.Null(typeof(EconomyFeature).GetMethod("ScalePriceDictionary", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
 
         // ContainerLootFeature must expose a single public DI ctor requiring SeasonalEventService (no optional default)
@@ -144,49 +151,24 @@ public sealed class CoreAndConfigTests
     {
         var snapshot = SptDatabaseLoader.LoadGoldenFixture();
         var env = snapshot.CreateFreshEnvironment();
-        var services = new ServiceCollection();
 
-        // Register required SPT host dependencies
-        services.AddSingleton(env.TemplateTable);
-        services.AddSingleton(env.LocationTable);
-        services.AddSingleton(env.TradersTable);
-        services.AddSingleton(env.ItemConfig);
-        services.AddSingleton(env.TraderConfig);
-        services.AddSingleton(env.LocationConfig);
-        services.AddSingleton(env.RagfairConfig);
-        services.AddSingleton(new ItemFilterService(env.ItemConfig));
-        services.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
-        services.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
-        services.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
-        services.AddSingleton((RagfairOfferService)RuntimeHelpers.GetUninitializedObject(typeof(RagfairOfferService)));
-        services.AddSingleton(ContainerLootSimulator.CreateTestSeasonalEventService());
-        services.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
-        services.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
-        services.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
-        services.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());
-        services.AddSingleton(TestLoggerProxy.Create<EconomyFeature>());
-        services.AddSingleton(TestLoggerProxy.Create<ContainerGridFeature>());
-        services.AddSingleton(TestLoggerProxy.Create<ContainerLootFeature>());
-        services.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
-        services.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
-        services.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>());
-        services.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
-
-        var diHandler = new DependencyInjectionHandler(services);
-        diHandler.AddInjectableTypesFromAssembly(typeof(ModMetadata).Assembly);
-        diHandler.InjectAll();
-
-        using ServiceProvider provider = services.BuildServiceProvider(validateScopes: true);
+        using ServiceProvider provider = BuildDiProvider(env, includeRagfairConfig: true, includeSeasonalEventService: true);
 
         // Verify interface/base registrations resolve to the exact same singleton instances as concrete injections
         Assert.Same(provider.GetRequiredService<ConfigProvider>(), provider.GetRequiredService<IConfigProvider>());
         Assert.Same(provider.GetRequiredService<KeyCatalog>(), provider.GetRequiredService<IKeyCatalog>());
         Assert.Same(provider.GetRequiredService<RaidSnapshotProvider>(), provider.GetRequiredService<IRaidSnapshotProvider>());
+        Assert.Same(provider.GetRequiredService<ContainerGridFeature>(), provider.GetRequiredService<IContainerGridProvider>());
 
         var startupFeatures = provider.GetRequiredService<IEnumerable<IStartupFeature>>().ToArray();
         Assert.Equal(2, startupFeatures.Length);
         Assert.Same(provider.GetRequiredService<EconomyFeature>(), startupFeatures.OfType<EconomyFeature>().Single());
         Assert.Same(provider.GetRequiredService<ContainerGridFeature>(), startupFeatures.OfType<ContainerGridFeature>().Single());
+
+        var postLoadFeatures = provider.GetRequiredService<IEnumerable<IPostLoadFeature>>().ToArray();
+        Assert.Equal(2, postLoadFeatures.Length);
+        Assert.Same(provider.GetRequiredService<EconomyFeature>(), postLoadFeatures.OfType<EconomyFeature>().Single());
+        Assert.Same(provider.GetRequiredService<ContainerGridFeature>(), postLoadFeatures.OfType<ContainerGridFeature>().Single());
 
         var locationFeatures = provider.GetRequiredService<IEnumerable<ILocationFeature>>().ToArray();
         Assert.Equal(2, locationFeatures.Length);
@@ -200,75 +182,62 @@ public sealed class CoreAndConfigTests
         Assert.NotEmpty(staticRouters);
         Assert.Same(provider.GetRequiredService<SessionRouteTracker>(), staticRouters.OfType<SessionRouteTracker>().Single());
 
-        // Verify all three lifecycle entrypoints activate cleanly from the real DI container
+        // Verify both lifecycle entrypoints activate cleanly from the real DI container without RagfairOfferService or TradersTable
         var onLoads = provider.GetRequiredService<IEnumerable<IOnLoad>>().ToArray();
+        Assert.Equal(2, onLoads.Length);
         Assert.Contains(onLoads, x => x is DynamicKeyLootEarlyPlugin);
-        Assert.Contains(onLoads, x => x is DynamicKeyLootPostRagfairPlugin);
         Assert.Contains(onLoads, x => x is DynamicKeyLootLatePlugin);
 
-        // Verify missing RagfairOfferService fails DI activation instead of silently defaulting to null
-        var missingRagfairServices = new ServiceCollection();
-        missingRagfairServices.AddSingleton(env.TemplateTable);
-        missingRagfairServices.AddSingleton(env.LocationTable);
-        missingRagfairServices.AddSingleton(env.TradersTable);
-        missingRagfairServices.AddSingleton(env.ItemConfig);
-        missingRagfairServices.AddSingleton(env.TraderConfig);
-        missingRagfairServices.AddSingleton(env.LocationConfig);
-        missingRagfairServices.AddSingleton(env.RagfairConfig);
-        missingRagfairServices.AddSingleton(new ItemFilterService(env.ItemConfig));
-        missingRagfairServices.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
-        missingRagfairServices.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
-        missingRagfairServices.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
-        missingRagfairServices.AddSingleton(ContainerLootSimulator.CreateTestSeasonalEventService());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<EconomyFeature>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<ContainerGridFeature>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<ContainerLootFeature>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>());
-        missingRagfairServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
-
-        var missingDiHandler = new DependencyInjectionHandler(missingRagfairServices);
-        missingDiHandler.AddInjectableTypesFromAssembly(typeof(ModMetadata).Assembly);
-        missingDiHandler.InjectAll();
-        using ServiceProvider missingProvider = missingRagfairServices.BuildServiceProvider(validateScopes: true);
-        Assert.Throws<InvalidOperationException>(() => missingProvider.GetRequiredService<EconomyFeature>());
+        // Verify missing RagfairConfig fails DI activation of EconomyFeature instead of silently defaulting to null
+        using ServiceProvider missingRagfairProvider = BuildDiProvider(env, includeRagfairConfig: false, includeSeasonalEventService: true);
+        Assert.Throws<InvalidOperationException>(() => missingRagfairProvider.GetRequiredService<EconomyFeature>());
 
         // Verify missing SeasonalEventService fails DI activation of ContainerLootFeature instead of silently defaulting to null
-        var missingSeasonalServices = new ServiceCollection();
-        missingSeasonalServices.AddSingleton(env.TemplateTable);
-        missingSeasonalServices.AddSingleton(env.LocationTable);
-        missingSeasonalServices.AddSingleton(env.TradersTable);
-        missingSeasonalServices.AddSingleton(env.ItemConfig);
-        missingSeasonalServices.AddSingleton(env.TraderConfig);
-        missingSeasonalServices.AddSingleton(env.LocationConfig);
-        missingSeasonalServices.AddSingleton(env.RagfairConfig);
-        missingSeasonalServices.AddSingleton(new ItemFilterService(env.ItemConfig));
-        missingSeasonalServices.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
-        missingSeasonalServices.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
-        missingSeasonalServices.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
-        missingSeasonalServices.AddSingleton((RagfairOfferService)RuntimeHelpers.GetUninitializedObject(typeof(RagfairOfferService)));
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<EconomyFeature>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<ContainerGridFeature>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<ContainerLootFeature>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootPostRagfairPlugin>());
-        missingSeasonalServices.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
-
-        var missingSeasonalDiHandler = new DependencyInjectionHandler(missingSeasonalServices);
-        missingSeasonalDiHandler.AddInjectableTypesFromAssembly(typeof(ModMetadata).Assembly);
-        missingSeasonalDiHandler.InjectAll();
-        using ServiceProvider missingSeasonalProvider = missingSeasonalServices.BuildServiceProvider(validateScopes: true);
+        using ServiceProvider missingSeasonalProvider = BuildDiProvider(env, includeRagfairConfig: true, includeSeasonalEventService: false);
         Assert.Throws<InvalidOperationException>(() => missingSeasonalProvider.GetRequiredService<ContainerLootFeature>());
+    }
+
+    private static ServiceProvider BuildDiProvider(
+        InMemorySptEnvironment env,
+        bool includeRagfairConfig,
+        bool includeSeasonalEventService)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(env.TemplateTable);
+        services.AddSingleton(env.LocationTable);
+        services.AddSingleton(env.ItemConfig);
+        services.AddSingleton(env.TraderConfig);
+        services.AddSingleton(env.LocationConfig);
+        if (includeRagfairConfig)
+        {
+            services.AddSingleton(env.RagfairConfig);
+        }
+
+        services.AddSingleton(new ItemFilterService(env.ItemConfig));
+        services.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
+        services.AddSingleton((SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
+        services.AddSingleton((ProfileActivityService)RuntimeHelpers.GetUninitializedObject(typeof(ProfileActivityService)));
+
+        if (includeSeasonalEventService)
+        {
+            services.AddSingleton(ContainerLootSimulator.CreateTestSeasonalEventService());
+        }
+
+        services.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
+        services.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
+        services.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
+        services.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());
+        services.AddSingleton(TestLoggerProxy.Create<EconomyFeature>());
+        services.AddSingleton(TestLoggerProxy.Create<ContainerGridFeature>());
+        services.AddSingleton(TestLoggerProxy.Create<ContainerLootFeature>());
+        services.AddSingleton(TestLoggerProxy.Create<LooseLootFeature>());
+        services.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootEarlyPlugin>());
+        services.AddSingleton(TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
+
+        var diHandler = new DependencyInjectionHandler(services);
+        diHandler.AddInjectableTypesFromAssembly(typeof(ModMetadata).Assembly);
+        diHandler.InjectAll();
+        return services.BuildServiceProvider(validateScopes: true);
     }
 
     [Fact]
@@ -287,7 +256,7 @@ public sealed class CoreAndConfigTests
     }
 
     [Fact]
-    public void ConfigLoader_ShouldCreateNonClobberingVersionedBackups_AndWarnOnUnknownKeys()
+    public void ConfigLoader_Load_ShouldWriteDefaultOnlyWhenMissing_LeaveInvalidOrWrongVersionFilesUntouched_AndWarnOnUnknownKeys()
     {
         string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_cfg_test_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -296,30 +265,38 @@ public sealed class CoreAndConfigTests
             string configPath = System.IO.Path.Combine(tempDir, "config.jsonc");
 
             // 1. Missing config -> writes embedded v4 Balanced default
-            ResolvedSettings freshResolved = ConfigLoader.LoadOrMigrate(tempDir);
+            ResolvedSettings freshResolved = ConfigLoader.Load(tempDir);
             Assert.True(File.Exists(configPath));
             Assert.Equal(PresetName.Balanced, freshResolved.Preset);
             Assert.True(freshResolved.Enabled);
-            Assert.False(freshResolved.BanKeysFromFence);
+            Assert.False(freshResolved.Economy.BanKeysFromFlea);
+            Assert.False(freshResolved.Economy.BanKeysFromFence);
 
-            // 2. Legacy v3 config -> creates config.v3.backup.jsonc and writes fresh v4
-            string legacyV3 = "{ \"configVersion\": 3, \"preset\": \"Casual\", \"reduceCommonKeys\": true }";
-            File.WriteAllText(configPath, legacyV3, Encoding.UTF8);
-            ResolvedSettings migrated1 = ConfigLoader.LoadOrMigrate(tempDir);
-            Assert.Equal(PresetName.Balanced, migrated1.Preset);
-            string firstBackup = System.IO.Path.Combine(tempDir, "config.v3.backup.jsonc");
-            Assert.True(File.Exists(firstBackup));
-            Assert.Equal(legacyV3, File.ReadAllText(firstBackup, Encoding.UTF8));
+            // 1b. Explicit JSONC true round-trip binding for banKeysFromFlea & banKeysFromFence
+            File.WriteAllText(
+                configPath,
+                """{ "configVersion": 4, "enabled": true, "preset": "Balanced", "banKeysFromFlea": true, "banKeysFromFence": true }""",
+                Encoding.UTF8);
+            ResolvedSettings explicitBans = ConfigLoader.Load(tempDir);
+            Assert.True(explicitBans.Economy.BanKeysFromFlea);
+            Assert.True(explicitBans.Economy.BanKeysFromFence);
 
-            // 3. Second v3 migration -> preserves first backup and writes timestamped backup
-            string secondLegacyV3 = "{ \"configVersion\": 3, \"preset\": \"Hardcore\" }";
-            File.WriteAllText(configPath, secondLegacyV3, Encoding.UTF8);
-            _ = ConfigLoader.LoadOrMigrate(tempDir);
-            Assert.Equal(legacyV3, File.ReadAllText(firstBackup, Encoding.UTF8));
-            string[] allBackups = Directory.GetFiles(tempDir, "config.v3*.backup.jsonc");
-            Assert.Equal(2, allBackups.Length);
+            // 2. Non-v4 configVersion -> logs warning, returns Balanced defaults in memory, never rewrites disk or creates backup files
+            string nonV4Text = "{ \"configVersion\": 3, \"preset\": \"Casual\", \"reduceCommonKeys\": true }";
+            File.WriteAllText(configPath, nonV4Text, Encoding.UTF8);
+            var (nonV4Logger, nonV4Recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings nonV4Resolved = ConfigLoader.Load(tempDir, nonV4Logger);
+            Assert.Equal(PresetName.Balanced, nonV4Resolved.Preset);
+            Assert.True(nonV4Resolved.Enabled);
+            Assert.Equal(nonV4Text, File.ReadAllText(configPath, Encoding.UTF8));
+            Assert.Single(Directory.GetFiles(tempDir));
+            Assert.Contains(
+                nonV4Recorder.Entries,
+                e => e.Level == "Warning"
+                     && e.Message.Contains("configVersion", StringComparison.Ordinal)
+                     && e.Message.Contains("Delete or rename config.jsonc", StringComparison.Ordinal));
 
-            // 4. [JsonExtensionData] logs warnings for unknown root & custom keys
+            // 3. [JsonExtensionData] logs warnings for unknown root & custom keys
             string unknownKeyJson = """
             {
               "configVersion": 4,
@@ -333,7 +310,7 @@ public sealed class CoreAndConfigTests
             """;
             File.WriteAllText(configPath, unknownKeyJson, Encoding.UTF8);
             var (logger, recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
-            ConfigLoader.LoadOrMigrate(tempDir, logger);
+            ConfigLoader.Load(tempDir, logger);
 
             Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoRootOption", StringComparison.Ordinal));
             Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoCustomOption", StringComparison.Ordinal));
@@ -352,16 +329,16 @@ public sealed class CoreAndConfigTests
     {
         // Hardcore defaults enableOwnedKeyDampening to false, unless user explicitly sets ownedKeyMultiplier < 1.0
         var hardcoreDefault = ConfigLoader.Resolve(new DynamicKeyLootConfig { Preset = "Hardcore" });
-        Assert.False(hardcoreDefault.EnableOwnedKeyDampening);
-        Assert.Equal(1.0, hardcoreDefault.OwnedKeyMultiplier);
+        Assert.False(hardcoreDefault.SmartRules.EnableOwnedKeyDampening);
+        Assert.Equal(1.0, hardcoreDefault.SmartRules.OwnedKeyMultiplier);
 
         var hardcoreWithOverride = ConfigLoader.Resolve(new DynamicKeyLootConfig
         {
             Preset = "Hardcore",
             OwnedKeyMultiplier = 0.50
         });
-        Assert.True(hardcoreWithOverride.EnableOwnedKeyDampening);
-        Assert.Equal(0.50, hardcoreWithOverride.OwnedKeyMultiplier);
+        Assert.True(hardcoreWithOverride.SmartRules.EnableOwnedKeyDampening);
+        Assert.Equal(0.50, hardcoreWithOverride.SmartRules.OwnedKeyMultiplier);
 
         var sanitized = ConfigLoader.Resolve(new DynamicKeyLootConfig
         {
@@ -377,13 +354,13 @@ public sealed class CoreAndConfigTests
         });
         Assert.Equal(1.0, sanitized.SpawnWeightMultiplier);
         Assert.Equal(1.0, sanitized.MaxCombinedKeyMultiplier);
-        Assert.Equal(0.95, sanitized.MaxLooseKeyProbability);
-        Assert.Equal(1, sanitized.MinCellsH);
-        Assert.Equal(14, sanitized.MinCellsV);
+        Assert.Equal(0.95, sanitized.LooseLoot.MaxLooseKeyProbability);
+        Assert.Equal(1, sanitized.Distribution.MinCellsH);
+        Assert.Equal(14, sanitized.Distribution.MinCellsV);
     }
 
     [Fact]
-    public void ConfigSchema_TestJson_ShouldAcceptPartialCustomNullsAndDisabled_AndRejectUnknownFields()
+    public void ConfigSchema_TestJson_ShouldAcceptPartialCustomNullsAndEnabledFalse_AndRejectInvalidPresetsOrUnknownFields()
     {
         string schemaPath = System.IO.Path.Combine(AppContext.BaseDirectory, "schemas", "config.schema.json");
         Assert.True(File.Exists(schemaPath));
@@ -392,18 +369,23 @@ public sealed class CoreAndConfigTests
         [
             (
                 "PartialCustom",
-                """{"configVersion":4,"enabled":true,"preset":"Custom","custom":{"targetKeysPer100Containers":{"jacket":20.0},"levelCurve":{"fullLevel":18},"tierRatios":{"key":{"apex":0.1}}}}""",
+                """{"configVersion":4,"enabled":true,"preset":"Custom","banKeysFromFlea":true,"banKeysFromFence":false,"custom":{"targetKeysPer100Containers":{"jacket":20.0},"levelCurve":{"fullLevel":18},"tierRatios":{"key":{"apex":0.1}}}}""",
                 true
             ),
             (
                 "NullablesAndNestedNulls",
-                """{"configVersion":4,"enabled":true,"preset":"Custom","mapMultipliers":null,"containerMultipliers":null,"custom":{"fleaPriceMultiplier":null,"levelCurve":null,"targetKeysPer100Containers":{"jacket":null},"tierRatios":{"key":null,"safeKey":{"apex":null}},"customContainerTargets":null}}""",
+                """{"configVersion":4,"enabled":true,"preset":"Custom","mapMultipliers":null,"containerMultipliers":null,"custom":{"levelCurve":null,"targetKeysPer100Containers":{"jacket":null},"tierRatios":{"key":null,"safeKey":{"apex":null}},"customContainerTargets":null}}""",
                 true
             ),
             (
-                "DisabledWithNullCustom",
-                """{"configVersion":4,"enabled":true,"preset":"Disabled","mapMultipliers":null,"containerMultipliers":null,"custom":null}""",
+                "EnabledFalseWithNullCustom",
+                """{"configVersion":4,"enabled":false,"preset":"Balanced","mapMultipliers":null,"containerMultipliers":null,"custom":null}""",
                 true
+            ),
+            (
+                "RejectDisabledPresetName",
+                """{"configVersion":4,"enabled":true,"preset":"Disabled","mapMultipliers":null,"containerMultipliers":null,"custom":null}""",
+                false
             ),
             (
                 "RejectUnknownNestedTargetKey",
@@ -415,8 +397,71 @@ public sealed class CoreAndConfigTests
                 """{"configVersion":4,"enabled":true,"preset":"Ultra"}""",
                 false
             ),
+            (
+                "RejectRemovedRootPriceMultiplier",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","fleaPriceMultiplier":1.0}""",
+                false
+            ),
+            (
+                "RejectRemovedCustomPriceMultiplier",
+                """{"configVersion":4,"enabled":true,"preset":"Custom","custom":{"traderPriceMultiplier":1.0}}""",
+                false
+            ),
         ];
 
+        AssertSchemaCases(schemaPath, cases);
+    }
+
+    [Fact]
+    public void KeyCatalogSchema_TestJson_ShouldAcceptValidEntries_AndRejectDuplicatesOrInvalidEnums()
+    {
+        string schemaPath = System.IO.Path.Combine(AppContext.BaseDirectory, "schemas", "key_catalog.schema.json");
+        Assert.True(File.Exists(schemaPath));
+
+        (string Name, string Json, bool ExpectedValid)[] cases =
+        [
+            (
+                "ValidEntry",
+                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"Dorm room 314 marked key","kind":"key","rarity":"apex","isMapEntryKey":false,"exemptFromDampening":true,"homeMaps":["bigmap"],"questIds":["59674cd986f7744ab26e32f2"]}]}""",
+                true
+            ),
+            (
+                "RejectDuplicateHomeMaps",
+                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"DupHome","kind":"key","rarity":"rare","isMapEntryKey":false,"exemptFromDampening":false,"homeMaps":["bigmap","bigmap"],"questIds":[]}]}""",
+                false
+            ),
+            (
+                "RejectDuplicateQuestIds",
+                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"DupQuest","kind":"key","rarity":"rare","isMapEntryKey":false,"exemptFromDampening":false,"homeMaps":[],"questIds":["59674cd986f7744ab26e32f2","59674cd986f7744ab26e32f2"]}]}""",
+                false
+            ),
+            (
+                "RejectRemovedCappedLooseSpawnMaps",
+                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"RetiredCap","kind":"key","rarity":"rare","isMapEntryKey":false,"exemptFromDampening":false,"homeMaps":[],"questIds":[],"cappedLooseSpawnMaps":[]}]}""",
+                false
+            ),
+            (
+                "RejectInvalidRarity",
+                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"BadRarity","kind":"key","rarity":"legendary","isMapEntryKey":false,"exemptFromDampening":false,"homeMaps":[],"questIds":[]}]}""",
+                false
+            ),
+            (
+                "RejectInvalidMongoId",
+                """{"schemaVersion":1,"keys":[{"id":"not-a-mongo-id","name":"BadId","kind":"key","rarity":"common","isMapEntryKey":false,"exemptFromDampening":false,"homeMaps":[],"questIds":[]}]}""",
+                false
+            ),
+            (
+                "RejectUnknownField",
+                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"ExtraField","kind":"key","rarity":"common","isMapEntryKey":false,"exemptFromDampening":false,"homeMaps":[],"questIds":[],"extra":true}]}""",
+                false
+            ),
+        ];
+
+        AssertSchemaCases(schemaPath, cases);
+    }
+
+    private static void AssertSchemaCases(string schemaPath, (string Name, string Json, bool ExpectedValid)[] cases)
+    {
         string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_schema_test_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try
@@ -468,7 +513,7 @@ public sealed class CoreAndConfigTests
             foreach (var (name, _, expected) in caseFiles)
             {
                 Assert.True(results.ContainsKey(name), $"Missing Test-Json output for '{name}'. Output:\n{stdout}");
-                Assert.Equal(expected, results[name]);
+                Assert.True(expected == results[name], $"Schema case '{name}' expected valid={expected}, got {results[name]}.");
             }
         }
         finally
@@ -481,7 +526,7 @@ public sealed class CoreAndConfigTests
     }
 
     [Fact]
-    public void ConfigLoader_ShouldWarnOnNestedCustomTypos_AndCreateLegacyCorruptAndInvalidBackups()
+    public void ConfigLoader_Load_ShouldWarnOnNestedCustomTypos_AndFallBackInMemoryWithoutTouchingCorruptOrInvalidFiles()
     {
         string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_nested_cfg_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -515,13 +560,13 @@ public sealed class CoreAndConfigTests
             """;
             File.WriteAllText(configPath, nestedTypoJson, Encoding.UTF8);
             var (logger, recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
-            ResolvedSettings resolved = ConfigLoader.LoadOrMigrate(tempDir, logger);
+            ResolvedSettings resolved = ConfigLoader.Load(tempDir, logger);
 
-            Assert.Equal(20, resolved.LevelCurve.FullLevel);
+            Assert.Equal(20, resolved.SmartRules.LevelCurve.FullLevel);
             Assert.Equal(18.0, resolved.TargetKeysPer100.Jacket);
-            Assert.NotNull(resolved.JacketsItemCounts);
-            Assert.Equal(2, resolved.JacketsItemCounts!.Count);
-            Assert.Equal(700f, resolved.JacketsItemCounts[0].RelativeProbability);
+            Assert.NotNull(resolved.Distribution.JacketsItemCounts);
+            Assert.Equal(2, resolved.Distribution.JacketsItemCounts!.Count);
+            Assert.Equal(700f, resolved.Distribution.JacketsItemCounts[0].RelativeProbability);
 
             Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoCurveField", StringComparison.Ordinal));
             Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("jackets", StringComparison.Ordinal));
@@ -531,23 +576,27 @@ public sealed class CoreAndConfigTests
             Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoSafeKeyRarity", StringComparison.Ordinal));
             Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoSafeKeycardRarity", StringComparison.Ordinal));
 
-            // 2. Missing configVersion -> config.vlegacy.backup.jsonc
-            File.WriteAllText(configPath, """{ "preset": "Casual" }""", Encoding.UTF8);
-            ResolvedSettings legacyResolved = ConfigLoader.LoadOrMigrate(tempDir);
-            Assert.Equal(PresetName.Balanced, legacyResolved.Preset);
-            Assert.True(File.Exists(System.IO.Path.Combine(tempDir, "config.vlegacy.backup.jsonc")));
+            // 2. Missing configVersion, malformed JSONC, literal null, and invalid field type all warn,
+            //    fall back to Balanced in memory, leave config.jsonc untouched, and create zero backup files.
+            string[] invalidFiles =
+            [
+                """{ "preset": "Casual" }""",
+                "{ not valid jsonc",
+                "null",
+                """{ "configVersion": 4, "enabled": "not-a-boolean" }"""
+            ];
 
-            // 3. Malformed JSONC -> config.corrupt.backup.jsonc
-            File.WriteAllText(configPath, "{ not valid jsonc", Encoding.UTF8);
-            ResolvedSettings corruptResolved = ConfigLoader.LoadOrMigrate(tempDir);
-            Assert.Equal(PresetName.Balanced, corruptResolved.Preset);
-            Assert.True(File.Exists(System.IO.Path.Combine(tempDir, "config.corrupt.backup.jsonc")));
-
-            // 4. Valid JSON with configVersion: 4 but wrong field type -> config.v4-invalid.backup.jsonc
-            File.WriteAllText(configPath, """{ "configVersion": 4, "enabled": "not-a-boolean" }""", Encoding.UTF8);
-            ResolvedSettings invalidResolved = ConfigLoader.LoadOrMigrate(tempDir);
-            Assert.Equal(PresetName.Balanced, invalidResolved.Preset);
-            Assert.True(File.Exists(System.IO.Path.Combine(tempDir, "config.v4-invalid.backup.jsonc")));
+            foreach (string rawInvalid in invalidFiles)
+            {
+                File.WriteAllText(configPath, rawInvalid, Encoding.UTF8);
+                var (badLogger, badRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+                ResolvedSettings fallbackResolved = ConfigLoader.Load(tempDir, badLogger);
+                Assert.Equal(PresetName.Balanced, fallbackResolved.Preset);
+                Assert.True(fallbackResolved.Enabled);
+                Assert.Equal(rawInvalid, File.ReadAllText(configPath, Encoding.UTF8));
+                Assert.Single(Directory.GetFiles(tempDir));
+                Assert.Contains(badRecorder.Entries, static e => e.Level == "Warning");
+            }
         }
         finally
         {
@@ -559,7 +608,7 @@ public sealed class CoreAndConfigTests
     }
 
     [Fact]
-    public void ConfigLoader_Resolve_ShouldCanonicalizeMapMultipliersAliases_AndOverrideBuiltInDefaults()
+    public void ConfigLoader_Resolve_ShouldCanonicalizeEftMapIdsToFriendlySlugs_WithoutSupportingLegacySlugAliases()
     {
         var resolved = ConfigLoader.Resolve(new DynamicKeyLootConfig
         {
@@ -595,7 +644,8 @@ public sealed class CoreAndConfigTests
         Assert.Equal(1.2, resolved.MapMultipliers["ground_zero_high"]);
         Assert.Equal(1.7, resolved.MapMultipliers["custom_mod_map"]);
 
-        var streetsLegacy = ConfigLoader.Resolve(new DynamicKeyLootConfig
+        // Unrecognized slug 'streets_of_tarkov' is NOT silently aliased to 'streets'
+        var unknownStreetsSlug = ConfigLoader.Resolve(new DynamicKeyLootConfig
         {
             Preset = "Balanced",
             MapMultipliers = new Dictionary<string, double>
@@ -603,9 +653,9 @@ public sealed class CoreAndConfigTests
                 ["streets_of_tarkov"] = 1.65
             }
         });
-        Assert.Equal(1.65, streetsLegacy.MapMultipliers["streets"]);
-        Assert.False(streetsLegacy.MapMultipliers.ContainsKey("streets_of_tarkov"));
-        Assert.Equal(1.65, ContainerLootFeature.ResolveMapMultiplier("tarkovstreets", streetsLegacy.MapMultipliers));
+        Assert.True(unknownStreetsSlug.MapMultipliers.ContainsKey("streets_of_tarkov"));
+        Assert.False(unknownStreetsSlug.MapMultipliers.ContainsKey("streets"));
+        Assert.Equal(1.0, ContainerLootFeature.ResolveMapMultiplier("tarkovstreets", unknownStreetsSlug.MapMultipliers));
     }
 
     [Fact]
@@ -658,8 +708,10 @@ public sealed class CoreAndConfigTests
             var catTypo = new KeyCatalog(emptyDirConfig, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), logger2);
             catTypo.Hydrate();
 
+            Assert.Null(typeof(KeyDescriptor).GetProperty("CappedLooseSpawnMaps", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance));
             Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("typoCatalogRoot", StringComparison.Ordinal));
             Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("typoCatalogEntryField", StringComparison.Ordinal));
+            Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("cappedLooseSpawnMaps", StringComparison.Ordinal));
             Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("keyfob", StringComparison.Ordinal));
             Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("mythic", StringComparison.Ordinal));
 
@@ -840,7 +892,7 @@ public sealed class CoreAndConfigTests
     }
 
     [Fact]
-    public void ConfigLoader_Wave1BoundaryHardening_ShouldHandleNewerVersion_PreserveDisabled_WarnBuiltInTargets_AndItemCountTypos()
+    public void ConfigLoader_Load_ShouldRejectFutureVersionsWithoutRewriting_WarnBuiltInTargetsAndItemCountTypos_AndOmitLegacyShims()
     {
         string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"dkl_w14_cfg_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -848,29 +900,24 @@ public sealed class CoreAndConfigTests
         {
             string configPath = System.IO.Path.Combine(tempDir, "config.jsonc");
 
-            // 1. configVersion > 4 logs "newer/unsupported" (NOT "legacy")
-            File.WriteAllText(configPath, """{ "configVersion": 5, "enabled": true, "preset": "Balanced" }""", Encoding.UTF8);
+            // 1. configVersion > 4 logs warning, falls back to Balanced in memory, and leaves config.jsonc untouched (zero backups)
+            string v5Raw = """{ "configVersion": 5, "enabled": false, "preset": "Hardcore" }""";
+            File.WriteAllText(configPath, v5Raw, Encoding.UTF8);
             var (v5Logger, v5Recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
-            ResolvedSettings v5Migrated = ConfigLoader.LoadOrMigrate(tempDir, v5Logger);
-            Assert.True(v5Migrated.Enabled);
-            Assert.True(File.Exists(System.IO.Path.Combine(tempDir, "config.v5.backup.jsonc")));
-            Assert.Contains(v5Recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("newer/unsupported", StringComparison.OrdinalIgnoreCase));
-            Assert.DoesNotContain(v5Recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("legacy", StringComparison.OrdinalIgnoreCase));
+            ResolvedSettings v5Fallback = ConfigLoader.Load(tempDir, v5Logger);
+            Assert.True(v5Fallback.Enabled);
+            Assert.Equal(PresetName.Balanced, v5Fallback.Preset);
+            Assert.Equal(v5Raw, File.ReadAllText(configPath, Encoding.UTF8));
+            Assert.Single(Directory.GetFiles(tempDir));
+            Assert.Contains(v5Recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("configVersion", StringComparison.Ordinal));
 
-            // 2. Migrating an explicitly disabled older config preserves enabled: false in memory AND on disk
-            File.WriteAllText(configPath, """{ "configVersion": 3, "enabled": false, "preset": "Hardcore" }""", Encoding.UTF8);
-            var (v3DisabledLogger, v3DisabledRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
-            ResolvedSettings v3Disabled = ConfigLoader.LoadOrMigrate(tempDir, v3DisabledLogger);
-            Assert.False(v3Disabled.Enabled);
-            Assert.Contains(v3DisabledRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("enabled: false", StringComparison.Ordinal));
-            // Re-loading the written disk file stays disabled
-            ResolvedSettings reloadedDisabled = ConfigLoader.LoadOrMigrate(tempDir);
-            Assert.False(reloadedDisabled.Enabled);
-
-            // 2b. Migrating a legacy config with preset: "Disabled" also preserves enabled: false
-            File.WriteAllText(configPath, """{ "configVersion": 2, "preset": "Disabled" }""", Encoding.UTF8);
-            ResolvedSettings v2Disabled = ConfigLoader.LoadOrMigrate(tempDir);
-            Assert.False(v2Disabled.Enabled);
+            // 2. Valid v4 with enabled: false disables cleanly without modifying disk
+            string v4DisabledRaw = """{ "configVersion": 4, "enabled": false, "preset": "Hardcore" }""";
+            File.WriteAllText(configPath, v4DisabledRaw, Encoding.UTF8);
+            ResolvedSettings v4Disabled = ConfigLoader.Load(tempDir);
+            Assert.False(v4Disabled.Enabled);
+            Assert.Equal(PresetName.Hardcore, v4Disabled.Preset);
+            Assert.Equal(v4DisabledRaw, File.ReadAllText(configPath, Encoding.UTF8));
 
             // 3. Built-in container ID in custom.customContainerTargets logs warning & is ignored; non-built-in ID accepted
             //    and ItemCountWeight unknown JSON properties log [JsonExtensionData] warnings.
@@ -899,7 +946,7 @@ public sealed class CoreAndConfigTests
             """;
             File.WriteAllText(configPath, customTypoJson, Encoding.UTF8);
             var (customLogger, customRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
-            ResolvedSettings customResolved = ConfigLoader.LoadOrMigrate(tempDir, customLogger);
+            ResolvedSettings customResolved = ConfigLoader.Load(tempDir, customLogger);
 
             Assert.False(customResolved.CustomContainerTargets.ContainsKey(BalanceConstants.StandardJacketTemplateId));
             Assert.Equal(7.5, customResolved.CustomContainerTargets[BalanceConstants.ExcludedCashOnlyTellerSafeBankId]);
@@ -908,9 +955,13 @@ public sealed class CoreAndConfigTests
             Assert.Contains(customRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoDuffleCountField", StringComparison.Ordinal));
             Assert.Contains(customRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("typoDeadScavCountField", StringComparison.Ordinal));
 
-            // 4. Unused MongoIdHexLength removed & EconomyFeature MinimumUsedKeyPriceFactor constant present
-            Assert.Null(typeof(BalanceConstants).GetField("MongoIdHexLength", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static));
-            Assert.Equal(0.01, BalanceConstants.MinimumUsedKeyPriceFactor);
+            // 4. Retired constants and legacy migration/alias members are absent
+            const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            Assert.Null(typeof(BalanceConstants).GetField("MongoIdHexLength", AnyStatic));
+            Assert.Null(typeof(BalanceConstants).GetField("MinimumUsedKeyPriceFactor", AnyStatic));
+            Assert.Null(typeof(BalanceConstants).GetField("LegacyMapSlugAliases", AnyStatic));
+            Assert.Null(typeof(ConfigLoader).GetMethod("LoadOrMigrate", AnyStatic));
+            Assert.Null(typeof(ConfigLoader).GetMethod("ApplyDisabledFlagToTemplate", AnyStatic));
         }
         finally
         {
@@ -921,31 +972,116 @@ public sealed class CoreAndConfigTests
         }
     }
 
+    [Fact]
+    public void ConfigLoader_And_TemplateTraversal_ShouldRejectDisabledPresetAlias_ClampBounds_AndGuardCycles()
+    {
+        // 1. "Disabled" preset name is not supported: logs unknown-preset warning, falls back to Balanced, and leaves Enabled == true
+        var (disabledAliasLogger, disabledAliasRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings disabledAliasResolved = ConfigLoader.Resolve(
+            new DynamicKeyLootConfig
+            {
+                Enabled = true,
+                Preset = "Disabled"
+            },
+            disabledAliasLogger);
+        Assert.True(disabledAliasResolved.Enabled);
+        Assert.Equal(PresetName.Balanced, disabledAliasResolved.Preset);
+        Assert.Contains(disabledAliasRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("Disabled", StringComparison.Ordinal));
+
+        // 2. Unknown preset, unrecognized containerMultipliers key, malformed customContainerTargets MongoId,
+        //    inverted levelCurve clamping, and SanitizeItemCounts NaN/negative/zero handling
+        var (logger, recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings edgeSettings = ConfigLoader.Resolve(
+            new DynamicKeyLootConfig
+            {
+                Preset = "UnknownPresetName",
+                ContainerMultipliers = new Dictionary<string, double>
+                {
+                    ["stash"] = 2.0,
+                    ["jacket"] = 1.5
+                }
+            },
+            logger);
+        Assert.Equal(PresetName.Balanced, edgeSettings.Preset);
+        Assert.Equal(1.5, edgeSettings.ContainerMultipliers[ContainerFamily.Jacket]);
+        Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("UnknownPresetName", StringComparison.Ordinal));
+        Assert.Contains(recorder.Entries, e => e.Level == "Warning" && e.Message.Contains("stash", StringComparison.Ordinal));
+
+        var (customLogger, customRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings customEdge = ConfigLoader.Resolve(
+            new DynamicKeyLootConfig
+            {
+                Preset = "Custom",
+                Custom = new CustomPresetConfig
+                {
+                    OverrideLootDistribution = true,
+                    LevelCurve = new LevelCurveDto { MinLevel = 30, FullLevel = 10, MaxLevel = 20 },
+                    JacketsItemCounts =
+                    [
+                        new ItemCountWeight(-3, 50f),
+                        new ItemCountWeight(1, float.NaN),
+                        new ItemCountWeight(2, float.PositiveInfinity),
+                        new ItemCountWeight(3, -10f),
+                    ],
+                    DuffleBagsItemCounts =
+                    [
+                        new ItemCountWeight(1, 0f),
+                    ],
+                    CustomContainerTargets = new Dictionary<string, double>
+                    {
+                        ["not-a-valid-mongoid"] = 5.0
+                    }
+                }
+            },
+            customLogger);
+
+        Assert.Equal(30, customEdge.SmartRules.LevelCurve.MinLevel);
+        Assert.Equal(30, customEdge.SmartRules.LevelCurve.FullLevel);
+        Assert.Equal(30, customEdge.SmartRules.LevelCurve.MaxLevel);
+        Assert.NotNull(customEdge.Distribution.JacketsItemCounts);
+        Assert.Single(customEdge.Distribution.JacketsItemCounts!);
+        Assert.Equal(0, customEdge.Distribution.JacketsItemCounts![0].Count);
+        Assert.Null(customEdge.Distribution.DuffleBagsItemCounts);
+        Assert.Contains(customRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("not-a-valid-mongoid", StringComparison.Ordinal));
+
+        // 3. TemplateTraversal.TryResolveKeyKind cycle and MaxTemplateParentTraversalDepth (32 hops) cutoff
+        var items = new Dictionary<MongoId, TemplateItem>();
+        static TemplateItem MakeParentTpl(MongoId id, MongoId parent)
+        {
+            var t = (TemplateItem)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItem));
+            typeof(TemplateItem).GetProperty("Id")!.SetValue(t, id);
+            typeof(TemplateItem).GetProperty("Parent")!.SetValue(t, parent);
+            typeof(TemplateItem).GetProperty("Type")!.SetValue(t, "Item");
+            return t;
+        }
+
+        var cycA = new MongoId("aaaaaaaaaaaaaaaaaaaaaaaa");
+        var cycB = new MongoId("bbbbbbbbbbbbbbbbbbbbbbbb");
+        items[cycA] = MakeParentTpl(cycA, cycB);
+        items[cycB] = MakeParentTpl(cycB, cycA);
+        Assert.False(TemplateTraversal.TryResolveKeyKind(cycA, items, out _));
+
+        // Build a 34-hop chain above leaf -> exceeds MaxTemplateParentTraversalDepth (32), so TryResolveKeyKind returns false
+        MongoId currentParent = BalanceConstants.KeyRootBaseclassId;
+        items[currentParent] = MakeParentTpl(currentParent, default);
+        MongoId deepLeaf = default;
+        for (int depth = 1; depth <= 34; depth++)
+        {
+            var nextId = new MongoId($"{depth:x24}");
+            items[nextId] = MakeParentTpl(nextId, currentParent);
+            currentParent = nextId;
+            deepLeaf = nextId;
+        }
+
+        Assert.False(TemplateTraversal.TryResolveKeyKind(deepLeaf, items, out _));
+    }
+
     private static void AddModdedKeyTemplate(
-        SPTarkov.Server.Core.Models.Spt.Tables.TemplateTable table,
+        TemplateTable table,
         MongoId id,
         MongoId parentId,
         string rarityPvE,
         double hbPrice,
-        int maxUses)
-    {
-        var item = (TemplateItem)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItem));
-        typeof(TemplateItem).GetProperty("Id")!.SetValue(item, id);
-        typeof(TemplateItem).GetProperty("Parent")!.SetValue(item, parentId);
-        typeof(TemplateItem).GetProperty("Type")!.SetValue(item, "Item");
-        typeof(TemplateItem).GetProperty("Name")!.SetValue(item, $"Modded_{id}");
-
-        var props = (TemplateItemProperties)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItemProperties));
-        typeof(TemplateItemProperties).GetProperty("RarityPvE")!.SetValue(props, rarityPvE);
-        typeof(TemplateItemProperties).GetProperty("QuestItem")!.SetValue(props, false);
-        props.MaximumNumberOfUsage = maxUses;
-        typeof(TemplateItem).GetProperty("Properties")!.SetValue(item, props);
-
-        table.Items[id] = item;
-
-        var hb = (HandbookItem)RuntimeHelpers.GetUninitializedObject(typeof(HandbookItem));
-        typeof(HandbookItem).GetProperty("Id")!.SetValue(hb, id);
-        typeof(HandbookItem).GetProperty("Price")!.SetValue(hb, hbPrice);
-        table.Handbook.Items.Add(hb);
-    }
+        int maxUses) =>
+        SptDatabaseLoader.RegisterModdedKeyTemplate(table, id, parentId, hbPrice, rarityPvE, maxUses, $"Modded_{id}");
 }

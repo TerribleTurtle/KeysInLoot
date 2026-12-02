@@ -1,13 +1,39 @@
 name: Bug Report
-description: Report a bug, unexpected drop behavior, or mod conflict in Dynamic Key Loot.
+description: Report a bug, unexpected key drop behavior, or mod conflict in Dynamic Key Loot.
 title: "[Bug]: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking a moment to report an issue. Sharing your SPT version, preset, and any `[DynamicKeyLoot]` console lines helps reproduce it quickly.
+
   - type: input
     id: spt-version
     attributes:
       label: SPT Version
-      placeholder: "e.g. 4.1.6"
+      description: Shown in your SPT Launcher or SPT.Server window title (e.g. 4.1.6).
+      placeholder: "4.1.6"
+    validations:
+      required: true
+
+  - type: input
+    id: mod-version
+    attributes:
+      label: Dynamic Key Loot Version
+      placeholder: "3.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: preset
+    attributes:
+      label: Active Preset
+      options:
+        - Balanced (Default)
+        - Hardcore
+        - Casual
+        - Custom
     validations:
       required: true
 
@@ -15,18 +41,11 @@ body:
     id: mode
     attributes:
       label: Play Mode
+      description: Dynamic Key Loot installs on the SPT server only.
       options:
         - Solo SPT
-        - FIKA Co-op (Host)
-        - FIKA Co-op (Dedicated Headless)
-    validations:
-      required: true
-
-  - type: input
-    id: mod-version
-    attributes:
-      label: Dynamic Key Loot Version & Preset
-      placeholder: "e.g. 3.0.0 — Balanced"
+        - FIKA Co-op (Player-Hosted Raid)
+        - FIKA Co-op (Dedicated Headless Raid Host)
     validations:
       required: true
 
@@ -34,15 +53,16 @@ body:
     id: description
     attributes:
       label: What Happened & Steps to Reproduce
-      description: Describe the issue, map/container involved, and any other loot/economy mods installed.
+      description: Which map, container, or key was involved, and what other loot or economy mods are installed?
+      placeholder: "e.g. Loaded into Customs on Balanced with SVM enabled, opened..."
     validations:
       required: true
 
   - type: textarea
     id: logs
     attributes:
-      label: Server Log & Config Snippet (Optional)
-      description: Paste any `[DynamicKeyLoot]` warnings/errors from the server console and non-default `config.jsonc` settings.
+      label: Server Console Log & Edited Config (Optional)
+      description: Paste any `[DynamicKeyLoot]` lines from your server console (or `SPT/user/logs/server-*.log`) and any non-default `config.jsonc` settings.
       render: text
     validations:
       required: false

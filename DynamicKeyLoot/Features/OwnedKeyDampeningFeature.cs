@@ -15,8 +15,8 @@ public sealed class OwnedKeyDampeningFeature : IKeyWeightFeature
     public WeightPhase Phase => WeightPhase.PerKeyFilter;
 
     public bool IsActive(LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings) =>
-        settings.EnableOwnedKeyDampening
-        && settings.OwnedKeyMultiplier < BalanceConstants.NeutralMultiplier
+        settings.SmartRules.EnableOwnedKeyDampening
+        && settings.SmartRules.OwnedKeyMultiplier < BalanceConstants.NeutralMultiplier
         && !snapshot.ActivePlayers.IsDefaultOrEmpty;
 
     public double Evaluate(KeyDescriptor key, LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings)
@@ -26,7 +26,7 @@ public sealed class OwnedKeyDampeningFeature : IKeyWeightFeature
             return BalanceConstants.NeutralMultiplier;
         }
 
-        if (IsExemptFromDampening(key, settings.ExemptJackpotKeysFromDampening))
+        if (IsExemptFromDampening(key, settings.SmartRules.ExemptJackpotKeysFromDampening))
         {
             return BalanceConstants.NeutralMultiplier;
         }
@@ -39,7 +39,7 @@ public sealed class OwnedKeyDampeningFeature : IKeyWeightFeature
             }
         }
 
-        return settings.OwnedKeyMultiplier;
+        return settings.SmartRules.OwnedKeyMultiplier;
     }
 
     public static bool IsExemptFromDampening(KeyDescriptor key, bool exemptJackpotKeysFromDampening)

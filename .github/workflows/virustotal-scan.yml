@@ -39,16 +39,16 @@ jobs:
         with:
           vt_api_key: ${{ secrets.VT_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          update_release_body: ${{ github.event_name == 'release' }}
+          update_release_body: false
           files: |
             release-assets/*.zip
 
-      - name: Update Release Body on Manual Dispatch
-        if: github.event_name == 'workflow_dispatch' && steps.vt.outputs.analysis != ''
+      - name: Ensure VirusTotal Analysis Link in Release Body
+        if: steps.vt.outputs.analysis != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
           VT_ANALYSIS: ${{ steps.vt.outputs.analysis }}
         run: |
           $ErrorActionPreference = "Stop"

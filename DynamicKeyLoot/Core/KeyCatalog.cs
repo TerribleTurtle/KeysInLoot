@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -21,8 +22,7 @@ public sealed record KeyDescriptor(
     bool IsMapEntryKey,
     bool ExemptFromDampening,
     FrozenSet<string> HomeMaps,
-    FrozenSet<MongoId> QuestIds,
-    FrozenSet<string> CappedLooseSpawnMaps);
+    FrozenSet<MongoId> QuestIds);
 
 public interface IKeyCatalog
 {
@@ -53,7 +53,6 @@ public sealed class KeyCatalog : IKeyCatalog
 
     private CatalogSnapshot _snapshot = EmptySnapshot;
     private Dictionary<MongoId, KeyDescriptor>? _curatedById;
-    private Dictionary<MongoId, double>? _initialHandbookPrices;
     private volatile bool _isHydrated;
 
     public bool IsHydrated => _isHydrated;
@@ -88,18 +87,12 @@ public sealed class KeyCatalog : IKeyCatalog
             }
         }
 
-        // Preserve pre-Economy Handbook prices when traderPriceMultiplier != 1.0 so re-hydrating at PostLoad
-        // (1,000,000) or later never evicts keys scaled to <= 1 RUB or demotes Apex keys.
-        bool traderPriceMutated = Math.Abs(_configProvider.Settings.TraderPriceMultiplier - BalanceConstants.NeutralMultiplier)
-                                  > BalanceConstants.PriceMultiplierNoOpTolerance;
-        Dictionary<MongoId, double> preEconomyHandbookPrices = _initialHandbookPrices ?? new Dictionary<MongoId, double>();
-
         var items = _templateTable.Items;
         var descriptors = new List<KeyDescriptor>(curatedById.Count + BalanceConstants.UncuratedModdedKeyCapacitySlack);
 
         foreach (var (id, tpl) in items)
         {
-            if (TemplateTraversal.IsAbstractKeyNode(id, tpl))
+            if (tpl == null || TemplateTraversal.IsAbstractKeyNode(id, tpl))
             {
                 continue;
             }
@@ -119,16 +112,11 @@ public sealed class KeyCatalog : IKeyCatalog
                 continue;
             }
 
-            bool hasPrice = traderPriceMutated && preEconomyHandbookPrices.TryGetValue(id, out double hbPrice)
-                ? true
-                : liveHandbookPrices.TryGetValue(id, out hbPrice);
-
-            if (!hasPrice || hbPrice <= BalanceConstants.MinTradableHandbookPriceRub)
+            if (!liveHandbookPrices.TryGetValue(id, out double hbPrice)
+                || hbPrice <= BalanceConstants.MinTradableHandbookPriceRub)
             {
                 continue;
             }
-
-            preEconomyHandbookPrices.TryAdd(id, hbPrice);
 
             int liveMaxUses = tpl.Properties?.MaximumNumberOfUsage ?? BalanceConstants.DefaultFallbackMaxUses;
 
@@ -152,12 +140,9 @@ public sealed class KeyCatalog : IKeyCatalog
                     IsMapEntryKey: false,
                     ExemptFromDampening: false,
                     HomeMaps: FrozenSet<string>.Empty,
-                    QuestIds: FrozenSet<MongoId>.Empty,
-                    CappedLooseSpawnMaps: FrozenSet<string>.Empty));
+                    QuestIds: FrozenSet<MongoId>.Empty));
             }
         }
-
-        _initialHandbookPrices = preEconomyHandbookPrices;
 
         descriptors.Sort(static (a, b) => string.CompareOrdinal(a.Id.ToString(), b.Id.ToString()));
         var nextSnapshot = new CatalogSnapshot(descriptors, descriptors.ToFrozenDictionary(static k => k.Id));
@@ -212,7 +197,7 @@ public sealed class KeyCatalog : IKeyCatalog
 
         if (root == null || root.SchemaVersion != BalanceConstants.CurrentCatalogSchemaVersion)
         {
-            string versionDesc = root == null ? "null" : root.SchemaVersion.ToString();
+            string versionDesc = root == null ? "null" : root.SchemaVersion.ToString(CultureInfo.InvariantCulture);
             logger?.Warning(
                 $"[DynamicKeyLoot] Unsupported schemaVersion {versionDesc} in data/key_catalog.jsonc (expected {BalanceConstants.CurrentCatalogSchemaVersion}); falling back to embedded catalog.");
             root = LoadEmbeddedCatalog();
@@ -260,11 +245,6 @@ public sealed class KeyCatalog : IKeyCatalog
                 }
             }
 
-            var cappedMaps = (entry.CappedLooseSpawnMaps ?? [])
-                .Where(static m => !string.IsNullOrWhiteSpace(m))
-                .Select(static m => m.Trim().ToLowerInvariant())
-                .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
             result[id] = new KeyDescriptor(
                 Id: id,
                 Name: string.IsNullOrWhiteSpace(entry.Name) ? id.ToString() : entry.Name.Trim(),
@@ -275,8 +255,7 @@ public sealed class KeyCatalog : IKeyCatalog
                 IsMapEntryKey: entry.IsMapEntryKey,
                 ExemptFromDampening: entry.ExemptFromDampening,
                 HomeMaps: homeMaps,
-                QuestIds: questIds.ToFrozenSet(),
-                CappedLooseSpawnMaps: cappedMaps);
+                QuestIds: questIds.ToFrozenSet());
         }
 
         return result;
@@ -376,9 +355,6 @@ public sealed class KeyCatalog : IKeyCatalog
 
         [JsonPropertyName("questIds")]
         public List<string>? QuestIds { get; set; }
-
-        [JsonPropertyName("cappedLooseSpawnMaps")]
-        public List<string>? CappedLooseSpawnMaps { get; set; }
 
         [JsonExtensionData]
         public Dictionary<string, JsonElement>? ExtensionData { get; set; }

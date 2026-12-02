@@ -38,21 +38,15 @@ public static class BalanceConstants
     public const int EarlyLoadPriority = OnLoadOrder.HandbookCallbacks - EarlyLoadOffsetBeforeHandbook;
 
     /// <summary>
-    /// Runs at <c>900,100</c> (<see cref="OnLoadOrder.RagfairCallbacks"/> + <c>100</c>) to snapshot base Flea prices
-    /// before <c>DrakiaXYZ-LiveFleaPrices</c> (<c>999,998</c>) overwrites them.
-    /// </summary>
-    public const int PostRagfairOffsetAfterCallbacks = 100;
-    public const int PostRagfairLoadPriority = OnLoadOrder.RagfairCallbacks + PostRagfairOffsetAfterCallbacks;
-
-    /// <summary>
-    /// Runs at <c>1,000,000</c> (<see cref="OnLoadOrder.PostLoad"/>) after <c>DrakiaXYZ-LiveFleaPrices</c> (<c>999,998</c>)
-    /// and late custom content, durability, grid, and map mods.
+    /// Runs at <c>1,000,000</c> (<see cref="OnLoadOrder.PostLoad"/>) after late custom content, durability, grid, and map mods.
     /// </summary>
     public const int LateLoadPriority = OnLoadOrder.PostLoad;
 
     public const int SessionRouterTypePriority = 0;
     public const int EconomyFeatureOrder = 10;
     public const int ContainerGridFeatureOrder = 20;
+    public const int ContainerGridPostLoadOrder = 10;
+    public const int EconomyPostLoadOrder = 20;
     public const int ContainerLootFeatureOrder = 10;
     public const int LooseLootFeatureOrder = 20;
 
@@ -65,8 +59,7 @@ public static class BalanceConstants
     public static readonly MongoId EuroTemplateId = new("569668774bdc2da2298b4568");
 
     /// <summary>
-    /// Pure currency template IDs (<c>RUB</c>, <c>USD</c>, <c>EUR</c>). When <c>traderPriceMultiplier != 1.0</c>,
-    /// single-requirement cash trader offers (e.g. Therapist LL4's cash Labs card) scale while item barters stay untouched.
+    /// Pure currency template IDs (<c>RUB</c>, <c>USD</c>, <c>EUR</c>).
     /// </summary>
     public static readonly FrozenSet<MongoId> CurrencyTemplateIds = new HashSet<MongoId>
     {
@@ -115,7 +108,7 @@ public static class BalanceConstants
         }.ToFrozenDictionary();
 
     // =========================================================================
-    // 3. CATALOG ELIGIBILITY, DURABILITY & ECONOMY THRESHOLDS
+    // 3. CATALOG ELIGIBILITY & DURABILITY THRESHOLDS
     // =========================================================================
 
     /// <summary>
@@ -123,25 +116,6 @@ public static class BalanceConstants
     /// <see cref="KeyCatalog"/>. Excludes <c>1 RUB</c> Labyrinth puzzle keys and <c>0 RUB</c> unfinished placeholders.
     /// </summary>
     public const double MinTradableHandbookPriceRub = 1.0;
-
-    /// <summary>
-    /// Minimum price floor (<c>1.0 RUB</c>) applied whenever a positive item/offer price is scaled by a positive
-    /// multiplier so low-value keys never round to <c>0 RUB</c> and break Flea Market tax formulas.
-    /// </summary>
-    public const double MinimumPositiveScaledPriceRub = 1.0;
-
-    /// <summary>
-    /// Minimum durability price factor (<c>0.01</c> = 1%) applied to fully depleted used keys when estimating
-    /// proportional NPC Flea offer prices.
-    /// </summary>
-    public const double MinimumUsedKeyPriceFactor = 0.01;
-
-    /// <summary>
-    /// Floating-point tolerance used to detect default <c>1.0x</c> price multipliers (<c>|m - 1.0| &lt;= 1e-9</c>),
-    /// allowing <c>EconomyFeature</c> to perform zero startup mutations and keep Cultist Circle <c>400k RUB</c>
-    /// Handbook thresholds 100% untouched.
-    /// </summary>
-    public const double PriceMultiplierNoOpTolerance = 1e-9;
 
     /// <summary>
     /// Handbook base-price threshold (<c>600,000 RUB</c>) at or above which an uncurated third-party modded key
@@ -361,37 +335,40 @@ public static class BalanceConstants
         new(Count: 2, RelativeProbability: 280f)
     ];
 
-    /// <summary>Built-in <c>Hardcore</c> preset definition.</summary>
-    public static readonly PresetDefinition HardcorePreset = new(
-        Name: PresetName.Hardcore,
-        FleaPriceMultiplier: NeutralMultiplier,
-        TraderPriceMultiplier: NeutralMultiplier,
+    public static readonly ContainerDistributionSettings VanillaContainerDistribution = new(
         OverrideLootDistribution: false,
         MinCellsH: VanillaJacketGridCells,
         MinCellsV: VanillaJacketGridCells,
         JacketsItemCounts: null,
         DuffleBagsItemCounts: null,
-        DeadScavsItemCounts: null,
-        EnableLevelScaling: true,
-        LevelCurve: new LevelCurveSettings(
-            MinLevel: 1,
-            FullLevel: 32,
-            MaxLevel: 48,
-            RareAtMin: 0.40,
-            SuperRareAtMin: 0.15,
-            ApexAtMin: 0.05,
-            KeycardAtMin: 0.10,
-            HighTierAtMax: 1.15),
-        EnableHomeMapBoost: true,
-        HomeMapBoostMultiplier: 2.2,
-        EnableOwnedKeyDampening: false,
-        OwnedKeyMultiplier: 1.0,
-        ExemptJackpotKeysFromDampening: true,
-        EnableQuestKeyBoost: true,
-        QuestKeyBoostMultiplier: 2.0,
-        EnableLooseKeyBoost: true,
-        LooseKeyMultiplier: 3.0,
-        MaxLooseKeyProbability: 0.15,
+        DeadScavsItemCounts: null);
+
+    /// <summary>Built-in <c>Hardcore</c> preset definition.</summary>
+    public static readonly PresetDefinition HardcorePreset = new(
+        Name: PresetName.Hardcore,
+        Distribution: VanillaContainerDistribution,
+        SmartRules: new SmartRulesSettings(
+            EnableLevelScaling: true,
+            LevelCurve: new LevelCurveSettings(
+                MinLevel: 1,
+                FullLevel: 32,
+                MaxLevel: 48,
+                RareAtMin: 0.40,
+                SuperRareAtMin: 0.15,
+                ApexAtMin: 0.05,
+                KeycardAtMin: 0.10,
+                HighTierAtMax: 1.15),
+            EnableHomeMapBoost: true,
+            HomeMapBoostMultiplier: 2.2,
+            EnableOwnedKeyDampening: false,
+            OwnedKeyMultiplier: 1.0,
+            ExemptJackpotKeysFromDampening: true,
+            EnableQuestKeyBoost: true,
+            QuestKeyBoostMultiplier: 2.0),
+        LooseLoot: new LooseLootSettings(
+            EnableLooseKeyBoost: true,
+            LooseKeyMultiplier: 3.0,
+            MaxLooseKeyProbability: 0.15),
         TargetKeysPer100: new TargetKeysPer100Settings(
             Jacket: 10.0,
             DuffleBag: 2.5,
@@ -407,34 +384,29 @@ public static class BalanceConstants
     /// <summary>Built-in <c>Balanced</c> (default) preset definition.</summary>
     public static readonly PresetDefinition BalancedPreset = new(
         Name: PresetName.Balanced,
-        FleaPriceMultiplier: NeutralMultiplier,
-        TraderPriceMultiplier: NeutralMultiplier,
-        OverrideLootDistribution: false,
-        MinCellsH: VanillaJacketGridCells,
-        MinCellsV: VanillaJacketGridCells,
-        JacketsItemCounts: null,
-        DuffleBagsItemCounts: null,
-        DeadScavsItemCounts: null,
-        EnableLevelScaling: true,
-        LevelCurve: new LevelCurveSettings(
-            MinLevel: 1,
-            FullLevel: 22,
-            MaxLevel: 42,
-            RareAtMin: 0.60,
-            SuperRareAtMin: 0.30,
-            ApexAtMin: 0.12,
-            KeycardAtMin: 0.20,
-            HighTierAtMax: 1.25),
-        EnableHomeMapBoost: true,
-        HomeMapBoostMultiplier: 1.6,
-        EnableOwnedKeyDampening: true,
-        OwnedKeyMultiplier: 0.65,
-        ExemptJackpotKeysFromDampening: true,
-        EnableQuestKeyBoost: true,
-        QuestKeyBoostMultiplier: 3.0,
-        EnableLooseKeyBoost: true,
-        LooseKeyMultiplier: 4.0,
-        MaxLooseKeyProbability: 0.15,
+        Distribution: VanillaContainerDistribution,
+        SmartRules: new SmartRulesSettings(
+            EnableLevelScaling: true,
+            LevelCurve: new LevelCurveSettings(
+                MinLevel: 1,
+                FullLevel: 22,
+                MaxLevel: 42,
+                RareAtMin: 0.60,
+                SuperRareAtMin: 0.30,
+                ApexAtMin: 0.12,
+                KeycardAtMin: 0.20,
+                HighTierAtMax: 1.25),
+            EnableHomeMapBoost: true,
+            HomeMapBoostMultiplier: 1.6,
+            EnableOwnedKeyDampening: true,
+            OwnedKeyMultiplier: 0.65,
+            ExemptJackpotKeysFromDampening: true,
+            EnableQuestKeyBoost: true,
+            QuestKeyBoostMultiplier: 3.0),
+        LooseLoot: new LooseLootSettings(
+            EnableLooseKeyBoost: true,
+            LooseKeyMultiplier: 4.0,
+            MaxLooseKeyProbability: 0.15),
         TargetKeysPer100: new TargetKeysPer100Settings(
             Jacket: 15.0,
             DuffleBag: 3.5,
@@ -450,34 +422,35 @@ public static class BalanceConstants
     /// <summary>Built-in <c>Casual</c> preset definition.</summary>
     public static readonly PresetDefinition CasualPreset = new(
         Name: PresetName.Casual,
-        FleaPriceMultiplier: NeutralMultiplier,
-        TraderPriceMultiplier: NeutralMultiplier,
-        OverrideLootDistribution: true,
-        MinCellsH: VanillaJacketGridCells,
-        MinCellsV: VanillaJacketGridCells,
-        JacketsItemCounts: CasualJacketItemCounts,
-        DuffleBagsItemCounts: null,
-        DeadScavsItemCounts: null,
-        EnableLevelScaling: true,
-        LevelCurve: new LevelCurveSettings(
-            MinLevel: 1,
-            FullLevel: 16,
-            MaxLevel: 34,
-            RareAtMin: 0.75,
-            SuperRareAtMin: 0.50,
-            ApexAtMin: 0.30,
-            KeycardAtMin: 0.40,
-            HighTierAtMax: 1.35),
-        EnableHomeMapBoost: true,
-        HomeMapBoostMultiplier: 3.0,
-        EnableOwnedKeyDampening: true,
-        OwnedKeyMultiplier: 0.45,
-        ExemptJackpotKeysFromDampening: true,
-        EnableQuestKeyBoost: true,
-        QuestKeyBoostMultiplier: 4.0,
-        EnableLooseKeyBoost: true,
-        LooseKeyMultiplier: 8.0,
-        MaxLooseKeyProbability: 0.25,
+        Distribution: new ContainerDistributionSettings(
+            OverrideLootDistribution: true,
+            MinCellsH: VanillaJacketGridCells,
+            MinCellsV: VanillaJacketGridCells,
+            JacketsItemCounts: CasualJacketItemCounts,
+            DuffleBagsItemCounts: null,
+            DeadScavsItemCounts: null),
+        SmartRules: new SmartRulesSettings(
+            EnableLevelScaling: true,
+            LevelCurve: new LevelCurveSettings(
+                MinLevel: 1,
+                FullLevel: 16,
+                MaxLevel: 34,
+                RareAtMin: 0.75,
+                SuperRareAtMin: 0.50,
+                ApexAtMin: 0.30,
+                KeycardAtMin: 0.40,
+                HighTierAtMax: 1.35),
+            EnableHomeMapBoost: true,
+            HomeMapBoostMultiplier: 3.0,
+            EnableOwnedKeyDampening: true,
+            OwnedKeyMultiplier: 0.45,
+            ExemptJackpotKeysFromDampening: true,
+            EnableQuestKeyBoost: true,
+            QuestKeyBoostMultiplier: 4.0),
+        LooseLoot: new LooseLootSettings(
+            EnableLooseKeyBoost: true,
+            LooseKeyMultiplier: 8.0,
+            MaxLooseKeyProbability: 0.25),
         TargetKeysPer100: new TargetKeysPer100Settings(
             Jacket: 28.0,
             DuffleBag: 8.0,

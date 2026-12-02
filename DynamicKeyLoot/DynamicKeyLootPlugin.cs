@@ -71,52 +71,18 @@ public sealed class DynamicKeyLootEarlyPlugin(
 }
 
 /// <summary>
-/// Post-Ragfair snapshot phase (<c>900,100</c> = <see cref="OnLoadOrder.RagfairCallbacks"/> + <c>100</c>):
-/// records SPT's exact <c>TemplateTable.Prices</c> and <c>UseHandbookPrice</c> immediately after
-/// <c>RagfairCallbacks</c> (<c>900,000</c>) generates base Flea prices (including Hideout craft multipliers
-/// and trader buyback floors) and initial NPC offers, before <c>LiveFleaPrices</c> (<c>999,998</c>) runs.
-/// </summary>
-[Injectable(TypePriority = BalanceConstants.PostRagfairLoadPriority)]
-public sealed class DynamicKeyLootPostRagfairPlugin(
-    IConfigProvider configProvider,
-    EconomyFeature economyFeature,
-    ISptLogger<DynamicKeyLootPostRagfairPlugin> logger) : IOnLoad
-{
-    public Task OnLoadAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (!configProvider.Settings.Enabled)
-            {
-                return Task.CompletedTask;
-            }
-
-            economyFeature.SnapshotPostRagfair();
-        }
-        catch (Exception ex)
-        {
-            logger.Error($"[DynamicKeyLoot] Unhandled error during post-Ragfair price snapshot: {ex}");
-        }
-
-        return Task.CompletedTask;
-    }
-}
-
-/// <summary>
 /// Late post-load phase (<c>1,000,000</c> = <see cref="OnLoadOrder.PostLoad"/>):
-/// re-hydrates <see cref="IKeyCatalog"/> and refreshes <see cref="ContainerGridFeature"/> to pick up
-/// late-loaded modded keys, durability edits, and container grid resizes (<c>500,001..999,999</c>),
-/// reconciles late Flea/Trader price mods (when custom price multipliers <c>!= 1.0</c>), warns on
-/// <c>mapMultipliers</c> keys matching zero loaded locations, and registers per-map
-/// <see cref="ILocationFeature"/> transformers across all vanilla and modded maps.
+/// re-hydrates <see cref="IKeyCatalog"/> and runs <see cref="IPostLoadFeature"/> modules to pick up
+/// late-loaded modded keys, durability edits, container grid resizes (<c>500,001..999,999</c>),
+/// and opt-in Flea/Fence blacklisting, warns on <c>mapMultipliers</c> keys matching zero loaded locations,
+/// and registers per-map <see cref="ILocationFeature"/> transformers across all vanilla and modded maps.
 /// </summary>
 [Injectable(TypePriority = BalanceConstants.LateLoadPriority)]
 public sealed class DynamicKeyLootLatePlugin(
     IConfigProvider configProvider,
     IKeyCatalog keyCatalog,
     LocationTable locationTable,
-    EconomyFeature economyFeature,
-    ContainerGridFeature gridFeature,
+    IEnumerable<IPostLoadFeature> postLoadFeatures,
     IEnumerable<ILocationFeature> locationFeatures,
     ISptLogger<DynamicKeyLootLatePlugin> logger) : IOnLoad
 {
@@ -139,22 +105,16 @@ public sealed class DynamicKeyLootLatePlugin(
                 logger.Error($"[DynamicKeyLoot] Error during PostLoad key catalog re-hydration: {ex}");
             }
 
-            try
+            foreach (IPostLoadFeature postFeature in postLoadFeatures.OrderBy(static f => f.PostLoadOrder))
             {
-                gridFeature.RefreshPostLoad();
-            }
-            catch (Exception ex)
-            {
-                logger.Error($"[DynamicKeyLoot] Error during PostLoad container grid refresh: {ex}");
-            }
-
-            try
-            {
-                economyFeature.ReconcilePostLoad();
-            }
-            catch (Exception ex)
-            {
-                logger.Error($"[DynamicKeyLoot] Error during PostLoad economy reconciliation: {ex}");
+                try
+                {
+                    postFeature.OnPostLoad();
+                }
+                catch (Exception ex)
+                {
+                    logger.Error($"[DynamicKeyLoot] Error in PostLoad feature '{postFeature.GetType().Name}': {ex}");
+                }
             }
 
             IOrderedEnumerable<ILocationFeature> orderedFeatures = locationFeatures.OrderBy(static f => f.Order);
@@ -172,8 +132,8 @@ public sealed class DynamicKeyLootLatePlugin(
                     ? location.Base.Id
                     : mapKey;
 
-                CollectMatchableMapSlugs(loadedMapSlugs, resolvedMapId);
-                CollectMatchableMapSlugs(loadedMapSlugs, mapKey);
+                MapSlugResolver.CollectMatchableMapSlugs(loadedMapSlugs, resolvedMapId);
+                MapSlugResolver.CollectMatchableMapSlugs(loadedMapSlugs, mapKey);
 
                 foreach (ILocationFeature feature in orderedFeatures)
                 {
@@ -211,23 +171,5 @@ public sealed class DynamicKeyLootLatePlugin(
         }
 
         return Task.CompletedTask;
-    }
-
-    private static void CollectMatchableMapSlugs(HashSet<string> slugs, string rawId)
-    {
-        if (string.IsNullOrWhiteSpace(rawId))
-        {
-            return;
-        }
-
-        slugs.Add(rawId);
-        if (BalanceConstants.MapIdToFriendlySlug.TryGetValue(rawId, out string? friendlySlug))
-        {
-            slugs.Add(friendlySlug);
-            if (string.Equals(friendlySlug, "streets", StringComparison.OrdinalIgnoreCase))
-            {
-                slugs.Add("streets_of_tarkov");
-            }
-        }
     }
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/TerribleTurtle/DynamicKeyLoot/schemas/key_catalog.schema.json",
+  "$id": "https://raw.githubusercontent.com/TerribleTurtle/DynamicKeyLoot/main/schemas/key_catalog.schema.json",
   "title": "Dynamic Key Loot Curated Key Catalog Schema (v1)",
   "description": "4-tier gameplay/economic rarity and relationship catalog for Dynamic Key Loot v3.0.0+.",
   "type": "object",
@@ -41,8 +41,7 @@
         "isMapEntryKey",
         "exemptFromDampening",
         "homeMaps",
-        "questIds",
-        "cappedLooseSpawnMaps"
+        "questIds"
       ],
       "additionalProperties": false,
       "properties": {
@@ -79,10 +78,11 @@
         },
         "exemptFromDampening": {
           "type": "boolean",
-          "description": "True for consumable 1..10-use keys, Keycards, and select chase keys spared from anti-duplicate dampening when exemptJackpotKeysFromDampening is enabled."
+          "description": "True for consumable 1..10-use keys, Keycards, and select chase keys spared from anti-duplicate reduction when exemptJackpotKeysFromDampening is enabled (1-use keys are always spared regardless)."
         },
         "homeMaps": {
           "type": "array",
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1
@@ -91,18 +91,11 @@
         },
         "questIds": {
           "type": "array",
+          "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/mongoId"
           },
           "description": "EFT quest IDs whose completion directly requires or benefits from this door key."
-        },
-        "cappedLooseSpawnMaps": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "description": "Lowercase map slugs where vanilla SPT enforces LootMaxSpawnLimits == 1 on world spawns."
         }
       }
     }

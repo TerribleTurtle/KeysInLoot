@@ -1,8 +1,8 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Models.Common;
@@ -16,9 +16,9 @@ public interface IConfigProvider
 }
 
 /// <summary>
-/// Loads, validates, migrates, and resolves <c>config.jsonc</c> (<c>configVersion: 4</c>),
-/// preserving non-clobbering <c>config.v{N}.backup.jsonc</c> backups when older versions are detected
-/// and logging explicit warnings on unrecognized <c>[JsonExtensionData]</c> keys.
+/// Loads, validates, and resolves <c>config.jsonc</c> (<c>configVersion: 4</c>), writing the embedded default
+/// only when <c>config.jsonc</c> is missing, leaving malformed or unsupported files untouched on disk while
+/// falling back to in-memory <c>Balanced</c> defaults, and warning on unrecognized <c>[JsonExtensionData]</c> keys.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class ConfigProvider : IConfigProvider
@@ -32,7 +32,7 @@ public sealed class ConfigProvider : IConfigProvider
         {
             string? asmDir = System.IO.Path.GetDirectoryName(typeof(ConfigProvider).Assembly.Location);
             ModDirectory = !string.IsNullOrWhiteSpace(asmDir) ? asmDir : AppContext.BaseDirectory;
-            Settings = ConfigLoader.LoadOrMigrate(ModDirectory, logger);
+            Settings = ConfigLoader.Load(ModDirectory, logger);
         }
         catch (Exception ex)
         {
@@ -52,8 +52,6 @@ public sealed class ConfigProvider : IConfigProvider
 
 public static class ConfigLoader
 {
-    private static readonly Regex DefaultEnabledTrueRegex = new(@"(""enabled""\s*:\s*)true\b", RegexOptions.Compiled);
-
     public static readonly JsonSerializerOptions JsoncOptions = new()
     {
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -61,7 +59,7 @@ public static class ConfigLoader
         PropertyNameCaseInsensitive = false
     };
 
-    public static ResolvedSettings LoadOrMigrate(
+    public static ResolvedSettings Load(
         string modDirectory,
         ISptLogger<ConfigProvider>? logger = null)
     {
@@ -85,54 +83,27 @@ public static class ConfigLoader
             return LoadDefault(defaultText, logger);
         }
 
-        int? detectedVersion = TryDetectConfigVersion(existingText, out bool validJson, out bool wasExplicitlyDisabled);
-        if (!validJson)
-        {
-            string backupName = CreateNonClobberingBackup(modDirectory, configPath, "corrupt", logger);
-            TryWriteFileUtf8NoBom(configPath, defaultText, logger);
-            logger?.Warning($"[DynamicKeyLoot] Malformed JSONC in config.jsonc; backed up to '{backupName}' and wrote fresh v{BalanceConstants.CurrentConfigVersion} config.");
-            return LoadDefault(defaultText, logger);
-        }
-
-        if (detectedVersion != BalanceConstants.CurrentConfigVersion)
-        {
-            string verLabel = detectedVersion.HasValue ? $"v{detectedVersion.Value}" : "vlegacy";
-            string backupName = CreateNonClobberingBackup(modDirectory, configPath, verLabel, logger);
-            string migratedText = wasExplicitlyDisabled
-                ? DefaultEnabledTrueRegex.Replace(defaultText, "${1}false", count: 1)
-                : defaultText;
-            TryWriteFileUtf8NoBom(configPath, migratedText, logger);
-
-            bool isNewerUnsupported = detectedVersion.HasValue && detectedVersion.Value > BalanceConstants.CurrentConfigVersion;
-            string disabledSuffix = wasExplicitlyDisabled ? " (preserved enabled: false)" : string.Empty;
-            if (isNewerUnsupported)
-            {
-                logger?.Warning(
-                    $"[DynamicKeyLoot] Detected newer/unsupported configVersion ({verLabel}, expected v{BalanceConstants.CurrentConfigVersion}); backed up to '{backupName}' and wrote fresh configVersion {BalanceConstants.CurrentConfigVersion} (Balanced preset){disabledSuffix}.");
-            }
-            else
-            {
-                logger?.Warning(
-                    $"[DynamicKeyLoot] Detected legacy config ({verLabel}); backed up to '{backupName}' and migrated to fresh configVersion {BalanceConstants.CurrentConfigVersion} (Balanced preset){disabledSuffix}.");
-            }
-
-            ResolvedSettings migratedSettings = LoadDefault(migratedText, logger);
-            return wasExplicitlyDisabled ? migratedSettings with { Enabled = false } : migratedSettings;
-        }
-
+        DynamicKeyLootConfig? parsed;
         try
         {
-            var parsed = JsonSerializer.Deserialize<DynamicKeyLootConfig>(existingText, JsoncOptions)
-                         ?? new DynamicKeyLootConfig();
-            return Resolve(parsed, logger);
+            parsed = JsonSerializer.Deserialize<DynamicKeyLootConfig>(existingText, JsoncOptions);
         }
         catch (Exception ex)
         {
-            string backupName = CreateNonClobberingBackup(modDirectory, configPath, $"v{BalanceConstants.CurrentConfigVersion}-invalid", logger);
-            TryWriteFileUtf8NoBom(configPath, defaultText, logger);
-            logger?.Warning($"[DynamicKeyLoot] Invalid field type in config.jsonc ({ex.Message}); backed up to '{backupName}' and restored defaults.");
+            logger?.Warning(
+                $"[DynamicKeyLoot] Malformed or invalid config.jsonc ({ex.Message}); leaving file untouched and using default Balanced settings.");
             return LoadDefault(defaultText, logger);
         }
+
+        if (parsed == null || parsed.ConfigVersion != BalanceConstants.CurrentConfigVersion)
+        {
+            string verDesc = parsed?.ConfigVersion?.ToString(CultureInfo.InvariantCulture) ?? "missing";
+            logger?.Warning(
+                $"[DynamicKeyLoot] Unsupported or missing configVersion ({verDesc}, expected {BalanceConstants.CurrentConfigVersion}) in config.jsonc; leaving file untouched and using default Balanced settings. Delete or rename config.jsonc and restart the server to generate a fresh v{BalanceConstants.CurrentConfigVersion} file.");
+            return LoadDefault(defaultText, logger);
+        }
+
+        return Resolve(parsed, logger);
     }
 
     public static ResolvedSettings Resolve(DynamicKeyLootConfig raw, ISptLogger<ConfigProvider>? logger = null)
@@ -141,12 +112,6 @@ public static class ConfigLoader
         if (raw.Custom != null)
         {
             LogCustomExtensionKeys(raw.Custom, logger);
-        }
-
-        bool enabled = raw.Enabled;
-        if (string.Equals(raw.Preset?.Trim(), "Disabled", StringComparison.OrdinalIgnoreCase))
-        {
-            enabled = false;
         }
 
         PresetName preset = ParsePreset(raw.Preset, logger);
@@ -159,25 +124,82 @@ public static class ConfigLoader
             BalanceConstants.DefaultMaxCombinedKeyMultiplier,
             min: BalanceConstants.MinMaxCombinedKeyMultiplier);
 
-        double fleaMult = SanitizeNonNegative(
-            raw.FleaPriceMultiplier ?? custom?.FleaPriceMultiplier ?? baseDef.FleaPriceMultiplier,
-            baseDef.FleaPriceMultiplier);
-        double traderMult = SanitizeNonNegative(
-            raw.TraderPriceMultiplier ?? custom?.TraderPriceMultiplier ?? baseDef.TraderPriceMultiplier,
-            baseDef.TraderPriceMultiplier);
+        return new ResolvedSettings(
+            Enabled: raw.Enabled,
+            Preset: preset,
+            SpawnWeightMultiplier: spawnMult,
+            MaxCombinedKeyMultiplier: maxCombined,
+            ProtectCappedWorldKeySpawns: raw.ProtectCappedWorldKeySpawns,
+            DebugLogs: raw.DebugLogs,
+            Economy: new EconomySettings(
+                BanKeysFromFlea: raw.BanKeysFromFlea,
+                BanKeysFromFence: raw.BanKeysFromFence),
+            Distribution: ResolveContainerDistribution(preset, custom, baseDef.Distribution),
+            SmartRules: ResolveSmartRules(raw, custom, baseDef.SmartRules),
+            LooseLoot: ResolveLooseLoot(raw, custom, baseDef.LooseLoot),
+            TargetKeysPer100: ResolveTargets(custom?.TargetKeysPer100Containers, baseDef.TargetKeysPer100),
+            TierRatios: ResolveTierRatios(custom?.TierRatios, baseDef.TierRatios),
+            MapMultipliers: ResolveMapMultipliers(raw.MapMultipliers),
+            ContainerMultipliers: ResolveContainerMultipliers(raw.ContainerMultipliers, logger),
+            CustomContainerTargets: ResolveCustomContainerTargets(preset, custom?.CustomContainerTargets, logger));
+    }
 
-        bool enableLevel = raw.EnableLevelScaling ?? custom?.EnableLevelScaling ?? baseDef.EnableLevelScaling;
-        LevelCurveSettings levelCurve = ResolveLevelCurve(custom?.LevelCurve, baseDef.LevelCurve);
+    private static ContainerDistributionSettings ResolveContainerDistribution(
+        PresetName preset,
+        CustomPresetConfig? custom,
+        ContainerDistributionSettings fallback)
+    {
+        bool overrideDist = custom?.OverrideLootDistribution ?? fallback.OverrideLootDistribution;
+        int minH = Math.Clamp(
+            custom?.MinCellsH ?? fallback.MinCellsH,
+            BalanceConstants.MinContainerGridCells,
+            BalanceConstants.MaxContainerGridCells);
+        int minV = Math.Clamp(
+            custom?.MinCellsV ?? fallback.MinCellsV,
+            BalanceConstants.MinContainerGridCells,
+            BalanceConstants.MaxContainerGridCells);
 
-        bool enableHome = raw.EnableHomeMapBoost ?? custom?.EnableHomeMapBoost ?? baseDef.EnableHomeMapBoost;
+        IReadOnlyList<ItemCountWeight>? jacketCounts = preset == PresetName.Custom
+            ? SanitizeItemCounts(custom?.JacketsItemCounts)
+            : fallback.JacketsItemCounts;
+        IReadOnlyList<ItemCountWeight>? duffleCounts = preset == PresetName.Custom
+            ? SanitizeItemCounts(custom?.DuffleBagsItemCounts)
+            : fallback.DuffleBagsItemCounts;
+        IReadOnlyList<ItemCountWeight>? deadScavCounts = preset == PresetName.Custom
+            ? SanitizeItemCounts(custom?.DeadScavsItemCounts)
+            : fallback.DeadScavsItemCounts;
+
+        bool hasCustomCountOverride = preset == PresetName.Custom
+                                      && overrideDist
+                                      && (jacketCounts != null || duffleCounts != null || deadScavCounts != null);
+
+        return new ContainerDistributionSettings(
+            OverrideLootDistribution: overrideDist,
+            MinCellsH: minH,
+            MinCellsV: minV,
+            JacketsItemCounts: jacketCounts,
+            DuffleBagsItemCounts: duffleCounts,
+            DeadScavsItemCounts: deadScavCounts,
+            HasUserCustomItemCountOverride: hasCustomCountOverride);
+    }
+
+    private static SmartRulesSettings ResolveSmartRules(
+        DynamicKeyLootConfig raw,
+        CustomPresetConfig? custom,
+        SmartRulesSettings fallback)
+    {
+        bool enableLevel = raw.EnableLevelScaling ?? custom?.EnableLevelScaling ?? fallback.EnableLevelScaling;
+        LevelCurveSettings levelCurve = ResolveLevelCurve(custom?.LevelCurve, fallback.LevelCurve);
+
+        bool enableHome = raw.EnableHomeMapBoost ?? custom?.EnableHomeMapBoost ?? fallback.EnableHomeMapBoost;
         double homeMult = SanitizeFinite(
-            raw.HomeMapBoostMultiplier ?? custom?.HomeMapBoostMultiplier ?? baseDef.HomeMapBoostMultiplier,
-            baseDef.HomeMapBoostMultiplier,
+            raw.HomeMapBoostMultiplier ?? custom?.HomeMapBoostMultiplier ?? fallback.HomeMapBoostMultiplier,
+            fallback.HomeMapBoostMultiplier,
             min: BalanceConstants.NeutralMultiplier);
 
         double? explicitOwnedMult = raw.OwnedKeyMultiplier ?? custom?.OwnedKeyMultiplier;
         double ownedMult = Math.Clamp(
-            SanitizeNonNegative(explicitOwnedMult ?? baseDef.OwnedKeyMultiplier, baseDef.OwnedKeyMultiplier),
+            SanitizeNonNegative(explicitOwnedMult ?? fallback.OwnedKeyMultiplier, fallback.OwnedKeyMultiplier),
             0.0,
             BalanceConstants.NeutralMultiplier);
 
@@ -186,71 +208,70 @@ public static class ConfigLoader
                            ?? custom?.EnableOwnedKeyDampening
                            ?? (explicitOwnedMult.HasValue && ownedMult < BalanceConstants.NeutralMultiplier
                                ? true
-                               : baseDef.EnableOwnedKeyDampening);
+                               : fallback.EnableOwnedKeyDampening);
         bool exemptJackpots = raw.ExemptJackpotKeysFromDampening
                               ?? custom?.ExemptJackpotKeysFromDampening
-                              ?? baseDef.ExemptJackpotKeysFromDampening;
+                              ?? fallback.ExemptJackpotKeysFromDampening;
 
-        bool enableQuest = raw.EnableQuestKeyBoost ?? custom?.EnableQuestKeyBoost ?? baseDef.EnableQuestKeyBoost;
+        bool enableQuest = raw.EnableQuestKeyBoost ?? custom?.EnableQuestKeyBoost ?? fallback.EnableQuestKeyBoost;
         double questMult = SanitizeFinite(
-            raw.QuestKeyBoostMultiplier ?? custom?.QuestKeyBoostMultiplier ?? baseDef.QuestKeyBoostMultiplier,
-            baseDef.QuestKeyBoostMultiplier,
+            raw.QuestKeyBoostMultiplier ?? custom?.QuestKeyBoostMultiplier ?? fallback.QuestKeyBoostMultiplier,
+            fallback.QuestKeyBoostMultiplier,
             min: BalanceConstants.NeutralMultiplier);
 
-        bool enableLoose = raw.EnableLooseKeyBoost ?? custom?.EnableLooseKeyBoost ?? baseDef.EnableLooseKeyBoost;
-        double looseMult = SanitizeNonNegative(
-            raw.LooseKeyMultiplier ?? custom?.LooseKeyMultiplier ?? baseDef.LooseKeyMultiplier,
-            baseDef.LooseKeyMultiplier);
-        double maxLooseProb = Math.Clamp(
-            SanitizeNonNegative(
-                raw.MaxLooseKeyProbability ?? custom?.MaxLooseKeyProbability ?? baseDef.MaxLooseKeyProbability,
-                baseDef.MaxLooseKeyProbability),
-            BalanceConstants.MinLooseSaturationCeiling,
-            BalanceConstants.MaxLooseSaturationCeiling);
+        return new SmartRulesSettings(
+            EnableLevelScaling: enableLevel,
+            LevelCurve: levelCurve,
+            EnableHomeMapBoost: enableHome,
+            HomeMapBoostMultiplier: homeMult,
+            EnableOwnedKeyDampening: enableOwned,
+            OwnedKeyMultiplier: ownedMult,
+            ExemptJackpotKeysFromDampening: exemptJackpots,
+            EnableQuestKeyBoost: enableQuest,
+            QuestKeyBoostMultiplier: questMult);
+    }
 
-        bool overrideDist = custom?.OverrideLootDistribution ?? baseDef.OverrideLootDistribution;
-        int minH = Math.Clamp(
-            custom?.MinCellsH ?? baseDef.MinCellsH,
-            BalanceConstants.MinContainerGridCells,
-            BalanceConstants.MaxContainerGridCells);
-        int minV = Math.Clamp(
-            custom?.MinCellsV ?? baseDef.MinCellsV,
-            BalanceConstants.MinContainerGridCells,
-            BalanceConstants.MaxContainerGridCells);
+    private static LooseLootSettings ResolveLooseLoot(
+        DynamicKeyLootConfig raw,
+        CustomPresetConfig? custom,
+        LooseLootSettings fallback) =>
+        new(
+            EnableLooseKeyBoost: raw.EnableLooseKeyBoost ?? custom?.EnableLooseKeyBoost ?? fallback.EnableLooseKeyBoost,
+            LooseKeyMultiplier: SanitizeNonNegative(
+                raw.LooseKeyMultiplier ?? custom?.LooseKeyMultiplier ?? fallback.LooseKeyMultiplier,
+                fallback.LooseKeyMultiplier),
+            MaxLooseKeyProbability: Math.Clamp(
+                SanitizeNonNegative(
+                    raw.MaxLooseKeyProbability ?? custom?.MaxLooseKeyProbability ?? fallback.MaxLooseKeyProbability,
+                    fallback.MaxLooseKeyProbability),
+                BalanceConstants.MinLooseSaturationCeiling,
+                BalanceConstants.MaxLooseSaturationCeiling));
 
-        IReadOnlyList<ItemCountWeight>? jacketCounts = preset == PresetName.Custom
-            ? SanitizeItemCounts(custom?.JacketsItemCounts)
-            : baseDef.JacketsItemCounts;
-        IReadOnlyList<ItemCountWeight>? duffleCounts = preset == PresetName.Custom
-            ? SanitizeItemCounts(custom?.DuffleBagsItemCounts)
-            : baseDef.DuffleBagsItemCounts;
-        IReadOnlyList<ItemCountWeight>? deadScavCounts = preset == PresetName.Custom
-            ? SanitizeItemCounts(custom?.DeadScavsItemCounts)
-            : baseDef.DeadScavsItemCounts;
-
-        bool hasCustomCountOverride = preset == PresetName.Custom
-                                      && overrideDist
-                                      && (jacketCounts != null || duffleCounts != null || deadScavCounts != null);
-
-        TargetKeysPer100Settings targets = ResolveTargets(custom?.TargetKeysPer100Containers, baseDef.TargetKeysPer100);
-        TierRatiosSettings tierRatios = ResolveTierRatios(custom?.TierRatios, baseDef.TierRatios);
-
+    private static FrozenDictionary<string, double> ResolveMapMultipliers(Dictionary<string, double>? rawMapMultipliers)
+    {
         var mapMultipliers = new Dictionary<string, double>(BalanceConstants.DefaultMapMultipliers, StringComparer.OrdinalIgnoreCase);
-        if (raw.MapMultipliers != null)
+        if (rawMapMultipliers != null)
         {
-            foreach (var (k, v) in raw.MapMultipliers)
+            foreach (var (k, v) in rawMapMultipliers)
             {
                 if (!string.IsNullOrWhiteSpace(k))
                 {
-                    mapMultipliers[CanonicalizeMapSlug(k)] = SanitizeNonNegative(v, BalanceConstants.NeutralMultiplier);
+                    mapMultipliers[MapSlugResolver.CanonicalizeMapSlug(k)] = SanitizeNonNegative(v, BalanceConstants.NeutralMultiplier);
                 }
             }
         }
 
+        return mapMultipliers.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static FrozenDictionary<ContainerFamily, double> ResolveContainerMultipliers(
+        Dictionary<string, double>? rawContainerMultipliers,
+        ISptLogger<ConfigProvider>? logger)
+    {
         var containerMultipliers = new Dictionary<ContainerFamily, double>();
-        if (raw.ContainerMultipliers != null)
+        if (rawContainerMultipliers != null)
         {
-            foreach (var (k, v) in raw.ContainerMultipliers)
+            foreach (var (k, v) in rawContainerMultipliers)
             {
                 if (TryParseContainerFamily(k, out var fam))
                 {
@@ -263,10 +284,18 @@ public static class ConfigLoader
             }
         }
 
+        return containerMultipliers.ToFrozenDictionary();
+    }
+
+    private static FrozenDictionary<MongoId, double> ResolveCustomContainerTargets(
+        PresetName preset,
+        Dictionary<string, double>? rawCustomTargets,
+        ISptLogger<ConfigProvider>? logger)
+    {
         var customTargets = new Dictionary<MongoId, double>();
-        if (preset == PresetName.Custom && custom?.CustomContainerTargets != null)
+        if (preset == PresetName.Custom && rawCustomTargets != null)
         {
-            foreach (var (idStr, targetVal) in custom.CustomContainerTargets)
+            foreach (var (idStr, targetVal) in rawCustomTargets)
             {
                 if (TemplateTraversal.TryParseMongoId(idStr, out var cid))
                 {
@@ -286,40 +315,7 @@ public static class ConfigLoader
             }
         }
 
-        return new ResolvedSettings(
-            Enabled: enabled,
-            Preset: preset,
-            SpawnWeightMultiplier: spawnMult,
-            MaxCombinedKeyMultiplier: maxCombined,
-            FleaPriceMultiplier: fleaMult,
-            TraderPriceMultiplier: traderMult,
-            BanKeysFromFence: raw.BanKeysFromFence,
-            OverrideLootDistribution: overrideDist,
-            MinCellsH: minH,
-            MinCellsV: minV,
-            JacketsItemCounts: jacketCounts,
-            DuffleBagsItemCounts: duffleCounts,
-            DeadScavsItemCounts: deadScavCounts,
-            HasUserCustomItemCountOverride: hasCustomCountOverride,
-            EnableLevelScaling: enableLevel,
-            LevelCurve: levelCurve,
-            EnableHomeMapBoost: enableHome,
-            HomeMapBoostMultiplier: homeMult,
-            EnableOwnedKeyDampening: enableOwned,
-            OwnedKeyMultiplier: ownedMult,
-            ExemptJackpotKeysFromDampening: exemptJackpots,
-            EnableQuestKeyBoost: enableQuest,
-            QuestKeyBoostMultiplier: questMult,
-            EnableLooseKeyBoost: enableLoose,
-            LooseKeyMultiplier: looseMult,
-            MaxLooseKeyProbability: maxLooseProb,
-            ProtectCappedWorldKeySpawns: raw.ProtectCappedWorldKeySpawns,
-            DebugLogs: raw.DebugLogs,
-            TargetKeysPer100: targets,
-            TierRatios: tierRatios,
-            MapMultipliers: mapMultipliers.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase),
-            ContainerMultipliers: containerMultipliers.ToFrozenDictionary(),
-            CustomContainerTargets: customTargets.ToFrozenDictionary());
+        return customTargets.ToFrozenDictionary();
     }
 
     public static string ReadEmbeddedDefaultConfig() =>
@@ -343,22 +339,6 @@ public static class ConfigLoader
         var raw = JsonSerializer.Deserialize<DynamicKeyLootConfig>(defaultText, JsoncOptions)
                   ?? new DynamicKeyLootConfig();
         return Resolve(raw, logger);
-    }
-
-    private static string CanonicalizeMapSlug(string rawKey)
-    {
-        string trimmed = rawKey.Trim();
-        if (BalanceConstants.MapIdToFriendlySlug.TryGetValue(trimmed, out string? friendlySlug))
-        {
-            return friendlySlug;
-        }
-
-        if (string.Equals(trimmed, "streets_of_tarkov", StringComparison.OrdinalIgnoreCase))
-        {
-            return "streets";
-        }
-
-        return trimmed;
     }
 
     private static void LogCustomExtensionKeys(CustomPresetConfig custom, ISptLogger<ConfigProvider>? logger)
@@ -393,83 +373,6 @@ public static class ConfigLoader
         {
             LogUnknownExtensionKeys(list[i]?.ExtensionData, $"{scopeLabel}[{i}]", logger);
         }
-    }
-
-    private static int? TryDetectConfigVersion(
-        string rawText,
-        out bool validJson,
-        out bool wasExplicitlyDisabled)
-    {
-        wasExplicitlyDisabled = false;
-        var docOpts = new JsonDocumentOptions
-        {
-            CommentHandling = JsonCommentHandling.Skip,
-            AllowTrailingCommas = true
-        };
-
-        try
-        {
-            using var doc = JsonDocument.Parse(rawText, docOpts);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                validJson = false;
-                return null;
-            }
-
-            validJson = true;
-            if (doc.RootElement.TryGetProperty("enabled", out var enabledEl)
-                && enabledEl.ValueKind == JsonValueKind.False)
-            {
-                wasExplicitlyDisabled = true;
-            }
-            else if (doc.RootElement.TryGetProperty("preset", out var presetEl)
-                     && presetEl.ValueKind == JsonValueKind.String
-                     && string.Equals(presetEl.GetString()?.Trim(), "Disabled", StringComparison.OrdinalIgnoreCase))
-            {
-                wasExplicitlyDisabled = true;
-            }
-
-            if (doc.RootElement.TryGetProperty("configVersion", out var verEl)
-                && verEl.ValueKind == JsonValueKind.Number
-                && verEl.TryGetInt32(out int ver))
-            {
-                return ver;
-            }
-
-            return null;
-        }
-        catch
-        {
-            validJson = false;
-            return null;
-        }
-    }
-
-    private static string CreateNonClobberingBackup(
-        string modDir,
-        string sourceConfigPath,
-        string versionLabel,
-        ISptLogger<ConfigProvider>? logger)
-    {
-        string baseName = $"config.{versionLabel}.backup.jsonc";
-        string destPath = System.IO.Path.Combine(modDir, baseName);
-        if (File.Exists(destPath))
-        {
-            string stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff");
-            baseName = $"config.{versionLabel}.{stamp}.backup.jsonc";
-            destPath = System.IO.Path.Combine(modDir, baseName);
-        }
-
-        try
-        {
-            File.Copy(sourceConfigPath, destPath, overwrite: false);
-        }
-        catch (Exception ex)
-        {
-            logger?.Warning($"[DynamicKeyLoot] Could not create config backup '{destPath}': {ex.Message}");
-        }
-
-        return baseName;
     }
 
     private static void TryWriteFileUtf8NoBom(string path, string content, ISptLogger<ConfigProvider>? logger)
@@ -512,8 +415,7 @@ public static class ConfigLoader
             return PresetName.Hardcore;
         }
 
-        if (string.Equals(trimmed, nameof(PresetName.Balanced), StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Disabled", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(trimmed, nameof(PresetName.Balanced), StringComparison.OrdinalIgnoreCase))
         {
             return PresetName.Balanced;
         }
@@ -598,7 +500,7 @@ public static class ConfigLoader
             Apex: SanitizeNonNegative(dto.Apex ?? fallback.Apex, fallback.Apex));
     }
 
-    private static IReadOnlyList<ItemCountWeight>? SanitizeItemCounts(List<ItemCountWeight>? rawList)
+    private static List<ItemCountWeight>? SanitizeItemCounts(List<ItemCountWeight>? rawList)
     {
         if (rawList is not { Count: > 0 })
         {

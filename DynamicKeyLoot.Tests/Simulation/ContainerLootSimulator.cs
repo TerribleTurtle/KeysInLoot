@@ -119,8 +119,8 @@ public static class ContainerLootSimulator
         var rawConfig = new DynamicKeyLootConfig
         {
             ConfigVersion = BalanceConstants.CurrentConfigVersion,
-            Enabled = !string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase),
-            Preset = string.Equals(presetName, "Disabled", StringComparison.OrdinalIgnoreCase) ? "Balanced" : presetName
+            Enabled = true,
+            Preset = presetName
         };
         configure?.Invoke(rawConfig);
         var configProvider = new ConfigProvider(ConfigLoader.Resolve(rawConfig), AppContext.BaseDirectory);
@@ -147,7 +147,6 @@ public static class ContainerLootSimulator
             configProvider,
             keyCatalog,
             env.TemplateTable,
-            env.TradersTable,
             env.TraderConfig,
             env.RagfairConfig,
             TestLoggerProxy.Create<EconomyFeature>());
@@ -186,8 +185,7 @@ public static class ContainerLootSimulator
             configProvider,
             keyCatalog,
             env.LocationTable,
-            economyFeature,
-            gridFeature,
+            [gridFeature, economyFeature],
             [containerLootFeature, looseLootFeature],
             TestLoggerProxy.Create<DynamicKeyLootLatePlugin>());
 

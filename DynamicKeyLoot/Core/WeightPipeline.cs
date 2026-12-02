@@ -36,8 +36,7 @@ public sealed class WeightPipeline
         ContainerFamily containerFamily,
         RaidSnapshot snapshot,
         ResolvedSettings settings,
-        Func<string, MongoId, int?> liveLootMaxSpawnLimit,
-        IReadOnlySet<MongoId>? dynamicCappedWorldKeys = null)
+        IReadOnlySet<MongoId>? cappedWorldKeyIds = null)
     {
         int count = keys.Count;
         var baseRuleMult = new double[count];
@@ -76,7 +75,7 @@ public sealed class WeightPipeline
         for (int i = 0; i < count; i++)
         {
             KeyDescriptor key = keys[i];
-            if (IsGloballyCappedWorldKey(key, settings, liveLootMaxSpawnLimit, dynamicCappedWorldKeys))
+            if (IsGloballyCappedWorldKey(key, settings, cappedWorldKeyIds))
             {
                 baseRuleMult[i] = 0.0;
                 w1[i] = 0.0;
@@ -233,34 +232,10 @@ public sealed class WeightPipeline
     public static bool IsGloballyCappedWorldKey(
         KeyDescriptor key,
         ResolvedSettings settings,
-        Func<string, MongoId, int?> liveLootMaxSpawnLimit,
-        IReadOnlySet<MongoId>? dynamicCappedWorldKeys = null)
-    {
-        if (!settings.ProtectCappedWorldKeySpawns)
-        {
-            return false;
-        }
-
-        if (dynamicCappedWorldKeys != null && dynamicCappedWorldKeys.Contains(key.Id))
-        {
-            return true;
-        }
-
-        if (key.CappedLooseSpawnMaps.Count == 0)
-        {
-            return false;
-        }
-
-        foreach (string map in key.CappedLooseSpawnMaps)
-        {
-            if (liveLootMaxSpawnLimit(map, key.Id) == BalanceConstants.SingleCopyWorldSpawnCap)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+        IReadOnlySet<MongoId>? cappedWorldKeyIds = null) =>
+        settings.ProtectCappedWorldKeySpawns
+        && cappedWorldKeyIds != null
+        && cappedWorldKeyIds.Contains(key.Id);
 
     public static double ResolveContainerTierRatio(
         KeyDescriptor key,

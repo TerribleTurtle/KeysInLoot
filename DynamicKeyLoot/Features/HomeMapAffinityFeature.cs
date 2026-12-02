@@ -15,8 +15,8 @@ public sealed class HomeMapAffinityFeature : IKeyWeightFeature
 
     public bool IsActive(LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings) =>
         !target.IsLooseLoot
-        && settings.EnableHomeMapBoost
-        && settings.HomeMapBoostMultiplier > BalanceConstants.NeutralMultiplier
+        && settings.SmartRules.EnableHomeMapBoost
+        && settings.SmartRules.HomeMapBoostMultiplier > BalanceConstants.NeutralMultiplier
         && !string.IsNullOrWhiteSpace(snapshot.MapId);
 
     public double Evaluate(KeyDescriptor key, LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings)
@@ -27,7 +27,7 @@ public sealed class HomeMapAffinityFeature : IKeyWeightFeature
         }
 
         return key.HomeMaps.Contains(snapshot.MapId)
-            ? settings.HomeMapBoostMultiplier
+            ? settings.SmartRules.HomeMapBoostMultiplier
             : BalanceConstants.NeutralMultiplier;
     }
 }

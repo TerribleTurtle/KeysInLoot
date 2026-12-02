@@ -1,4 +1,5 @@
 using DynamicKeyLoot.Core;
+using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 
 namespace DynamicKeyLoot.Features;
@@ -11,6 +12,25 @@ public interface IStartupFeature
 {
     int Order { get; }
     void Apply();
+}
+
+/// <summary>
+/// Late post-load feature executed during <c>DynamicKeyLootLatePlugin</c> (<c>1,000,000</c>),
+/// after <see cref="IKeyCatalog.Hydrate"/> re-hydrates late-loaded keys and before map transformers register.
+/// </summary>
+public interface IPostLoadFeature
+{
+    int PostLoadOrder { get; }
+    void OnPostLoad();
+}
+
+/// <summary>
+/// Provides pre-mod vanilla and post-load effective <c>CellsH * CellsV</c> container grid areas.
+/// </summary>
+public interface IContainerGridProvider
+{
+    int GetVanillaGridArea(MongoId containerId);
+    int GetPostGridArea(MongoId containerId);
 }
 
 /// <summary>

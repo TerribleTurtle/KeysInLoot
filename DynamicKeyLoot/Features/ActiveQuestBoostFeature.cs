@@ -14,8 +14,8 @@ public sealed class ActiveQuestBoostFeature : IKeyWeightFeature
     public WeightPhase Phase => WeightPhase.PerKeyFilter;
 
     public bool IsActive(LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings) =>
-        settings.EnableQuestKeyBoost
-        && settings.QuestKeyBoostMultiplier > BalanceConstants.NeutralMultiplier
+        settings.SmartRules.EnableQuestKeyBoost
+        && settings.SmartRules.QuestKeyBoostMultiplier > BalanceConstants.NeutralMultiplier
         && !snapshot.ActivePlayers.IsDefaultOrEmpty;
 
     public double Evaluate(KeyDescriptor key, LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings)
@@ -42,7 +42,7 @@ public sealed class ActiveQuestBoostFeature : IKeyWeightFeature
         }
 
         return (!allOwn && anyPlayerNeedsForActiveQuest)
-            ? settings.QuestKeyBoostMultiplier
+            ? settings.SmartRules.QuestKeyBoostMultiplier
             : BalanceConstants.NeutralMultiplier;
     }
 }

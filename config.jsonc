@@ -7,7 +7,8 @@
   // ==========================================================================
   // Editing notes:
   //   - Lines starting with // are comments and are ignored by the server.
-  //   - Leaving an option as null uses your active preset's built-in default.
+  //   - Only Section 3 options (Smart Dynamic Rules) use null to inherit your active
+  //     preset's built-in default. Section 1 and Section 2 toggles/numbers must not be null.
   //   - Save the file and restart the SPT server for changes to take effect.
   //
   // Set "enabled" to false to turn the mod off completely without deleting it.
@@ -15,43 +16,52 @@
 
   // Pick a preset ("Balanced" is default and needs no edits for most players):
   //   - "Balanced" (Default):
-  //       15.0 keys/100 Jackets (17.5 on Customs Dorms), 5.5 Drawers, 3.5 Duffles & Safes,
-  //       2.5 Dead Scavs; vanilla 2x2 Jacket grids & 1.0x prices; 1.6x map tilt;
-  //       -35% anti-dupe on standard keys; 3.0x active quest boost; 4.0x world loose boost (15% cap).
+  //       ~1 key in 7 Jackets (15.0/100; 17.5 on Customs), ~1 in 18 Drawers (5.5/100),
+  //       ~1 in 29 Duffles & Safes (3.5/100), ~1 in 40 Dead Scavs (2.5/100); full high-tier odds
+  //       at Level 22; 35% fewer owned duplicates; 3x active quest boost; 1.6x local-map boost;
+  //       4x world spawns (up to 15%).
   //   - "Hardcore" (No-Flea Grounded):
-  //       10.0 Jackets, 4.8 Drawers, 2.5 Duffles & Safes, 2.0 Dead Scavs; vanilla 2x2 grids
-  //       & 1.0x prices; 2x rarer top keys; slower L32 curve; anti-dupe OFF (keeps duplicate
-  //       keys flowing for Therapist roubles & 400k Cultist Circle sacrifices); 2.0x quest & 2.2x map tilt.
+  //       ~1 in 10 Jackets (10.0/100), ~1 in 21 Drawers (4.8/100), ~1 in 40 Duffles & Safes (2.5/100),
+  //       ~1 in 50 Dead Scavs (2.0/100); 2x rarer top keys; full odds at Level 32; owned duplicates
+  //       kept for Therapist sales & Cultist Circle sacrifices; 2x active quest boost;
+  //       2.2x local-map boost; 3x world spawns (up to 15%).
   //   - "Casual" (Short-Session Friendly):
-  //       28.0 Jackets (28% 2-item rolls on untouched 2x2 grid so extra keys do not displace barter loot),
-  //       9.5 Drawers, 8.0 Duffles & Safes, 6.0 Dead Scavs; 1.0x prices; fast L16 curve; Colored Keycards
-  //       unlocked in all containers; -55% anti-dupe; 4.0x quest boost; 3.0x map tilt; 8.0x loose boost (25% cap).
+  //       ~1 in 4 Jackets (28.0/100; adds a 28% chance for 2-item Jacket rolls), ~1 in 11 Drawers
+  //       (9.5/100), ~1 in 13 Duffles & Safes (8.0/100), ~1 in 17 Dead Scavs (6.0/100); Colored
+  //       Keycards unlocked in all containers; full odds at Level 16; 55% fewer owned duplicates;
+  //       4x active quest boost; 3x local-map boost; 8x world spawns (up to 25%).
   //   - "Custom":
-  //       Uses the full manual "custom" block at the bottom of this file.
-  //   - "Disabled":
-  //       Turns all Dynamic Key Loot features off (equivalent to "enabled": false).
+  //       Uses the full manual "custom" block in Section 5 (keep Section 3 set to null).
   "preset": "Balanced",
 
   // ==========================================================================
-  // 2. QUICK GLOBAL DIALS (WORK ON EVERY PRESET)
+  // 2. QUICK GLOBAL DIALS & SAFETY TOGGLES (WORK ON EVERY PRESET; NOT NULL)
   // ==========================================================================
-  // Master container drop-rate dial (1.0 = preset default, 1.5 = +50% more keys, 0.5 = half).
+  // Master container key-odds dial (1.0 = preset default, 1.5 = ~+35-48% more keys
+  // [~+40% on Balanced Jackets], 0.5 = roughly half). Must be a number >= 0.0 (not null).
   "spawnWeightMultiplier": 1.0,
 
   // Safety ceiling on stacked per-key smart rules (Level * AntiDupe * ActiveQuest <= 15.0x)
-  // so no single key can ever monopolize a container or world hook.
+  // so no single key can ever monopolize a container or world spawn. Must be >= 1.0 (not null).
   "maxCombinedKeyMultiplier": 15.0,
 
-  // Key price multipliers: leave null to use your preset (1.0 across all built-in presets,
-  // performing ZERO startup price edits so Hideout Cultist Circle 350k/400k RUB thresholds,
-  // Item Valuation tooltips, and Live Flea Prices stay 100% vanilla).
-  // Set e.g. 0.5 to halve Flea or Trader/Handbook key prices (syncs Therapist LL4's cash Labs card too).
-  "fleaPriceMultiplier": null,
-  "traderPriceMultiplier": null,
+  // Opt-in toggle to block all cataloged keys & keycards from the Flea Market (useful for
+  // self-found key progression without disabling the rest of the Flea Market). Defaults to false.
+  "banKeysFromFlea": false,
 
-  // Opt-in toggle to block all 217 keys from Fence's shop. Defaults to false on all presets
+  // Opt-in toggle to block all cataloged keys & keycards from Fence's shop. Defaults to false
   // because SPT 4.1.x already blocks Keycards and caps Fence mechanical keys at <= 15,000 RUB.
   "banKeysFromFence": false,
+
+  // Keeps single-copy (1-per-raid) world keys (Relaxation, Skybridge, Labs residential, plus any
+  // modded single-copy keys) out of containers globally so a container roll cannot consume their
+  // world spawn. Automatically unlocks if another mod raises or removes their per-raid spawn limit.
+  // Must be true or false (not null).
+  "protectCappedWorldKeySpawns": true,
+
+  // Logs startup container grid details and each raid's map, party level, and active player count.
+  // Must be true or false (not null).
+  "debugLogs": false,
 
   // ==========================================================================
   // 3. SMART DYNAMIC RULES (null = USE PRESET DEFAULT, OR SET true/false/NUMBER)
@@ -64,32 +74,38 @@
   //   3. Anti-Dupe & Active Quest: Reduces already-owned standard keys and boosts unowned
   //      active quest keys so owning most keys naturally cuts down duplicate clutter.
 
+  // true/false, or null for preset default (true on Hardcore/Balanced/Casual).
   "enableLevelScaling": null,
 
+  // homeMapBoostMultiplier: >= 1.0 (null = preset: 2.2 Hardcore, 1.6 Balanced, 3.0 Casual).
   "enableHomeMapBoost": null,
   "homeMapBoostMultiplier": null,
 
+  // ownedKeyMultiplier: Decimal 0.0-1.0 (NOT a percentage!):
+  //   0.65 = 35% fewer owned duplicates (Balanced), 0.45 = 55% fewer (Casual),
+  //   1.0 = off (Hardcore), 0.0 = remove owned standard keys.
+  // Note: 1-use keys are always spared; exemptJackpotKeysFromDampening also spares all 13 Keycards,
+  // 29 limited 1..10-use keys, Chekannaya 15, and <=10-use modded keys.
   "enableOwnedKeyDampening": null,
   "ownedKeyMultiplier": null,
   "exemptJackpotKeysFromDampening": null,
 
+  // questKeyBoostMultiplier: >= 1.0 (null = preset: 2.0 Hardcore, 3.0 Balanced, 4.0 Casual).
   "enableQuestKeyBoost": null,
   "questKeyBoostMultiplier": null,
 
-  // Lifts ultra-low (0.05%-0.3%) static world key spawns smoothly up to maxLooseKeyProbability
-  // while leaving generous hooks (>= cap, or 100% guaranteed) untouched and keeping Mixed
-  // valuable spawns (Giving Tree, Marked Rooms) at 100% vanilla GPU/LedX drop rates.
+  // Lifts ultra-low (0.05%-0.3%) world key spawns smoothly toward maxLooseKeyProbability while
+  // scaling non-guaranteed key spots with your level, active quests, and owned-key rules.
+  // Generous spots (>= maxLooseKeyProbability) are never boosted higher (though early-level rarity
+  // scaling and anti-duplicate rules still apply to non-guaranteed spots; 100% guaranteed spawns
+  // keep their 100% spawn rate), and mixed valuable spots (Giving Tree, Marked Rooms) keep 100% of
+  // their vanilla GPU/LedX drop rates.
+  //   - looseKeyMultiplier: >= 0.0 odds multiplier (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual).
+  //   - maxLooseKeyProbability: Decimal 0.01-0.95 (NOT a percentage! Use 0.15 for 15%, 0.25 for 25%;
+  //     typing 15 clamps to 0.95 = 95%).
   "enableLooseKeyBoost": null,
   "looseKeyMultiplier": null,
   "maxLooseKeyProbability": null,
-
-  // Keeps world-capped keys (LootMaxSpawnLimits == 1: Relaxation, Skybridge, Labs residential)
-  // out of containers globally across all maps so a container roll cannot consume their map cap.
-  // Automatically unlocks if you use a mod that raises or removes LootMaxSpawnLimits.
-  "protectCappedWorldKeySpawns": true,
-
-  // Logs startup container grid-area snapshots and per-raid map, party level, and active player count.
-  "debugLogs": false,
 
   // ==========================================================================
   // 4. PER-MAP & PER-CONTAINER MULTIPLIERS (OPTIONAL FINE-TUNING)
@@ -97,22 +113,34 @@
   // Case-insensitive map multipliers merged over built-in defaults:
   // Customs gets 1.20x (preserving Dorms' iconic vanilla Jacket status at 17.5/100 on Balanced)
   // and paid entry-card maps (Laboratory, Labyrinth) get 1.25x. Set 1.0 to flatten any of them.
+  //
+  // All 13 built-in map slugs (case-insensitive; EFT internal IDs & modded map IDs also work):
+  //   "customs" (bigmap), "factory_day" (factory4_day), "factory_night" (factory4_night),
+  //   "ground_zero" (sandbox), "ground_zero_high" (sandbox_high), "interchange",
+  //   "laboratory", "labyrinth", "lighthouse", "reserve" (rezervbase),
+  //   "shoreline", "streets" (tarkovstreets), "woods"
+  // Note: Factory Day/Night and Ground Zero Low/High use separate slugs.
   "mapMultipliers": {
     "customs": 1.20,
     "laboratory": 1.25,
     "labyrinth": 1.25
   },
 
-  // Optional multipliers by container family:
-  // Valid keys: "jacket", "duffleBag", "deadScav", "filingCabinetDrawer", "safe" (plus "drawer", "duffle", "safes", etc.)
+  // Optional multipliers by container family (case-insensitive).
+  // Exact supported keys:
+  //   Jackets:  "jacket", "jackets"
+  //   Duffles:  "duffle", "duffleBag", "duffleBags"
+  //   Scavs:    "deadScav", "deadScavs"
+  //   Drawers:  "drawer", "drawers", "filingCabinet", "filingCabinetDrawer"
+  //   Safes:    "safe", "safes"
   "containerMultipliers": {},
 
   // ==========================================================================
   // 5. FULL SANDBOX OVERRIDES (USED ONLY WHEN "preset": "Custom")
   // ==========================================================================
+  // IMPORTANT: Keep Section 3 (Smart Dynamic Rules) set to null when using "preset": "Custom".
+  // Any non-null option in Section 3 overrides the matching field inside "custom" below.
   "custom": {
-    "fleaPriceMultiplier": 1.0,
-    "traderPriceMultiplier": 1.0,
     "enableLevelScaling": true,
     "levelCurve": {
       "minLevel": 1,
@@ -134,6 +162,9 @@
     "enableLooseKeyBoost": true,
     "looseKeyMultiplier": 4.0,
     "maxLooseKeyProbability": 0.15,
+    // Set overrideLootDistribution to true to activate minCellsH, minCellsV, and *ItemCounts below.
+    // Applies to Jackets, Duffle Bags, and Dead Scavs only (never Filing Cabinets, Safes, or customContainerTargets).
+    // minCellsH / minCellsV (1-14) only expand smaller containers and never shrink them; null *ItemCounts keep vanilla rolls.
     "overrideLootDistribution": false,
     "minCellsH": 2,
     "minCellsV": 2,
@@ -147,6 +178,8 @@
       "filingCabinetDrawer": 5.5,
       "safe": 3.5
     },
+    // Relative weights by key rarity tier.
+    // "notExist" applies to uncurated modded keys whose vanilla RarityPvE is "NotExist" or unrecognized.
     "tierRatios": {
       "key": {
         "notExist": 1.0,

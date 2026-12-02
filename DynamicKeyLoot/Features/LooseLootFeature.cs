@@ -10,9 +10,9 @@ namespace DynamicKeyLoot.Features;
 
 /// <summary>
 /// Registers raid-time <c>Location.LooseLoot.AddTransformer</c> callbacks that boost ultra-low Pure Key
-/// world spawn hooks via monotone odds-saturation while preserving guaranteed spawns (<c>IsAlwaysSpawn</c> /
-/// <c>Probability &gt;= 1.0</c>), generous vanilla hooks (<c>&gt;= maxLooseKeyProbability</c>), and 100% of
-/// Mixed valuable pool shares (Giving Tree, Marked Rooms).
+/// world spawns via monotone odds-saturation—preserving guaranteed spawns (<c>IsAlwaysSpawn</c> /
+/// <c>Probability &gt;= 1.0</c>), never boosting generous spots (<c>&gt;= maxLooseKeyProbability</c>) higher while
+/// scaling non-guaranteed spots by level/quest/owned-key rules, and keeping 100% of Mixed valuable pool shares.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class LooseLootFeature : ILocationFeature
@@ -62,13 +62,29 @@ public sealed class LooseLootFeature : ILocationFeature
             try
             {
                 ResolvedSettings settings = _configProvider.Settings;
-                if (!settings.Enabled || !settings.EnableLooseKeyBoost || _keyCatalog.Keys.Count == 0)
+                if (!settings.Enabled || !settings.LooseLoot.EnableLooseKeyBoost || _keyCatalog.Keys.Count == 0)
                 {
                     return looseLoot;
                 }
 
                 RaidSnapshot snapshot = _snapshotProvider.Capture(mapId);
-                return BuildTransformedLooseLoot(looseLoot, snapshot, settings);
+                if (looseLoot.Spawnpoints == null && !_looseLootBaselines.TryGetValue(looseLoot, out _))
+                {
+                    return looseLoot;
+                }
+
+                var (retainedSpawnpoints, pureKeySpots, mixedKeySpots, omittedSpots) =
+                    EvaluateLooseLootSpawnpoints(looseLoot, snapshot, settings);
+
+                if (settings.DebugLogs)
+                {
+                    string mapLabel = ContainerLootFeature.FormatMapDebugLabel(mapId, fallbackMapKey);
+                    string partyDesc = ContainerLootFeature.FormatPartyLevelDebugLabel(snapshot.PartyLevel);
+                    _logger.Info(
+                        $"[DynamicKeyLoot] Evaluated world key spawns on {mapLabel} (pureKeySpots: {pureKeySpots}, mixedSpots: {mixedKeySpots}, omittedZeroProb: {omittedSpots}, partyLevel: {partyDesc}, activePlayers: {snapshot.ActivePlayers.Length}).");
+                }
+
+                return looseLoot with { Spawnpoints = retainedSpawnpoints };
             }
             catch (Exception ex)
             {
@@ -84,7 +100,7 @@ public sealed class LooseLootFeature : ILocationFeature
         RaidSnapshot snapshot,
         ResolvedSettings settings)
     {
-        if (!settings.Enabled || !settings.EnableLooseKeyBoost)
+        if (!settings.Enabled || !settings.LooseLoot.EnableLooseKeyBoost)
         {
             return looseLoot;
         }
@@ -94,42 +110,14 @@ public sealed class LooseLootFeature : ILocationFeature
             return looseLoot;
         }
 
-        List<Spawnpoint> retainedSpawnpoints = EvaluateLooseLootSpawnpoints(
-            looseLoot,
-            snapshot,
-            settings,
-            mutateInPlace: false);
-
+        var (retainedSpawnpoints, _, _, _) = EvaluateLooseLootSpawnpoints(looseLoot, snapshot, settings);
         return looseLoot with { Spawnpoints = retainedSpawnpoints };
     }
 
-    public void TransformLooseLoot(
+    private (List<Spawnpoint> RetainedSpawnpoints, int PureKeySpots, int MixedKeySpots, int OmittedSpots) EvaluateLooseLootSpawnpoints(
         LooseLoot looseLoot,
         RaidSnapshot snapshot,
         ResolvedSettings settings)
-    {
-        if (!settings.Enabled || !settings.EnableLooseKeyBoost)
-        {
-            return;
-        }
-
-        if (looseLoot.Spawnpoints == null && !_looseLootBaselines.TryGetValue(looseLoot, out _))
-        {
-            return;
-        }
-
-        looseLoot.Spawnpoints = EvaluateLooseLootSpawnpoints(
-            looseLoot,
-            snapshot,
-            settings,
-            mutateInPlace: true);
-    }
-
-    private List<Spawnpoint> EvaluateLooseLootSpawnpoints(
-        LooseLoot looseLoot,
-        RaidSnapshot snapshot,
-        ResolvedSettings settings,
-        bool mutateInPlace)
     {
         Spawnpoint[] baselineSpawnpoints = _looseLootBaselines.GetValue(
             looseLoot,
@@ -137,6 +125,9 @@ public sealed class LooseLootFeature : ILocationFeature
 
         var catalogById = _keyCatalog.ById;
         var retainedSpawnpoints = new List<Spawnpoint>(baselineSpawnpoints.Length);
+        int pureKeySpots = 0;
+        int mixedKeySpots = 0;
+        int omittedSpots = 0;
 
         foreach (Spawnpoint sp in baselineSpawnpoints)
         {
@@ -146,10 +137,26 @@ public sealed class LooseLootFeature : ILocationFeature
                 continue;
             }
 
+            bool hasRootCatalogKey = false;
+            foreach (SptLootItem item in sp.Template.Items)
+            {
+                if (item != null && string.IsNullOrEmpty(item.ParentId) && catalogById.ContainsKey(item.Template))
+                {
+                    hasRootCatalogKey = true;
+                    break;
+                }
+            }
+
+            if (!hasRootCatalogKey)
+            {
+                retainedSpawnpoints.Add(sp);
+                continue;
+            }
+
             var rootTplByComposedKey = new Dictionary<string, MongoId>(StringComparer.Ordinal);
             foreach (SptLootItem item in sp.Template.Items)
             {
-                if (!string.IsNullOrEmpty(item.ParentId))
+                if (item == null || !string.IsNullOrEmpty(item.ParentId))
                 {
                     continue;
                 }
@@ -197,24 +204,20 @@ public sealed class LooseLootFeature : ILocationFeature
 
             SpawnpointBaseline baseline = _baselines.GetValue(sp, CreateSpawnpointBaseline);
 
+            if (allRootItemsAreCatalogKeys)
+            {
+                pureKeySpots++;
+            }
+            else
+            {
+                mixedKeySpots++;
+            }
+
             var (retain, newProb, newRelProbs) = allRootItemsAreCatalogKeys
                 ? EvaluatePureKeySpawnpoint(sp, sourceDists, rootTplByComposedKey, baseline, snapshot, settings)
                 : EvaluateMixedSpawnpoint(sp, sourceDists, rootTplByComposedKey, baseline, snapshot, settings);
 
-            if (mutateInPlace)
-            {
-                for (int i = 0; i < sourceDists.Length; i++)
-                {
-                    sourceDists[i].RelativeProbability = newRelProbs[i];
-                }
-
-                sp.Probability = newProb;
-                if (retain)
-                {
-                    retainedSpawnpoints.Add(sp);
-                }
-            }
-            else if (retain)
+            if (retain)
             {
                 var clonedDists = new LooseLootItemDistribution[sourceDists.Length];
                 for (int i = 0; i < sourceDists.Length; i++)
@@ -228,9 +231,13 @@ public sealed class LooseLootFeature : ILocationFeature
                     ItemDistribution = clonedDists
                 });
             }
+            else
+            {
+                omittedSpots++;
+            }
         }
 
-        return retainedSpawnpoints;
+        return (retainedSpawnpoints, pureKeySpots, mixedKeySpots, omittedSpots);
     }
 
     private static SpawnpointBaseline CreateSpawnpointBaseline(Spawnpoint s)
@@ -346,11 +353,11 @@ public sealed class LooseLootFeature : ILocationFeature
             return (true, baseline.BaseSpawnProbability, newRelProbs);
         }
 
-        double effectiveMultiplier = settings.LooseKeyMultiplier * avgMod;
+        double effectiveMultiplier = settings.LooseLoot.LooseKeyMultiplier * avgMod;
         double postProbability = ComputeSaturatedLooseProbability(
             baseline.BaseSpawnProbability,
             effectiveMultiplier,
-            settings.MaxLooseKeyProbability);
+            settings.LooseLoot.MaxLooseKeyProbability);
         return (postProbability > 0.0, postProbability, newRelProbs);
     }
 

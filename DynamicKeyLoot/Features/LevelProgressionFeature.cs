@@ -18,14 +18,14 @@ public sealed class LevelProgressionFeature : IKeyWeightFeature
     public WeightPhase Phase => WeightPhase.BaseScale;
 
     public bool IsActive(LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings) =>
-        settings.EnableLevelScaling && snapshot.PartyLevel.HasValue;
+        settings.SmartRules.EnableLevelScaling && snapshot.PartyLevel.HasValue;
 
     public double Evaluate(KeyDescriptor key, LootTarget target, RaidSnapshot snapshot, ResolvedSettings settings) =>
         EvaluateCurve(key, snapshot.PartyLevel, settings);
 
     public static double EvaluateCurve(KeyDescriptor key, int? partyLevel, ResolvedSettings settings)
     {
-        if (!settings.EnableLevelScaling || !partyLevel.HasValue)
+        if (!settings.SmartRules.EnableLevelScaling || !partyLevel.HasValue)
         {
             return BalanceConstants.NeutralMultiplier;
         }
@@ -35,7 +35,7 @@ public sealed class LevelProgressionFeature : IKeyWeightFeature
             return BalanceConstants.NeutralMultiplier;
         }
 
-        LevelCurveSettings c = settings.LevelCurve;
+        LevelCurveSettings c = settings.SmartRules.LevelCurve;
         int lvl = Math.Clamp(partyLevel.Value, c.MinLevel, c.MaxLevel);
 
         double atMin = key.Rarity == KeyRarity.Apex

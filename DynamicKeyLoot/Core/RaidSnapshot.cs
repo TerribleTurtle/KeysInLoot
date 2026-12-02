@@ -120,6 +120,7 @@ public sealed class SessionRouteTracker : StaticRouter
 
         private readonly Lock _sync = new();
         private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _lastLogoutUtcBySession = new();
+        private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _pendingFikaCreateUtcBySession = new();
         private Func<DateTimeOffset> _utcNow = static () => DateTimeOffset.UtcNow;
 
         private string? _lastRaidRoute;
@@ -143,7 +144,7 @@ public sealed class SessionRouteTracker : StaticRouter
                 return null;
             }
 
-            DateTimeOffset current = nowUtc ?? _utcNow();
+            DateTimeOffset current = nowUtc ?? Volatile.Read(ref _utcNow)();
             if ((current - ts) > LogoutMarkerTtl)
             {
                 _lastLogoutUtcBySession.TryRemove(new KeyValuePair<MongoId, DateTimeOffset>(sessionId, ts));
@@ -155,11 +156,12 @@ public sealed class SessionRouteTracker : StaticRouter
 
         public void Record(string url, MongoId sessionId, DateTimeOffset? timestampUtc = null)
         {
-            DateTimeOffset now = timestampUtc ?? _utcNow();
-            EvictExpiredLogouts(now);
+            DateTimeOffset now = timestampUtc ?? Volatile.Read(ref _utcNow)();
+            EvictExpiredMarkers(now);
 
             if (string.Equals(url, BalanceConstants.ClientLogoutRoute, StringComparison.OrdinalIgnoreCase))
             {
+                _pendingFikaCreateUtcBySession.TryRemove(sessionId, out _);
                 // Truncate to whole Unix seconds to match SPT ProfileActivityService.LastActive precision.
                 _lastLogoutUtcBySession[sessionId] = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds());
                 return;
@@ -167,26 +169,47 @@ public sealed class SessionRouteTracker : StaticRouter
 
             if (string.Equals(url, BalanceConstants.ClientGameStartRoute, StringComparison.OrdinalIgnoreCase))
             {
+                _pendingFikaCreateUtcBySession.TryRemove(sessionId, out _);
                 // Clear any prior logout marker when the player logs back into the game.
                 _lastLogoutUtcBySession.TryRemove(sessionId, out _);
                 return;
             }
 
-            if (string.Equals(url, BalanceConstants.LocalRaidStartRoute, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(url, BalanceConstants.FikaRaidCreateRoute, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(url, BalanceConstants.FikaRaidCreateRoute, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastLogoutUtcBySession.TryRemove(sessionId, out _);
+                lock (_sync)
+                {
+                    _pendingFikaCreateUtcBySession[sessionId] = now;
+                    _lastRaidRoute = BalanceConstants.FikaRaidCreateRoute;
+                    _lastRaidSessionId = sessionId;
+                    _lastRaidRouteUtc = now;
+                }
+
+                return;
+            }
+
+            if (string.Equals(url, BalanceConstants.LocalRaidStartRoute, StringComparison.OrdinalIgnoreCase))
             {
                 // If this session explicitly initiates a raid, clear any prior logout marker for this session.
                 _lastLogoutUtcBySession.TryRemove(sessionId, out _);
                 lock (_sync)
                 {
-                    _lastRaidRoute = url;
+                    // Player-hosted FIKA sends /fika/raid/create followed by /client/match/local/start under the same host sessionId.
+                    // Consume the pending /fika/raid/create once so this raid aggregates co-op players while later Solo raids isolate normally.
+                    bool isPairedPlayerHostLaunch = _pendingFikaCreateUtcBySession.TryRemove(sessionId, out DateTimeOffset fikaCreateUtc)
+                                                    && now >= fikaCreateUtc
+                                                    && (now - fikaCreateUtc) <= LogoutMarkerTtl;
+                    _lastRaidRoute = isPairedPlayerHostLaunch
+                        ? BalanceConstants.FikaRaidCreateRoute
+                        : BalanceConstants.LocalRaidStartRoute;
                     _lastRaidSessionId = sessionId;
                     _lastRaidRouteUtc = now;
                 }
             }
         }
 
-        public void SetClock(Func<DateTimeOffset> utcNow) => _utcNow = utcNow;
+        public void SetClock(Func<DateTimeOffset> utcNow) => Volatile.Write(ref _utcNow, utcNow);
 
         public void Reset()
         {
@@ -195,18 +218,27 @@ public sealed class SessionRouteTracker : StaticRouter
                 _lastRaidRoute = null;
                 _lastRaidSessionId = null;
                 _lastRaidRouteUtc = null;
+                _pendingFikaCreateUtcBySession.Clear();
             }
 
             _lastLogoutUtcBySession.Clear();
         }
 
-        private void EvictExpiredLogouts(DateTimeOffset nowUtc)
+        private void EvictExpiredMarkers(DateTimeOffset nowUtc)
         {
             foreach (KeyValuePair<MongoId, DateTimeOffset> entry in _lastLogoutUtcBySession)
             {
                 if ((nowUtc - entry.Value) > LogoutMarkerTtl)
                 {
                     _lastLogoutUtcBySession.TryRemove(entry);
+                }
+            }
+
+            foreach (KeyValuePair<MongoId, DateTimeOffset> entry in _pendingFikaCreateUtcBySession)
+            {
+                if ((nowUtc - entry.Value) > LogoutMarkerTtl)
+                {
+                    _pendingFikaCreateUtcBySession.TryRemove(entry);
                 }
             }
         }
@@ -266,11 +298,11 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         _logger = logger;
     }
 
-    internal void SetClockForTest(Func<DateTimeOffset> utcNow) => _utcNow = utcNow;
+    internal void SetClockForTest(Func<DateTimeOffset> utcNow) => Volatile.Write(ref _utcNow, utcNow);
 
     internal void SetActivityMapReaderForTest(
         Func<ProfileActivityService, ConcurrentDictionary<MongoId, ProfileActivityData>?> reader) =>
-        _activityMapReader = reader;
+        Volatile.Write(ref _activityMapReader, reader);
 
     public RaidSnapshot Capture(string mapId)
     {
@@ -282,63 +314,27 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                 return RaidSnapshot.Empty(mapId);
             }
 
-            DateTimeOffset nowUtc = _utcNow();
+            DateTimeOffset nowUtc = Volatile.Read(ref _utcNow)();
             var (lastRoute, lastSessionId, lastRouteUtc) = _routeTracker.GetLastRaidTrigger();
 
-            bool routeFresh = lastRouteUtc.HasValue
-                              && (nowUtc - lastRouteUtc.Value) <= TimeSpan.FromSeconds(BalanceConstants.SoloRouteFreshnessWindowSeconds);
-
-            SptProfile? soloTriggerProfile = null;
-            bool isSoloCandidate = routeFresh
-                                   && string.Equals(lastRoute, BalanceConstants.LocalRaidStartRoute, StringComparison.OrdinalIgnoreCase)
-                                   && lastSessionId.HasValue
-                                   && profiles.TryGetValue(lastSessionId.Value, out soloTriggerProfile)
-                                   && soloTriggerProfile != null
-                                   && soloTriggerProfile.ProfileInfo?.InvalidOrUnloadableProfile != true
-                                   && !IsFikaHeadless(
-                                       soloTriggerProfile.CharacterData?.PmcData?.Info?.MemberCategory != null
-                                           ? (int)soloTriggerProfile.CharacterData.PmcData.Info.MemberCategory
-                                           : null,
-                                       soloTriggerProfile.ProfileInfo?.Username);
-
-            var targetSessions = new List<(MongoId SessionId, SptProfile Profile, bool IsActiveWithinWindow)>();
-            if (isSoloCandidate && lastSessionId.HasValue && soloTriggerProfile != null)
-            {
-                targetSessions.Add((lastSessionId.Value, soloTriggerProfile, IsActiveWithinWindow: true));
-            }
-            else
-            {
-                List<string>? rawActiveIds = _profileActivityService.GetActiveProfileIdsWithinMinutes(BalanceConstants.FikaActiveProfileWindowMinutes);
-                if (rawActiveIds == null || rawActiveIds.Count == 0)
-                {
-                    return RaidSnapshot.Empty(mapId);
-                }
-
-                var seenIds = new HashSet<MongoId>(rawActiveIds.Count);
-                foreach (string rawId in rawActiveIds)
-                {
-                    if (TemplateTraversal.TryParseMongoId(rawId, out MongoId parsedId)
-                        && seenIds.Add(parsedId)
-                        && profiles.TryGetValue(parsedId, out SptProfile? activeProfile)
-                        && activeProfile != null
-                        && activeProfile.ProfileInfo?.InvalidOrUnloadableProfile != true)
-                    {
-                        targetSessions.Add((parsedId, activeProfile, IsActiveWithinWindow: true));
-                    }
-                }
-            }
-
+            var (targetSessions, isSoloIsolation) =
+                SelectTargetSessions(profiles, lastRoute, lastSessionId, lastRouteUtc, nowUtc);
             if (targetSessions.Count == 0)
             {
                 return RaidSnapshot.Empty(mapId);
             }
 
-            var activityMap = _activityMapReader(_profileActivityService);
-            bool canVerifyActivityTimestamp = activityMap != null;
-            if (!canVerifyActivityTimestamp && Interlocked.Exchange(ref _loggedMissingActiveProfilesWarning, 1) == 0)
+            bool needsActivityTimestamps = !isSoloIsolation
+                && (profiles.Count > 1 || targetSessions.Any(s => _routeTracker.GetLastLogoutUtc(s.SessionId, nowUtc).HasValue));
+            ConcurrentDictionary<MongoId, ProfileActivityData>? activityMap = null;
+            if (needsActivityTimestamps)
             {
-                _logger.Warning(
-                    "[DynamicKeyLoot] Could not read ProfileActivityService._activeProfiles; failing open on logout-vs-activity timestamp comparison.");
+                activityMap = Volatile.Read(ref _activityMapReader)(_profileActivityService);
+                if (activityMap == null && Interlocked.Exchange(ref _loggedMissingActiveProfilesWarning, 1) == 0)
+                {
+                    _logger.Warning(
+                        "[DynamicKeyLoot] Could not read per-player activity timestamps for FIKA co-op logout filtering; keeping all recently active players in the squad snapshot.");
+                }
             }
 
             MongoId[] keyTemplateIds = GetOrBuildKeyTemplateIds(_templateTable.Items);
@@ -347,78 +343,17 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
 
             foreach (var (sessionId, profile, isActiveWithinWindow) in targetSessions)
             {
-                PmcData? pmc = profile.CharacterData?.PmcData;
-                SPTarkov.Server.Core.Models.Eft.Common.Tables.Info? pmcInfo = pmc?.Info;
-                bool hasPmc = pmc != null && pmcInfo != null;
-                int? memberCat = pmcInfo?.MemberCategory != null ? (int)pmcInfo.MemberCategory : null;
-                string? username = profile.ProfileInfo?.Username;
-
-                if (!hasPmc || IsFikaHeadless(memberCat, username))
+                CandidateProfileSnapshot? candidate = TryBuildCandidateSnapshot(
+                    sessionId,
+                    profile,
+                    isActiveWithinWindow,
+                    activityMap,
+                    nowUtc,
+                    keyMaxUsesByTpl,
+                    mapId);
+                if (candidate != null)
                 {
-                    continue;
-                }
-
-                DateTimeOffset? lastActiveUtc = null;
-                if (activityMap != null && activityMap.TryGetValue(sessionId, out var actData) && actData.LastActive > 0)
-                {
-                    lastActiveUtc = DateTimeOffset.FromUnixTimeSeconds(actData.LastActive);
-                }
-
-                // Fail open when _activeProfiles reflection returns null so guests are never permanently excluded.
-                DateTimeOffset? rawLogoutUtc = _routeTracker.GetLastLogoutUtc(sessionId, nowUtc);
-                DateTimeOffset? logoutUtc = canVerifyActivityTimestamp ? rawLogoutUtc : null;
-                if (logoutUtc.HasValue
-                    && (!lastActiveUtc.HasValue
-                        || logoutUtc.Value.ToUnixTimeSeconds() >= lastActiveUtc.Value.ToUnixTimeSeconds()))
-                {
-                    continue;
-                }
-
-                int level = Math.Max(BalanceConstants.MinPlayerLevel, pmcInfo!.Level ?? BalanceConstants.MinPlayerLevel);
-
-                try
-                {
-                    var startedQuests = new HashSet<MongoId>();
-                    List<QuestStatus>? quests = pmc!.Quests;
-                    if (quests != null)
-                    {
-                        foreach (QuestStatus q in quests)
-                        {
-                            if (q != null && q.Status == QuestStatusEnum.Started)
-                            {
-                                startedQuests.Add(q.QId);
-                            }
-                        }
-                    }
-
-                    var invItems = new List<(MongoId TemplateId, int? NumberOfUsages)>();
-                    List<Item>? invList = pmc.Inventory?.Items;
-                    if (invList != null)
-                    {
-                        foreach (Item it in invList)
-                        {
-                            if (it != null && keyMaxUsesByTpl.ContainsKey(it.Template))
-                            {
-                                invItems.Add((it.Template, it.Upd?.Key?.NumberOfUsages));
-                            }
-                        }
-                    }
-
-                    candidates.Add(new CandidateProfileSnapshot(
-                        SessionId: sessionId,
-                        Username: username,
-                        MemberCategory: memberCat,
-                        IsInitializedHumanPmc: true,
-                        Level: level,
-                        IsActiveWithinWindow: isActiveWithinWindow,
-                        LastActiveUtc: lastActiveUtc,
-                        LastLogoutUtc: logoutUtc,
-                        InventoryItems: invItems,
-                        StartedQuestIds: startedQuests.ToFrozenSet()));
-                }
-                catch (Exception ex)
-                {
-                    _logger.Warning($"[DynamicKeyLoot] Failed reading profile '{sessionId}' during RaidSnapshot capture for '{mapId}' ({ex.Message}); skipping profile.");
+                    candidates.Add(candidate);
                 }
             }
 
@@ -435,6 +370,129 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         {
             _logger.Warning($"[DynamicKeyLoot] Failed capturing RaidSnapshot for '{mapId}': {ex.Message}. Falling back to empty snapshot.");
             return RaidSnapshot.Empty(mapId);
+        }
+    }
+
+    private (List<(MongoId SessionId, SptProfile Profile, bool IsActiveWithinWindow)> Sessions, bool IsSoloIsolation) SelectTargetSessions(
+        Dictionary<MongoId, SptProfile> profiles,
+        string? lastRoute,
+        MongoId? lastSessionId,
+        DateTimeOffset? lastRouteUtc,
+        DateTimeOffset nowUtc)
+    {
+        var targetSessions = new List<(MongoId SessionId, SptProfile Profile, bool IsActiveWithinWindow)>();
+
+        if (IsFreshLocalRaidRoute(lastRoute, lastRouteUtc, nowUtc)
+            && lastSessionId.HasValue
+            && profiles.TryGetValue(lastSessionId.Value, out SptProfile? soloProfile)
+            && IsLoadableHumanServerProfile(soloProfile))
+        {
+            targetSessions.Add((lastSessionId.Value, soloProfile!, IsActiveWithinWindow: true));
+            return (targetSessions, IsSoloIsolation: true);
+        }
+
+        List<string>? rawActiveIds = _profileActivityService.GetActiveProfileIdsWithinMinutes(BalanceConstants.FikaActiveProfileWindowMinutes);
+        if (rawActiveIds == null || rawActiveIds.Count == 0)
+        {
+            return (targetSessions, IsSoloIsolation: false);
+        }
+
+        var seenIds = new HashSet<MongoId>(rawActiveIds.Count);
+        foreach (string rawId in rawActiveIds)
+        {
+            if (TemplateTraversal.TryParseMongoId(rawId, out MongoId parsedId)
+                && seenIds.Add(parsedId)
+                && profiles.TryGetValue(parsedId, out SptProfile? activeProfile)
+                && activeProfile != null
+                && activeProfile.ProfileInfo?.InvalidOrUnloadableProfile != true)
+            {
+                targetSessions.Add((parsedId, activeProfile, IsActiveWithinWindow: true));
+            }
+        }
+
+        return (targetSessions, IsSoloIsolation: false);
+    }
+
+    private CandidateProfileSnapshot? TryBuildCandidateSnapshot(
+        MongoId sessionId,
+        SptProfile profile,
+        bool isActiveWithinWindow,
+        ConcurrentDictionary<MongoId, ProfileActivityData>? activityMap,
+        DateTimeOffset nowUtc,
+        Dictionary<MongoId, int?> keyMaxUsesByTpl,
+        string mapId)
+    {
+        PmcData? pmc = profile.CharacterData?.PmcData;
+        SPTarkov.Server.Core.Models.Eft.Common.Tables.Info? pmcInfo = pmc?.Info;
+        if (pmc == null || pmcInfo == null)
+        {
+            return null;
+        }
+
+        int? memberCat = pmcInfo.MemberCategory != null ? (int)pmcInfo.MemberCategory : null;
+        string? username = profile.ProfileInfo?.Username;
+        if (IsFikaHeadless(memberCat, username))
+        {
+            return null;
+        }
+
+        DateTimeOffset? lastActiveUtc = null;
+        if (activityMap != null && activityMap.TryGetValue(sessionId, out var actData) && actData.LastActive > 0)
+        {
+            lastActiveUtc = DateTimeOffset.FromUnixTimeSeconds(actData.LastActive);
+        }
+
+        // Fail open when _activeProfiles reflection returns null so guests are never permanently excluded.
+        DateTimeOffset? logoutUtc = activityMap != null ? _routeTracker.GetLastLogoutUtc(sessionId, nowUtc) : null;
+        if (IsLoggedOutAfterLastActivity(lastActiveUtc, logoutUtc))
+        {
+            return null;
+        }
+
+        int level = Math.Max(BalanceConstants.MinPlayerLevel, pmcInfo.Level ?? BalanceConstants.MinPlayerLevel);
+
+        try
+        {
+            var startedQuests = new HashSet<MongoId>();
+            if (pmc.Quests != null)
+            {
+                foreach (QuestStatus q in pmc.Quests)
+                {
+                    if (q != null && q.Status == QuestStatusEnum.Started)
+                    {
+                        startedQuests.Add(q.QId);
+                    }
+                }
+            }
+
+            var invItems = new List<(MongoId TemplateId, int? NumberOfUsages)>();
+            if (pmc.Inventory?.Items != null)
+            {
+                foreach (Item it in pmc.Inventory.Items)
+                {
+                    if (it != null && keyMaxUsesByTpl.ContainsKey(it.Template))
+                    {
+                        invItems.Add((it.Template, it.Upd?.Key?.NumberOfUsages));
+                    }
+                }
+            }
+
+            return new CandidateProfileSnapshot(
+                SessionId: sessionId,
+                Username: username,
+                MemberCategory: memberCat,
+                IsInitializedHumanPmc: true,
+                Level: level,
+                IsActiveWithinWindow: isActiveWithinWindow,
+                LastActiveUtc: lastActiveUtc,
+                LastLogoutUtc: logoutUtc,
+                InventoryItems: invItems,
+                StartedQuestIds: startedQuests.ToFrozenSet());
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"[DynamicKeyLoot] Failed reading profile '{sessionId}' during RaidSnapshot capture for '{mapId}' ({ex.Message}); skipping profile.");
+            return null;
         }
     }
 
@@ -458,11 +516,7 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
             bySession[c.SessionId] = c;
         }
 
-        bool routeFresh = lastRaidRouteUtc.HasValue
-                          && (nowUtc - lastRaidRouteUtc.Value) <= TimeSpan.FromSeconds(BalanceConstants.SoloRouteFreshnessWindowSeconds);
-
-        bool isSoloTrigger = routeFresh
-                             && string.Equals(lastRaidRoute, BalanceConstants.LocalRaidStartRoute, StringComparison.OrdinalIgnoreCase)
+        bool isSoloTrigger = IsFreshLocalRaidRoute(lastRaidRoute, lastRaidRouteUtc, nowUtc)
                              && lastRaidSessionId.HasValue
                              && bySession.TryGetValue(lastRaidSessionId.Value, out var triggerProf)
                              && !IsFikaHeadless(triggerProf.MemberCategory, triggerProf.Username);
@@ -495,29 +549,29 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         return new RaidSnapshot(mapId, partyLevel, [.. activeStates]);
     }
 
-    public static bool IsEligibleHumanCandidate(CandidateProfileSnapshot candidate)
-    {
-        if (!candidate.IsInitializedHumanPmc)
-        {
-            return false;
-        }
+    public static bool IsEligibleHumanCandidate(CandidateProfileSnapshot candidate) =>
+        candidate.IsInitializedHumanPmc
+        && !IsFikaHeadless(candidate.MemberCategory, candidate.Username)
+        && !IsLoggedOutAfterLastActivity(candidate.LastActiveUtc, candidate.LastLogoutUtc);
 
-        if (IsFikaHeadless(candidate.MemberCategory, candidate.Username))
-        {
-            return false;
-        }
+    private static bool IsFreshLocalRaidRoute(string? route, DateTimeOffset? routeUtc, DateTimeOffset nowUtc) =>
+        routeUtc.HasValue
+        && (nowUtc - routeUtc.Value) <= TimeSpan.FromSeconds(BalanceConstants.SoloRouteFreshnessWindowSeconds)
+        && string.Equals(route, BalanceConstants.LocalRaidStartRoute, StringComparison.OrdinalIgnoreCase);
 
-        if (candidate.LastLogoutUtc.HasValue)
-        {
-            if (!candidate.LastActiveUtc.HasValue
-                || candidate.LastLogoutUtc.Value.ToUnixTimeSeconds() >= candidate.LastActiveUtc.Value.ToUnixTimeSeconds())
-            {
-                return false;
-            }
-        }
+    private static bool IsLoadableHumanServerProfile(SptProfile? profile) =>
+        profile != null
+        && profile.ProfileInfo?.InvalidOrUnloadableProfile != true
+        && !IsFikaHeadless(
+            profile.CharacterData?.PmcData?.Info?.MemberCategory != null
+                ? (int)profile.CharacterData.PmcData.Info.MemberCategory
+                : null,
+            profile.ProfileInfo?.Username);
 
-        return true;
-    }
+    private static bool IsLoggedOutAfterLastActivity(DateTimeOffset? lastActiveUtc, DateTimeOffset? lastLogoutUtc) =>
+        lastLogoutUtc.HasValue
+        && (!lastActiveUtc.HasValue
+            || lastLogoutUtc.Value.ToUnixTimeSeconds() >= lastActiveUtc.Value.ToUnixTimeSeconds());
 
     public static bool IsFikaHeadless(int? memberCategory, string? username)
     {
@@ -557,17 +611,6 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         int remaining = maxUses - used;
         int spareThreshold = Math.Min(BalanceConstants.WornKeySpareUsesFloor, maxUses - 1);
         return remaining > spareThreshold;
-    }
-
-    public static Dictionary<MongoId, int?> BuildKeyMaxUsesLookup(Dictionary<MongoId, TemplateItem>? items)
-    {
-        if (items == null || items.Count == 0)
-        {
-            return new Dictionary<MongoId, int?>();
-        }
-
-        MongoId[] keyTemplateIds = DiscoverKeyTemplateIds(items);
-        return BuildKeyMaxUsesLookup(items, keyTemplateIds);
     }
 
     internal static MongoId[] DiscoverKeyTemplateIds(IReadOnlyDictionary<MongoId, TemplateItem>? items)

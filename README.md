@@ -1,69 +1,95 @@
 # Dynamic Key Loot
 
-**SPT `4.1.x` (`.NET 10`)** · **Server-only *(FIKA host only)*** · **Dependencies: None** · **Mid-wipe safe**
+![SPT 4.1.x](https://img.shields.io/badge/SPT-4.1.x-2ea043?style=flat-square)
+![.NET 10](https://img.shields.io/badge/.NET-10.0-512bd4?style=flat-square)
+![FIKA Host Only](https://img.shields.io/badge/FIKA_Co--op-Host_Only-0969da?style=flat-square)
+![Mid-Wipe Safe](https://img.shields.io/badge/Save_Files-Mid--Wipe_Safe-1f883d?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-6e7781?style=flat-square)](LICENSE)
 
-*(Running SPT 4.0.x? Legacy [v2.1.4](https://github.com/TerribleTurtle/DynamicKeyLoot/releases/tag/2.1.4) remains available.)*
+[Install](#install) · [Presets](#presets) · [Quick Tweaks](#quick-tweaks-configjsonc) · [Compatibility](#compatibility) · [FAQ](#faq--troubleshooting) · [Math & Reference](#reference-math--developer-details)
 
-In vanilla Tarkov, nearly a third of all keys have a 0% chance to spawn in containers, Safes drop zero keys, and dozens of loose world key spawns sit below 0.3%. **Dynamic Key Loot** makes every tradable key and keycard findable through normal raids across all 13 maps (including Labyrinth) while keeping non-key loot, `2x2` Jacket grids, and key prices vanilla out of the box.
+---
 
-- **Containers adapt as you play:** Jackets, Filing Cabinets, Duffle Bags, Safes, and Dead Scavs scale key quality with your PMC level, tilt toward keys for the map you are raiding, trim duplicates of standard keys you already own, and boost unowned active quest keys.
-- **Revives broken world key spawns:** Ultra-low static key hooks become realistic to check without turning generous spots (like Customs Machinery or Shoreline's high-chance hooks) into guaranteed drops or touching GPU/LedX mixed spawns.
-- **Protects quest progression & rare world spawns:** Keeps Customs Dead Scav's `Unknown key` safe even if you zero multipliers, and keeps `1`-per-raid world keys (*Relaxation*, *Skybridge*, *Labs residential*) out of containers so containers cannot eat their world spawn.
-- **Solo & FIKA co-op ready:** Isolates solo raids automatically and averages active human squadmates in FIKA while ignoring Headless hosts and logged-out players.
+In vanilla Tarkov, nearly a third of all keys have a `0%` chance to spawn in containers, Safes drop zero keys, and dozens of loose world key spawns sit below `0.3%`. **Dynamic Key Loot** makes all **217 tradable keys and keycards** findable through normal raids across all 13 maps (including Labyrinth) without crowding out standard barter loot.
+
+- **Containers adapt to your progression:** Jackets, Filing Cabinets, Duffle Bags, Safes, and Dead Scavs shift key quality upward with your PMC level, tilt toward keys for the map you are raiding, trim duplicates of standard keys you already own, and boost unowned active quest keys.
+- **Revives dead world key spawns:** Lifts ultra-low `0.05%–0.3%` static world key spawns into realistic territory without turning generous spots (Customs Machinery, Shoreline Resort spawns) into guaranteed clones or lowering GPU/LedX mixed spawns (`0.00%` valuable loss).
+- **Protects quest keys & `1`-per-raid world keys:** Keeps Customs Dead Scav's guaranteed baseline chance for the `Unknown key` while you do not own it (even if multipliers are set to `0`) and keeps single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*) out of containers globally so containers never consume their world spawn.
+- **Built for Solo & FIKA Co-op:** Server-only install (`0` client downloads) that isolates solo raids automatically and combines human players active on the server in the last 20 minutes during player-hosted and Headless FIKA co-op raids (ignoring Headless hosts and logged-out players).
+
+---
 
 ## Install
 
 1. Stop your SPT server.
-2. Download `DynamicKeyLoot-<Version>.zip` from [Releases](https://github.com/TerribleTurtle/DynamicKeyLoot/releases).
-3. Extract the archive into `<SPT_Root>/SPT_Runtime/` so that `<SPT_Root>/SPT_Runtime/user/mods/DynamicKeyLoot/DynamicKeyLoot.dll` exists.
-4. Start the server and confirm the console prints `[DynamicKeyLoot] Ready v3.0.0 (preset: Balanced, catalog: 217 keys/keycards across 13 locations).`
+2. Download `DynamicKeyLoot-3.0.0.zip` from [Releases](https://github.com/TerribleTurtle/DynamicKeyLoot/releases).
+3. Extract the archive directly into your **SPT server folder** (the folder containing `SPT.Server.exe`, typically `<Game_Root>/SPT/`):
+   ```text
+   <Game_Root>/SPT/
+   └── user/mods/DynamicKeyLoot/
+       ├── DynamicKeyLoot.dll
+       ├── LICENSE
+       ├── config.jsonc
+       ├── data/key_catalog.jsonc
+       └── schemas/
+   ```
+4. Start the server and confirm the console prints:
+   ```text
+   [DynamicKeyLoot] Ready v3.0.0 (preset: Balanced, catalog: 217 keys/keycards across 13 locations).
+   ```
 
-- **FIKA Co-op:** Install on the **server host only**—clients and Headless machines do not need this mod.
-- **Upgrading from 2.x (`KeysInLootExtended`):** Delete any old `SPT_Runtime/user/mods/KeysInLootExtended` folder first. Older `config.jsonc` files are backed up automatically without overwriting prior backups and upgraded to v4 (`enabled: false` is preserved if disabled).
+> [!NOTE]
+> **FIKA Co-op:** Install on the **SPT server host only**—player clients and dedicated Headless machines do not need this mod.
+
+---
 
 ## Presets
 
-**Balanced** is active out of the box and needs no edits for most playthroughs. To switch, change `"preset"` near the top of `config.jsonc` and restart the server:
+**Balanced** is active out of the box and needs zero configuration for most playthroughs. Change `"preset"` in `config.jsonc` and restart the server to switch:
 
-| Preset | Typical Container Feel *(Jackets / Drawers / Duffles & Safes)* | Smart Rules & Progression | Grids & Key Prices |
-| :--- | :--- | :--- | :---: |
-| *Vanilla (Off)* | `~1 / 17` Jackets (`~1 / 6` Customs) · `~1 / 19` Drawers · `0` Safes (`67` keys = `0%`) | None (`0.05%–0.3%` world hooks) | `2x2` · `100%` |
-| **Hardcore** | `~1 / 10` Jackets · `~1 / 21` Drawers · `~1 / 40` Duffles & Safes *(2x rarer top keys)* | Slower level curve (`L32`) · `2.2x` map tilt · Anti-dupe **Off** · `2.0x` quest · `3.0x` world hooks (`15%` cap) | `2x2` · `100%` |
-| **Balanced** *(Default)* | `~1 / 7` Jackets (`~1 / 6` Customs) · `~1 / 18` Drawers · `~1 / 29` Duffles & Safes | Standard curve (`L22`) · `1.6x` map tilt · `-35%` anti-dupe · `3.0x` quest · `4.0x` world hooks (`15%` cap) | `2x2` · `100%` |
-| **Casual** | `~1 / 4` Jackets · `~1 / 11` Drawers · `~1 / 13` Duffles & Safes *(Colored cards everywhere)* | Fast curve (`L16`) · `3.0x` map tilt · `-55%` anti-dupe · `4.0x` quest · `8.0x` world hooks (`25%` cap) | `2x2` *(28% 2-item)* · `100%` |
-| **Custom** | Full manual control via the `"custom"` section in `config.jsonc` | Fully configurable | Configurable |
+| Preset | Container Odds *(Jacket · Drawer · Duffle · Safe · Dead Scav)* | Full Rarity By | Owned Duplicates | Quest & Map Boost | Loose World Spawns |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| *Vanilla Tarkov* | `~1 in 17` · `~1 in 19` · `rare` · `0` · `rare` *(67 keys = 0%)* | — | Unchanged | None | `0.05%–0.3%` |
+| **Hardcore** | `~1 in 10` · `~1 in 21` · `~1 in 40` · `~1 in 40` · `~1 in 50` | **Level 32** | **Kept** *(for cash/circle)* | `2x` quest · `2.2x` map | `3x` *(up to 15%)* |
+| **Balanced** *(Default)* | `~1 in 7` · `~1 in 18` · `~1 in 29` · `~1 in 29` · `~1 in 40` | **Level 22** | **35% fewer** | `3x` quest · `1.6x` map | `4x` *(up to 15%)* |
+| **Casual** | `~1 in 4` · `~1 in 11` · `~1 in 13` · `~1 in 13` · `~1 in 17` | **Level 16** | **55% fewer** | `4x` quest · `3x` map | `8x` *(up to 25%)* |
+| **Custom** | Custom per-container rates | Configurable | Configurable | Configurable | Configurable |
 
-- **Vanilla grids & Cultist Circle safe:** All built-in presets leave `2x2` Jacket grids and `1.0x` Handbook/Flea prices untouched—no modded grid tells, no empty Jacket rolls, and full Cultist Circle `350k`/`400k RUB` sacrifice values.
-- **Hardcore keeps duplicate fodder:** Anti-duplicate dampening defaults to **Off** on `Hardcore` so No-Flea players still get spare keys for Therapist roubles and Cultist Circle sacrifices.
+- **Full Rarity By:** Total key drop counts stay steady from Level 1, while high-end keys (Marked keys, rare loot rooms, keycards) start rarer and reach full drop strength at this PMC level (`Casual` also unlocks Colored Keycards in all containers, not just Safes).
+- **Owned Duplicates:** Cuts down repeat drops of standard multi-use keys you already have in your stash (`Hardcore` keeps duplicates flowing so No-Flea players still get spare keys for Therapist sales and Cultist Circle sacrifices).
+- **Quest & Map Boost:** Multiplies unowned keys required by active quests you have accepted, and favors keys that unlock doors on the map you are raiding.
+- **Loose World Spawns:** Lifts ultra-low static world key spawns (`0.05%–0.3%`) toward the listed ceiling while scaling non-guaranteed key spots with your level, active quests, and owned-key rules (generous `>= 15%` spots are never boosted higher, though early-level rarity scaling and anti-duplicate rules still apply to non-guaranteed spots, and mixed GPU/LedX rates stay untouched).
+- **Optional self-found mode:** Enable `banKeysFromFlea` or `banKeysFromFence` in `config.jsonc` if you want keys found exclusively in raid without disabling the rest of the Flea Market.
+
+---
 
 ## Quick Tweaks (`config.jsonc`)
 
-Everyday settings sit at the top of `config.jsonc` and work on **any** preset (`null` keeps your active preset's default):
+Everyday dials sit at the top of `config.jsonc` and work on **every** preset. Only the 11 Smart Dynamic Rules in Section 3 accept `null` (using your active preset's built-in default); Section 1 and Section 2 toggles and global multipliers require a `true`/`false` value or number:
 
 | Setting | Default | What It Does |
 | :--- | :---: | :--- |
 | `enabled` | `true` | Turn the mod on or off without uninstalling. |
-| `preset` | `"Balanced"` | `"Hardcore"`, `"Balanced"`, `"Casual"`, `"Custom"`, or `"Disabled"`. |
-| `spawnWeightMultiplier` | `1.0` | Global container key-rate multiplier (`1.5` = +50% keys, `0.5` = half). |
-| `fleaPriceMultiplier` / `traderPriceMultiplier` | `null` | `null` = preset (`1.0`). Set e.g. `0.5` to halve Flea or Trader/Handbook key prices (syncs `LiveFleaPrices` and Therapist's cash Labs card). |
-| `mapMultipliers` | `{ customs: 1.20, laboratory: 1.25, labyrinth: 1.25 }` | Case-insensitive per-map container multipliers (`bigmap`/`customs`, `tarkovstreets`/`streets`, or modded map IDs). |
-| `containerMultipliers` | `{}` | Optional per-family multipliers (`jacket`, `duffleBag`, `deadScav`, `filingCabinetDrawer`, `safe`). |
-| `debugLogs` | `false` | Logs startup grid snapshots and per-raid map, party level, and active player count. |
+| `preset` | `"Balanced"` | `"Hardcore"`, `"Balanced"`, `"Casual"`, or `"Custom"`. |
+| `spawnWeightMultiplier` | `1.0` | Global container key-odds multiplier (`1.0` = preset default, `1.5` = ~+35–48% more keys [~+40% on Balanced Jackets], `0.5` = roughly half). |
+| `banKeysFromFlea` / `banKeysFromFence` | `false` | Opt-in toggles blocking all cataloged keys & keycards from the Flea Market or Fence's shop. |
+| `mapMultipliers` | `{ "customs": 1.20, "laboratory": 1.25, "labyrinth": 1.25 }` | Case-insensitive per-map container multipliers across all 13 built-in maps (`customs`, `factory_day`, `factory_night`, `ground_zero`, `ground_zero_high`, `interchange`, `laboratory`, `labyrinth`, `lighthouse`, `reserve`, `shoreline`, `streets`, `woods`), EFT internal IDs (`bigmap`, `rezervbase`, `sandbox`, `sandbox_high`, `tarkovstreets`, etc.), or modded map IDs. |
+| `containerMultipliers` | `{}` | Optional case-insensitive per-family multipliers (`jacket`/`jackets`, `duffle`/`duffleBag`/`duffleBags`, `deadScav`/`deadScavs`, `drawer`/`drawers`/`filingCabinet`/`filingCabinetDrawer`, `safe`/`safes`). |
+| `debugLogs` | `false` | Logs startup container grid details and per-raid map, party level, and active player count. |
 
 <details>
-<summary><strong>Advanced Smart-Rule & Safety Overrides (14 settings)</strong></summary>
+<summary><strong>Advanced Smart-Rule & Safety Overrides (13 settings)</strong></summary>
 
 | Setting | Default | What It Does |
 | :--- | :---: | :--- |
 | `maxCombinedKeyMultiplier` | `15.0` | Ceiling on stacked per-key multipliers (`Level * AntiDupe * Quest <= 15.0x`). |
-| `banKeysFromFence` | `false` | Opt-in toggle to blacklist all 217 keys from Fence's shop (`false` on all presets). |
 | `enableLevelScaling` | `null` | Shifts tier quality by PMC/party level without lowering Level-1 total key counts. |
 | `enableHomeMapBoost` / `homeMapBoostMultiplier` | `null` | Tilts container drops toward keys that unlock doors on the current map (`1.6x` Balanced, `2.2x` Hardcore, `3.0x` Casual). |
-| `enableOwnedKeyDampening` / `ownedKeyMultiplier` | `null` | Trims standard keys already owned in usable condition (`0.65` Balanced, `0.45` Casual, `1.0` Hardcore, `0.0` removes). |
-| `exemptJackpotKeysFromDampening` | `null` | Spares all 13 Keycards, 29 `1..10`-use keys, Chekannaya 15, and `<=10`-use modded keys from anti-dupe. |
-| `enableQuestKeyBoost` / `questKeyBoostMultiplier` | `null` | Boosts unowned door keys required by active (`Started`) quests (`3.0x` Balanced, `2.0x` Hardcore, `4.0x` Casual). |
-| `enableLooseKeyBoost` / `looseKeyMultiplier` / `maxLooseKeyProbability` | `null` | Lifts ultra-low world key hooks smoothly up to `maxLooseKeyProbability` (`0.15` Balanced/Hardcore, `0.25` Casual). |
-| `protectCappedWorldKeySpawns` | `true` | Keeps `LootMaxSpawnLimits == 1` world keys out of containers globally across all maps (detected dynamically from live config). |
+| `enableOwnedKeyDampening` / `ownedKeyMultiplier` | `null` | Trims standard keys already owned in usable condition using a `0.0–1.0` decimal multiplier (`0.65` Balanced = 35% fewer, `0.45` Casual = 55% fewer, `1.0` Hardcore = Off, `0.0` removes). |
+| `exemptJackpotKeysFromDampening` | `null` | `1`-use keys are always spared; when enabled, also spares all 13 Keycards, 29 `1..10`-use keys, Chekannaya 15, and `<=10`-use modded keys from anti-duplicate reduction. |
+| `enableQuestKeyBoost` / `questKeyBoostMultiplier` | `null` | Boosts unowned door keys required by active quests you have accepted (`3.0x` Balanced, `2.0x` Hardcore, `4.0x` Casual). |
+| `enableLooseKeyBoost` / `looseKeyMultiplier` / `maxLooseKeyProbability` | `null` | Lifts ultra-low static world key spawns toward decimal `maxLooseKeyProbability` (`0.01–0.95`; `0.15` = 15% Balanced/Hardcore, `0.25` = 25% Casual); spots already `>=` the cap are never boosted higher, while early-level rarity scaling, active quest boosts, and anti-duplicate rules still apply to non-guaranteed spots. |
+| `protectCappedWorldKeySpawns` | `true` | Keeps single-copy (`1`-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*, plus any modded single-copy keys) out of containers globally across all maps, unlocking automatically if another mod raises spawn limits. |
 
 </details>
 
@@ -71,29 +97,26 @@ Everyday settings sit at the top of `config.jsonc` and work on **any** preset (`
 
 ## Compatibility
 
-**FIKA / Co-op:**
-- **Project FIKA:** Fully supported (**server host install only**). Averages active squadmates' levels, only dampens duplicates once everyone owns a usable copy, boosts active quest keys needed by any squadmate, and ignores Headless host profiles.
-
-**Compatible With (SPT 4.1):**
-- **SVM (Server Value Modifier):** Respects early and late SVM key durability changes, loot multipliers, and custom container grid sizes without overwriting or shrinking them.
-- **Live Flea Prices & Cultist Circle Improvements:** Default `1.0x` key pricing leaves live Flea prices and `350k`/`400k` Cultist Circle sacrifice values untouched (and syncs cleanly if you set custom price multipliers).
-- **Item Limits Begone & Custom Spawn Limits:** Fully compatible with **Item Limits Begone**; single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*, plus any modded `cap=1` keys) also unlock automatically inside containers whenever `LocationConfig.LootMaxSpawnLimits` is raised or removed.
-- **Gilded Key Storage:** Keys stored inside Gilded Key Storage cases, Keytools, Docs Cases, and SICC Cases are detected normally for anti-dupe and active quest checks.
-- **WTT-CommonLib & Custom Content/Map Mods:** Automatically picks up early and late-loaded (`500,001..999,999`) custom keys, durability overrides, grid edits, and custom maps.
-- **AI, Spawning & UI Mods:** Zero overlap with **SAIN**, **BigBrain**, **Waypoints**, **Questing Bots**, **Acid's Bot Placement / Progressive Bot System**, **BetterKeys**, **UI Fixes**, **MoreCheckmarks**, **Show Me The Money / Item Valuation**, or **Dynamic Maps** (never touches bot loadouts, AI, key descriptions/colors, or client UI).
-
-**Not Compatible With:**
-- Other mods that directly overwrite container key tables (**KeysInLootExtended**, **Keys In Loot**, **KeyHunter**).
+| Mod / Ecosystem | Status & Behavior |
+| :--- | :--- |
+| **Project FIKA (Co-op)** | **Supported** *(install on the SPT server only; works with both player-hosted and Headless raids)*. Combines all human players active on the server in the last 20 minutes (ignoring logged-out profiles and FIKA Headless raid hosts): averages levels, reduces duplicates only when everyone online owns a usable copy, and boosts quests needed by any active player. |
+| **SVM (Server Value Modifier)** | **Compatible.** Respects early and late SVM key durability changes, loot multipliers, and custom container settings *(note: the `Casual` preset overrides Jacket item-roll counts to `72%` 1-item / `28%` 2-item so extra keys stay additive; `Hardcore` and `Balanced` leave container roll counts untouched)*. |
+| **Economy & Flea Mods** | **Compatible** with **Live Flea Prices** and Cultist Circle mods (does not alter item, trader, or Flea prices; optional `banKeysFromFlea` / `banKeysFromFence` toggles available). |
+| **Item Limits Begone & Spawn Limits** | **Compatible.** Single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*, plus modded single-copy keys) unlock inside containers automatically if another mod raises or removes their per-raid spawn limit. |
+| **Gilded Key Storage / Cases** | **Compatible.** Keys stored inside Gilded Key Storage cases, Keytools, Docs Cases, and SICC Cases are detected normally for anti-dupe and active quest checks. |
+| **WTT-CommonLib & Custom Maps/Keys** | **Compatible.** Automatically picks up custom keys, durability overrides, and custom maps regardless of whether those mods load early or late. |
+| **AI, Spawning & UI Mods** | **Zero overlap** with **SAIN**, **BigBrain**, **Waypoints**, **Questing Bots**, **Acid's Bot Systems**, **BetterKeys**, **UI Fixes**, **MoreCheckmarks**, **Show Me The Money**, or **Dynamic Maps**. |
+| **Other Key Loot Overhauls** | **Not compatible** with mods that directly overwrite container key tables (**KeysInLootExtended**, **Keys In Loot**, **KeyHunter**). |
 
 ---
 
 ## FAQ & Troubleshooting
 
-- **Is this safe to add or remove mid-wipe?** Yes. The mod changes raid loot generation on the fly and does not write custom items or data to your profile.
-- **How do I verify it is working?** Look for `[DynamicKeyLoot] Ready v3.0.0 ...` in the SPT server console on startup, or set `"debugLogs": true` in `config.jsonc` to print per-raid map and party-level evaluations.
-- **What happens if I break JSON syntax in `config.jsonc`?** Your broken file is saved to a non-clobbering `config.corrupt.backup.jsonc` backup and replaced with a fresh default config so the server still boots cleanly.
-- **Does this lower GPU/LedX drops or Cultist Circle values?** No. Mixed valuable loose spawns stay strictly non-key mass-neutral (`0.00%` GPU/LedX loss), and all built-in presets leave Handbook and Flea key prices at `1.0x`.
-- **Found a bug or mod conflict?** Open a report on [GitHub Issues](https://github.com/TerribleTurtle/DynamicKeyLoot/issues) with your SPT version, preset, and server log snippet.
+- **Is this safe to add or remove mid-wipe?** Yes. Loot tables are adjusted dynamically in memory per raid—nothing custom is written into your player profile.
+- **How do I verify it is running?** Check for `[DynamicKeyLoot] Ready v3.0.0 ...` in the SPT server console on startup, or set `"debugLogs": true` in `config.jsonc` to log per-raid map and party-level evaluations.
+- **What happens if I make a syntax typo in `config.jsonc`?** Your file is left untouched on disk so you never lose your edits, a warning prints in the server console, and the server boots using the default `Balanced` settings.
+- **Does this lower GPU, LedX, or Hideout barter spawns?** No. Container weights self-calibrate against active non-key pools (`Casual` adds occasional 2-item Jacket rolls so higher key rates stay additive), and mixed valuable world spawns (Giving Tree, Marked Rooms) preserve `100%` of their non-key drop share.
+- **Found a bug or mod conflict?** Open a report via our [Bug Report Form](https://github.com/TerribleTurtle/DynamicKeyLoot/issues/new?template=bug_report.yml).
 
 ---
 
@@ -147,17 +170,18 @@ When a raid generates loot on map `m`:
    - **Focused Native Quest Floor:** When an incoming vanilla container pool contains `<= 2` cataloged keys and any native quest key holds `>= 1%` share (such as Customs `Dead Scav`, where `Unknown key` is the sole key at `5.193%`), unowned native quest-key floors are solved simultaneously (`wRest * share_k / (1 - sumShares)`) even when multipliers are set to `0`, and released once an unused copy is owned.
 
 ### 4. Monotone Odds-Saturated World Loose Key Spawns (`LooseLootFeature`)
-Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.ComposedKey`, returning shallow-cloned `LooseLoot` / `Spawnpoint` / `LooseLootItemDistribution` views from immutable `ConditionalWeakTable` baselines so cached `LooseLoot` instances remain thread-safe and never compound across raids:
+Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.ComposedKey`, fast-skipping non-key spawnpoints and returning shallow-cloned `LooseLoot` / `Spawnpoint` / `LooseLootItemDistribution` views from immutable `ConditionalWeakTable` baselines so cached `LooseLoot` instances remain thread-safe and never compound across raids:
 - **Guaranteed Spawns (`IsAlwaysSpawn == true` or `baseProb >= 1.0`):** Outer `Probability` stays untouched; relative key weights scale by smart rules (restoring baseline weights if `0.0` dampening zeroes all entries).
 - **Non-Guaranteed Pure Key Spots:** Let `m = looseKeyMultiplier * avgMod` and `cap = clamp(maxLooseKeyProbability, 0.01, 0.95)`:
   - If `m <= 0` or `baseProb <= 0` (e.g. `ownedKeyMultiplier == 0.0` on owned keys): omitted from the raid's active spawnpoint list so SPT's `ProbabilityObjectArray.DrawAndRemove` never draws a `0/0` empty pool.
-  - If `baseProb >= cap` (such as `36.1%` Customs Dorms Machinery or `48.1%` Shoreline hooks) and `m > 1`: **left `100%` untouched**.
-  - If `baseProb < cap` and `m > 1`: mapped via smooth odds-saturation `odds = baseProb / (cap - baseProb)`, `newProb = (cap * m * odds) / (1 + m * odds)`—lifting `0.06%` dead hooks into findable `~0.24%–0.5%` territory while strictly preserving Shoreline's `6% < 13%` room hierarchy without flattening hooks into identical cap clones.
+  - If `0 < m <= 1` (e.g. early-level rarity scaling on high-tier keys or anti-duplicate reduction): `newProb = clamp(baseProb * m, 0, 0.95)` across non-guaranteed Pure Key spots (including spots `>= cap`).
+  - If `baseProb >= cap` (such as `36.1%` Customs Dorms Machinery or `48.1%` Shoreline spawns) and `m > 1`: `clamp(baseProb, 0, 0.95)` (**never boosted higher**).
+  - If `baseProb < cap` and `m > 1`: mapped via smooth odds-saturation `odds = baseProb / (cap - baseProb)`, `newProb = (cap * m * odds) / (1 + m * odds)`—lifting `0.06%` dead spawns into findable `~0.24%–0.5%` territory while strictly preserving Shoreline's `6% < 13%` room hierarchy without flattening spots into identical cap clones.
 - **Mixed Valuable Spots (Giving Tree, Marked Rooms):** Outer `Probability` and non-key weights stay `100%` untouched, clamping total cataloged key weight `<= W_catKey_orig` (**`0.00%` GPU, LedX, or QuestItem loss**).
 
 ### 5. Solo vs. FIKA Co-op Raid Snapshot (`SessionRouteTracker` + `RaidSnapshotProvider`)
 - Passive `Singleton` `SessionRouteTracker` (`TypePriority = 0`) observes `/client/match/local/start`, `/fika/raid/create`, `/client/game/start`, and `/client/game/logout` alongside SPT's `ProfileActivityService.GetActiveProfileIdsWithinMinutes(20)`.
-- Solo non-Headless `/client/match/local/start` (within `30s`) isolates that single profile immediately; `/fika/raid/create` or Headless `/client/match/local/start` aggregates active human squadmates (`PartyLevel = round(average)`), excluding logged-out profiles (cleared on `/client/game/start`, truncated to whole Unix seconds, evicted after 20m, and failing open if `_activeProfiles` reflection is unavailable), uninitialized PMCs, and FIKA Headless hosts (`MemberCategory == 128` or `headless_` username prefix).
+- Solo non-Headless `/client/match/local/start` (within `30s`, when not paired with a pending `/fika/raid/create` launch from that host) isolates that single profile immediately; player-hosted FIKA (`/fika/raid/create` followed by the host's `/client/match/local/start`) and server-hosted/Headless FIKA (`/fika/raid/create` or Headless `/client/match/local/start`) aggregate all human profiles active on the server in the last 20 minutes (`PartyLevel = round(average)`), excluding logged-out profiles (cleared on `/client/game/start`, truncated to whole Unix seconds, evicted after 20m, and failing open if per-player activity timestamps are unavailable), uninitialized PMCs, and FIKA Headless hosts (`MemberCategory == 128` or `headless_` username prefix).
 
 ### 6. Built-In Preset Parameter Matrix
 
@@ -169,17 +193,17 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
 | **Safe Key Ratios** *(NotExist / Common / Rare / SuperRare / Apex)* | `0 / 0 / 0.50 / 0.22 / 0.05` | `0 / 0 / 0.50 / 0.28 / 0.10` | `0 / 0 / 0.50 / 0.30 / 0.14` |
 | **Safe Keycard Ratios** *(NotExist / Common / Rare / SuperRare / Apex)* | `0 / 0 / 0.12 / 0.08 / 0.025` | `0 / 0 / 0.15 / 0.12 / 0.05` | `0 / 0 / 0.15 / 0.14 / 0.07` |
 | **Level Curve** *(min / full / max · rare / super / apex / card -> max)* | `1/32/48 · 0.40/0.15/0.05/0.10 -> 1.15` | `1/22/42 · 0.60/0.30/0.12/0.20 -> 1.25` | `1/16/34 · 0.75/0.50/0.30/0.40 -> 1.35` |
-| **Jacket Item Counts** (`2x2` grid on all presets) | Vanilla (`override: false`) | Vanilla (`override: false`) | `[1: 72%, 2: 28%]` (`MaxCount = 2`) |
+| **Jacket Item Rolls** | Standard | Standard | `[1: 72%, 2: 28%]` |
 
 </details>
 
 <details>
-<summary><strong>Custom Mode, Economy Reconciliation & JSON Schemas</strong></summary>
+<summary><strong>Custom Mode, Flea/Fence Blacklists & JSON Schemas</strong></summary>
 
 - **IDE Autocomplete & Validation:** Both `config.jsonc` and `data/key_catalog.jsonc` ship with Draft 2020-12 JSON Schemas (`schemas/config.schema.json`, `schemas/key_catalog.schema.json`), and unrecognized keys trigger explicit startup console warnings via `[JsonExtensionData]`.
-- **Three-Phase Custom Price Reconciliation (`EconomyFeature`):**
-  - When `fleaPriceMultiplier` and `traderPriceMultiplier` are `1.0` (all built-in presets), `EconomyFeature` performs **zero** database mutations.
-  - When overridden (`!= 1.0`), `EarlyPlugin` (`499,900`) scales `Handbook.Items`, `TemplateTable.Prices`, and pure-currency (`RUB`/`USD`/`EUR`) root `TradersTable` key offers (such as Therapist LL4's `166,500 RUB` Labs access keycard, leaving item barters untouched); `PostRagfairPlugin` (`900,100`) snapshots post-`RagfairCallbacks` Flea prices before `DrakiaXYZ-LiveFleaPrices` (`OnLoadOrder.PostLoad - 2` = `999,998`); and `LatePlugin` (`1,000,000`) reconciles `UseHandbookPrice` vs. `LiveFleaPrices`, late trader cash offers, and simulated NPC Flea offer currency requirements (`Requirements`, `SummaryCost`, `RequirementsCost`, leaving Handbook `ItemsCost` untouched) without double-scaling.
+- **Opt-In Flea & Fence Blacklisting (`EconomyFeature`):**
+  - Out of the box (`banKeysFromFlea: false`, `banKeysFromFence: false`), `EconomyFeature` performs **zero** database or config mutations.
+  - When `banKeysFromFlea: true`, `EarlyPlugin` (`499,900`) and `LatePlugin` (`1,000,000`) add all cataloged and late-loaded keys/keycards to `RagfairConfig.Dynamic.Blacklist.Custom` and set `TemplateItem.Properties.CanSellOnRagfair = false`. When `banKeysFromFence: true`, both phases sync all cataloged and late-loaded keys into `TraderConfig.Fence.Blacklist`.
 - **`customContainerTargets`:** Add extra 24-hex container template IDs (such as Shturman's Stash or modded crates) mapped to target `keys/100` inside `"custom"` without modifying their grid dimensions.
 
 </details>
@@ -197,7 +221,7 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
   ```
 - **Run Optional Live `SPT_Data` & Whole-Raid `LocationLootGenerator` Parity Check (Read-Only):**
   ```powershell
-  $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Runtime\SPT_Data"
+  $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Data"
   dotnet test .\DynamicKeyLoot.Tests\DynamicKeyLoot.Tests.csproj -c Release
   ```
 - **Deterministic Release Packaging:** `.\release.ps1 -PackageOnly` validates `config.jsonc` and `data/key_catalog.jsonc` against their Draft 2020-12 JSON Schemas, runs the Release test suite, builds cleanly, enforces the 6-file staging allowlist (including `LICENSE`), and verifies `DynamicKeyLoot-<Version>.zip`.

@@ -91,10 +91,18 @@ jobs:
           $prevEap = $ErrorActionPreference
           $ErrorActionPreference = "Continue"
           try {
-              & gh @("release", "view", $releaseTag) *> $null
-              $releaseExists = ($LASTEXITCODE -eq 0)
+              $ghViewOutput = (& gh @("release", "view", $releaseTag) 2>&1 | Out-String)
+              $ghViewExit = $LASTEXITCODE
           } finally {
               $ErrorActionPreference = $prevEap
+          }
+
+          if ($ghViewExit -eq 0) {
+              $releaseExists = $true
+          } elseif ($ghViewOutput -match "(?i)release not found") {
+              $releaseExists = $false
+          } else {
+              throw "gh release view '$releaseTag' failed (exit $ghViewExit): $($ghViewOutput.Trim())"
           }
 
           if ($releaseExists -and $env:FORCE_OVERWRITE -ne "true") {

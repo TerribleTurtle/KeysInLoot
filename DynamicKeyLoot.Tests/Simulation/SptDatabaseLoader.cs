@@ -154,11 +154,11 @@ public sealed class SptDatabaseSnapshot
             tradersTable[traderId] = trader;
         }
 
-        var genFlea = (GenerateFleaPrices)RuntimeHelpers.GetUninitializedObject(typeof(GenerateFleaPrices));
-        genFlea.UseHandbookPrice = true;
+        var ragfairBlacklist = (RagfairBlacklist)RuntimeHelpers.GetUninitializedObject(typeof(RagfairBlacklist));
+        ragfairBlacklist.Custom = [];
 
         var dynamicRagfair = (Dynamic)RuntimeHelpers.GetUninitializedObject(typeof(Dynamic));
-        typeof(Dynamic).GetProperty("GenerateBaseFleaPrices")!.SetValue(dynamicRagfair, genFlea);
+        dynamicRagfair.Blacklist = ragfairBlacklist;
 
         var ragfairConfig = (RagfairConfig)RuntimeHelpers.GetUninitializedObject(typeof(RagfairConfig));
         typeof(RagfairConfig).GetProperty("Dynamic")!.SetValue(ragfairConfig, dynamicRagfair);
@@ -186,6 +186,7 @@ public sealed class SptDatabaseSnapshot
         typeof(TemplateItemProperties).GetProperty("RarityPvE")!.SetValue(props, meta.RarityPvE);
         typeof(TemplateItemProperties).GetProperty("QuestItem")!.SetValue(props, meta.QuestItem);
         props.MaximumNumberOfUsage = meta.MaxUses;
+        props.CanSellOnRagfair = !string.Equals(meta.Type, "Node", StringComparison.OrdinalIgnoreCase);
 
         if (meta.CellsH.HasValue && meta.CellsV.HasValue)
         {
@@ -778,7 +779,7 @@ public static class SptDatabaseLoader
             return 1;
         }
 
-        int converted = Convert.ToInt32(raw);
+        int converted = Convert.ToInt32(raw, System.Globalization.CultureInfo.InvariantCulture);
         return Math.Max(1, converted);
     }
 
@@ -792,6 +793,43 @@ public static class SptDatabaseLoader
             .ToList();
 
         return new JsonUtil(registrators);
+    }
+
+    public static void RegisterModdedKeyTemplate(
+        TemplateTable table,
+        MongoId id,
+        MongoId parentId,
+        double handbookPrice,
+        string rarityPvE = "Rare",
+        int maxUses = 20,
+        string? name = null,
+        double? fleaPrice = null,
+        Dictionary<MongoId, double>? pricesTable = null)
+    {
+        var item = (TemplateItem)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItem));
+        typeof(TemplateItem).GetProperty("Id")!.SetValue(item, id);
+        typeof(TemplateItem).GetProperty("Parent")!.SetValue(item, parentId);
+        typeof(TemplateItem).GetProperty("Type")!.SetValue(item, "Item");
+        typeof(TemplateItem).GetProperty("Name")!.SetValue(item, name ?? $"ModdedKey_{id}");
+
+        var props = (TemplateItemProperties)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItemProperties));
+        typeof(TemplateItemProperties).GetProperty("RarityPvE")!.SetValue(props, rarityPvE);
+        typeof(TemplateItemProperties).GetProperty("QuestItem")!.SetValue(props, false);
+        props.MaximumNumberOfUsage = maxUses;
+        props.CanSellOnRagfair = true;
+        typeof(TemplateItem).GetProperty("Properties")!.SetValue(item, props);
+
+        table.Items[id] = item;
+
+        var hb = (HandbookItem)RuntimeHelpers.GetUninitializedObject(typeof(HandbookItem));
+        typeof(HandbookItem).GetProperty("Id")!.SetValue(hb, id);
+        typeof(HandbookItem).GetProperty("Price")!.SetValue(hb, handbookPrice);
+        table.Handbook.Items.Add(hb);
+
+        if (fleaPrice.HasValue)
+        {
+            (pricesTable ?? table.Prices)[id] = fleaPrice.Value;
+        }
     }
 
     private sealed class GoldenFixtureDto
