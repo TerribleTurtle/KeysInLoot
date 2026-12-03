@@ -1,9 +1,12 @@
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
 using KeysInLoot.Core;
 using KeysInLoot.Features;
 using KeysInLoot.Tests.Simulation;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
+using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Spt.Config;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Services.Items;
 
@@ -462,6 +465,21 @@ public sealed class ContainerAndLooseSimulationTests
 
         var customsStats = harness.SimulateWholeRaids("bigmap", raidCount: 30, tracked);
         Assert.Equal(0, customsStats.CappedWorldKeyContainerDrops);
+        Assert.Equal(0, customsStats.Guardrails.CappedWorldKeyContainerDrops);
+        Assert.Equal(0, customsStats.Guardrails.SafeCommonRandomKeys);
+        Assert.True(customsStats.Guardrails.HomeMapContainerRandomKeys > 0);
+        Assert.True(customsStats.Guardrails.HomeMapContainerRandomSharePercent > 0.0);
+        Assert.Equal(customsStats.TotalKeys, customsStats.TotalRarity.Total);
+        Assert.Equal(customsStats.TotalRarity, customsStats.ContainerRarity.Add(customsStats.Loose.AllRarity));
+        Assert.Equal(customsStats.ContainerRarity, customsStats.ContainerRandomRarity.Add(customsStats.ContainerForcedRarity).Add(customsStats.NestedContainerRarity));
+        Assert.Equal(customsStats.Loose.AllRarity, customsStats.Loose.GuarRarity.Add(customsStats.Loose.RolledRarity));
+        Assert.Equal(customsStats.TotalKeys, customsStats.SpawnedKeys.Sum(static k => k.TotalCopies));
+        Assert.Equal(customsStats.ContainerCopies, customsStats.SpawnedKeys.Sum(static k => k.ContainerCopies));
+        Assert.Equal(customsStats.LooseCopies, customsStats.SpawnedKeys.Sum(static k => k.LooseCopies));
+        Assert.Equal(
+            customsStats.ContainerStats[BalanceConstants.StandardJacketTemplateId].RandomKeysPer100SpawnedContainers,
+            customsStats.FamilyStats["Jacket"].RandomPer100,
+            precision: 9);
         Assert.InRange(
             customsStats.ContainerStats[BalanceConstants.StandardJacketTemplateId].RandomKeysPer100SpawnedContainers,
             12.5,
@@ -470,6 +488,9 @@ public sealed class ContainerAndLooseSimulationTests
 
         var streetsStats = harness.SimulateWholeRaids("tarkovstreets", raidCount: 15, tracked);
         Assert.Equal(0, streetsStats.CappedWorldKeyContainerDrops);
+        Assert.Equal(0, streetsStats.Guardrails.ExcludedSafeBankKeys);
+        Assert.Equal(0, streetsStats.Guardrails.SafeCommonRandomKeys);
+        Assert.Equal(0, streetsStats.FamilyStats["Safe"].RandomRarity.Common);
         Assert.Equal(0, streetsStats.ContainerStats[BalanceConstants.ExcludedCashOnlyTellerSafeBankId].RandomKeysSpawned);
         Assert.InRange(
             streetsStats.ContainerStats[BalanceConstants.FilingCabinetDrawerTemplateId].RandomKeysPer100SpawnedContainers,
@@ -1518,6 +1539,258 @@ public sealed class ContainerAndLooseSimulationTests
         var shorelineLooseLog = Assert.Single(looseRecorder.Entries, static e => e.Level == "Info");
         Assert.Contains("on 'shoreline'", shorelineLooseLog.Message, StringComparison.Ordinal);
         Assert.Contains("partyLevel: 22, activePlayers: 1", shorelineLooseLog.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RealSptRaidEngineHarness_AnalyzeRaids_ShouldComputeFullRarityFamilyLooseGuardrailsAndKeyLedger()
+    {
+        var commonHomeKeyId = new MongoId("660000000000000000000001");
+        var rareOffMapKeyId = new MongoId("660000000000000000000002");
+        var superRareOffMapKeyId = new MongoId("660000000000000000000003");
+        var apexNestedKeyId = new MongoId("660000000000000000000004");
+        var keycardEntryId = new MongoId("660000000000000000000005");
+        var cappedWorldKeyId = new MongoId("660000000000000000000006");
+        var uncatalogedKeyId = new MongoId("660000000000000000000007");
+        var nonKeyItemId = new MongoId("660000000000000000000008");
+        var customContainerId = new MongoId("660000000000000000000009");
+
+        var catalogById = new Dictionary<MongoId, KeyDescriptor>
+        {
+            [commonHomeKeyId] = new(
+                commonHomeKeyId, "Home Common Key", KeyKind.Key, KeyRarity.Common, 40,
+                IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: false,
+                HomeMaps: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bigmap" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+                QuestIds: FrozenSet<MongoId>.Empty),
+            [rareOffMapKeyId] = new(
+                rareOffMapKeyId, "Off-Map Rare Key", KeyKind.Key, KeyRarity.Rare, 40,
+                IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: false,
+                HomeMaps: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "shoreline" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+                QuestIds: FrozenSet<MongoId>.Empty),
+            [superRareOffMapKeyId] = new(
+                superRareOffMapKeyId, "Off-Map SuperRare Key", KeyKind.Key, KeyRarity.SuperRare, 40,
+                IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: false,
+                HomeMaps: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "woods" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+                QuestIds: FrozenSet<MongoId>.Empty),
+            [apexNestedKeyId] = new(
+                apexNestedKeyId, "Nested Marked Key", KeyKind.Key, KeyRarity.Apex, 10,
+                IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
+                HomeMaps: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bigmap" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+                QuestIds: FrozenSet<MongoId>.Empty),
+            [keycardEntryId] = new(
+                keycardEntryId, "Map Entry Keycard", KeyKind.Keycard, KeyRarity.Rare, 1,
+                IsCurated: true, IsMapEntryKey: true, ExemptFromDampening: true,
+                HomeMaps: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bigmap" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+                QuestIds: FrozenSet<MongoId>.Empty),
+            [cappedWorldKeyId] = new(
+                cappedWorldKeyId, "Capped World Key", KeyKind.Key, KeyRarity.Rare, 2,
+                IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
+                HomeMaps: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bigmap" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+                QuestIds: FrozenSet<MongoId>.Empty),
+        }.ToFrozenDictionary();
+
+        // Uncataloged 1-RUB key template (child of KeyMechanicalBaseclassId -> KeyRootBaseclassId)
+        TemplateItem MakeTemplate(MongoId id, MongoId parent, string type, string name)
+        {
+            var t = (TemplateItem)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItem));
+            typeof(TemplateItem).GetProperty("Id")!.SetValue(t, id);
+            typeof(TemplateItem).GetProperty("Parent")!.SetValue(t, parent);
+            typeof(TemplateItem).GetProperty("Type")!.SetValue(t, type);
+            typeof(TemplateItem).GetProperty("Name")!.SetValue(t, name);
+            return t;
+        }
+
+        var templates = new Dictionary<MongoId, TemplateItem>
+        {
+            [BalanceConstants.KeyMechanicalBaseclassId] = MakeTemplate(
+                BalanceConstants.KeyMechanicalBaseclassId, BalanceConstants.KeyRootBaseclassId, "Node", "KeyMechanical"),
+            [uncatalogedKeyId] = MakeTemplate(
+                uncatalogedKeyId, BalanceConstants.KeyMechanicalBaseclassId, "Item", "Uncataloged Puzzle Key"),
+            [nonKeyItemId] = MakeTemplate(
+                nonKeyItemId, new MongoId("5448eb774bdc2d0a728b4567"), "Item", "Bolts"),
+        };
+
+        var locCfg = (LocationConfig)RuntimeHelpers.GetUninitializedObject(typeof(LocationConfig));
+        typeof(LocationConfig).GetProperty("LootMaxSpawnLimits")!.SetValue(
+            locCfg,
+            new Dictionary<string, Dictionary<MongoId, int>>
+            {
+                ["bigmap"] = new()
+                {
+                    [cappedWorldKeyId] = BalanceConstants.SingleCopyWorldSpawnCap
+                }
+            });
+
+        var mapMeta = new RealRaidMapStaticMetadata(
+            FolderName: "bigmap",
+            BaseLocationId: "bigmap",
+            StaticWeaponIds: new HashSet<string>(StringComparer.Ordinal) { "static_weapon_1" }.ToFrozenSet(StringComparer.Ordinal),
+            StaticForcedPairs: new HashSet<(string ContainerId, MongoId ItemTpl)> { ("jacket_1", rareOffMapKeyId) }.ToFrozenSet(),
+            ForcedOrGuaranteedLoosePointIds: new HashSet<string>(StringComparer.Ordinal) { "loose_guar_1" }.ToFrozenSet(StringComparer.Ordinal));
+
+        var customTargets = new Dictionary<MongoId, double> { [customContainerId] = 10.0 }.ToFrozenDictionary();
+
+        var jacketRoot = new MongoId("770000000000000000000001");
+        var jacketNestedBag = new MongoId("770000000000000000000002");
+        var safeRoot = new MongoId("770000000000000000000003");
+        var safeBankRoot = new MongoId("770000000000000000000004");
+        var safeBankSub = new MongoId("770000000000000000000005");
+        var customRoot = new MongoId("770000000000000000000006");
+
+        List<SpawnpointTemplate> raid1 =
+        [
+            // Static weapon must be completely ignored
+            new SpawnpointTemplate
+            {
+                Id = "static_weapon_1",
+                IsContainer = false,
+                Items = [new SptLootItem { Id = new MongoId("770000000000000000000010"), Template = commonHomeKeyId }]
+            },
+            // Jacket: 1 non-key + 1 home random Common + 1 forced Rare + 1 nested Apex
+            new SpawnpointTemplate
+            {
+                Id = "jacket_1",
+                IsContainer = true,
+                Items =
+                [
+                    new SptLootItem { Id = jacketRoot, Template = BalanceConstants.StandardJacketTemplateId },
+                    new SptLootItem { Id = new MongoId("770000000000000000000011"), Template = nonKeyItemId, ParentId = jacketRoot.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = new MongoId("770000000000000000000012"), Template = commonHomeKeyId, ParentId = jacketRoot.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = new MongoId("770000000000000000000013"), Template = rareOffMapKeyId, ParentId = jacketRoot.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = jacketNestedBag, Template = nonKeyItemId, ParentId = jacketRoot.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = new MongoId("770000000000000000000014"), Template = apexNestedKeyId, ParentId = jacketNestedBag.ToString(), SlotId = "main" },
+                ]
+            },
+            // Safe: 1 random Rare (off-map) + 1 random Common (SafeCommon guardrail hit, home-map) + 1 random Keycard (IsMapEntryKey -> off-map)
+            new SpawnpointTemplate
+            {
+                Id = "safe_1",
+                IsContainer = true,
+                Items =
+                [
+                    new SptLootItem { Id = safeRoot, Template = BalanceConstants.StandardSafeTemplateId },
+                    new SptLootItem { Id = new MongoId("770000000000000000000021"), Template = rareOffMapKeyId, ParentId = safeRoot.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = new MongoId("770000000000000000000022"), Template = commonHomeKeyId, ParentId = safeRoot.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = new MongoId("770000000000000000000023"), Template = keycardEntryId, ParentId = safeRoot.ToString(), SlotId = "main" },
+                ]
+            },
+            // Streets SafeBank (OtherStatic): 1 direct capped world key + 1 nested rare key -> 2 SafeBank hits, 1 cap=1 container drop, 1 map cap hit
+            new SpawnpointTemplate
+            {
+                Id = "safebank_1",
+                IsContainer = true,
+                Items =
+                [
+                    new SptLootItem { Id = safeBankRoot, Template = BalanceConstants.ExcludedCashOnlyTellerSafeBankId },
+                    new SptLootItem { Id = new MongoId("770000000000000000000031"), Template = cappedWorldKeyId, ParentId = safeBankRoot.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = safeBankSub, Template = nonKeyItemId, ParentId = safeBankRoot.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = new MongoId("770000000000000000000032"), Template = rareOffMapKeyId, ParentId = safeBankSub.ToString(), SlotId = "main" },
+                ]
+            },
+            // Custom container target: 1 off-map SuperRare random key
+            new SpawnpointTemplate
+            {
+                Id = "custom_1",
+                IsContainer = true,
+                Items =
+                [
+                    new SptLootItem { Id = customRoot, Template = customContainerId },
+                    new SptLootItem { Id = new MongoId("770000000000000000000041"), Template = superRareOffMapKeyId, ParentId = customRoot.ToString(), SlotId = "main" },
+                ]
+            },
+            // Loose guaranteed/forced keycard (cataloged)
+            new SpawnpointTemplate
+            {
+                Id = "loose_guar_1",
+                IsContainer = false,
+                Items = [new SptLootItem { Id = new MongoId("770000000000000000000051"), Template = keycardEntryId }]
+            },
+            // Loose rolled uncataloged key -> Common bucket, "uncataloged" label, NOT counted in AvgLooseCatalogKeysPerRaid
+            new SpawnpointTemplate
+            {
+                Id = "loose_rolled_1",
+                IsContainer = false,
+                Items = [new SptLootItem { Id = new MongoId("770000000000000000000052"), Template = uncatalogedKeyId }]
+            },
+            // Loose non-key point
+            new SpawnpointTemplate
+            {
+                Id = "loose_other_1",
+                IsContainer = false,
+                Items = [new SptLootItem { Id = new MongoId("770000000000000000000053"), Template = nonKeyItemId }]
+            }
+        ];
+
+        WholeRaidSummaryStats stats = RealSptRaidEngineHarness.AnalyzeRaids(
+            [raid1],
+            mapMeta,
+            catalogById,
+            templates,
+            itemFilter: null,
+            locCfg,
+            customTargets,
+            trackedContainerIds: [BalanceConstants.StandardJacketTemplateId, BalanceConstants.ExcludedCashOnlyTellerSafeBankId]);
+
+        Assert.Equal(1, stats.RaidsSimulated);
+        Assert.Equal(4, stats.TotalContainersSpawned);
+        Assert.Equal(11, stats.TotalKeys);
+        Assert.Equal(9, stats.ContainerCopies);
+        Assert.Equal(2, stats.LooseCopies);
+        Assert.Equal(6, stats.TotalRndContainerKeys);
+        Assert.Equal(1, stats.TotalFrcContainerKeys);
+        Assert.Equal(2, stats.NestedContainerKeys);
+        Assert.Equal(1.0, stats.AvgLooseCatalogKeysPerRaid, precision: 6);
+        Assert.Equal(2.0, stats.AvgLooseKeysPerRaid, precision: 6);
+
+        // Split rarities
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 3, Rare: 4, SuperRare: 1, Apex: 1, Keycard: 2), stats.TotalRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 2, Rare: 4, SuperRare: 1, Apex: 1, Keycard: 1), stats.ContainerRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 2, Rare: 2, SuperRare: 1, Apex: 0, Keycard: 1), stats.ContainerRandomRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, Apex: 0, Keycard: 0), stats.ContainerForcedRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, Apex: 1, Keycard: 0), stats.NestedContainerRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, Apex: 0, Keycard: 1), stats.Loose.AllRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 0, SuperRare: 0, Apex: 0, Keycard: 1), stats.Loose.GuarRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, Apex: 0, Keycard: 0), stats.Loose.RolledRarity);
+
+        // Loose stats
+        Assert.Equal(3, stats.Loose.SpawnedPoints);
+        Assert.Equal(1, stats.Loose.GuarKeys);
+        Assert.Equal(1, stats.Loose.RolledKeys);
+        Assert.Equal(2, stats.Loose.TotalLooseKeys);
+        Assert.Equal(1, stats.Loose.CapHits);
+
+        // Family stats
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, Apex: 0, Keycard: 0), stats.FamilyStats["Jacket"].RandomRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, Apex: 0, Keycard: 0), stats.FamilyStats["Jacket"].ForcedRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 1, SuperRare: 0, Apex: 0, Keycard: 1), stats.FamilyStats["Safe"].RandomRarity);
+        Assert.Equal(1, stats.FamilyStats["Custom"].RandomKeys);
+        Assert.Equal(1, stats.FamilyStats["OtherStatic"].RandomKeys);
+
+        // Guardrails: HomeMapContainerRandom = 2 (Jacket Common + Safe Common); OffMapContainerRandom = 3 (Safe Rare + Safe Entry Keycard + Custom SuperRare)
+        Assert.Equal(1, stats.CappedWorldKeyContainerDrops);
+        Assert.Equal(1, stats.Guardrails.CappedWorldKeyContainerDrops);
+        Assert.Equal(2, stats.Guardrails.ExcludedSafeBankKeys);
+        Assert.Equal(1, stats.Guardrails.SafeCommonRandomKeys);
+        Assert.Equal(2, stats.Guardrails.HomeMapContainerRandomKeys);
+        Assert.Equal(3, stats.Guardrails.OffMapContainerRandomKeys);
+        Assert.Equal(40.0, stats.Guardrails.HomeMapContainerRandomSharePercent, precision: 6);
+
+        // Per-template spawned key ledger
+        Assert.Equal(7, stats.SpawnedKeys.Count);
+        Assert.Equal(11, stats.SpawnedKeys.Sum(static k => k.TotalCopies));
+        Assert.Equal(rareOffMapKeyId, stats.SpawnedKeys[0].TemplateId);
+        Assert.Equal(3, stats.SpawnedKeys[0].TotalCopies);
+        Assert.Equal(1, stats.SpawnedKeys[0].Sources["Jacket"]);
+        Assert.Equal(1, stats.SpawnedKeys[0].Sources["Safe"]);
+        Assert.Equal(1, stats.SpawnedKeys[0].Sources["Nested"]);
+
+        RealRaidKeySpawnStats uncatalogedEntry = Assert.Single(stats.SpawnedKeys, k => k.TemplateId == uncatalogedKeyId);
+        Assert.Equal("uncataloged", uncatalogedEntry.Rarity);
+        Assert.Equal(1, uncatalogedEntry.LooseCopies);
+        Assert.Equal(1, uncatalogedEntry.Sources["Loose-Rolled"]);
+
+        RealRaidKeySpawnStats cappedEntry = Assert.Single(stats.SpawnedKeys, k => k.TemplateId == cappedWorldKeyId);
+        Assert.True(cappedEntry.IsSingleCopyWorldCapped);
+        Assert.Equal(1, cappedEntry.Sources["Static"]);
     }
 
     private sealed class CountingEnumerable<T>(IReadOnlyList<T> items) : IEnumerable<T>

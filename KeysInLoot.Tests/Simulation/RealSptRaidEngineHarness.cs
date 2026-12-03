@@ -23,6 +23,43 @@ using SPTarkov.Server.Core.Utils.Json;
 
 namespace KeysInLoot.Tests.Simulation;
 
+public enum RealRaidRarityBucket
+{
+    Common,
+    Rare,
+    SuperRare,
+    Apex,
+    Keycard
+}
+
+public sealed record RealRaidRarityBreakdown(
+    int Common,
+    int Rare,
+    int SuperRare,
+    int Apex,
+    int Keycard)
+{
+    public static readonly RealRaidRarityBreakdown Empty = new(0, 0, 0, 0, 0);
+
+    public int Total => Common + Rare + SuperRare + Apex + Keycard;
+
+    public RealRaidRarityBreakdown Add(RealRaidRarityBreakdown other) => new(
+        Common + other.Common,
+        Rare + other.Rare,
+        SuperRare + other.SuperRare,
+        Apex + other.Apex,
+        Keycard + other.Keycard);
+
+    public RealRaidRarityBreakdown WithIncrement(RealRaidRarityBucket bucket, int delta = 1) => bucket switch
+    {
+        RealRaidRarityBucket.Rare => this with { Rare = Rare + delta },
+        RealRaidRarityBucket.SuperRare => this with { SuperRare = SuperRare + delta },
+        RealRaidRarityBucket.Apex => this with { Apex = Apex + delta },
+        RealRaidRarityBucket.Keycard => this with { Keycard = Keycard + delta },
+        _ => this with { Common = Common + delta }
+    };
+}
+
 public sealed record RealRaidContainerStats(
     int RaidsSimulated,
     int TotalContainersSpawned,
@@ -34,11 +71,82 @@ public sealed record RealRaidContainerStats(
     double TotalKeysPer100IncludingForced,
     double AvgTotalKeysPerRaid);
 
+public sealed record RealRaidFamilyStats(
+    string Family,
+    int Spawned,
+    int DirectItems,
+    int RandomKeys,
+    int ForcedKeys,
+    int TotalKeys,
+    double RandomPer100,
+    double RandomSePer100,
+    double TotalPer100,
+    RealRaidRarityBreakdown RandomRarity,
+    RealRaidRarityBreakdown ForcedRarity);
+
+public sealed record RealRaidLooseStats(
+    int SpawnedPoints,
+    double AvgPointsPerRaid,
+    int GuarKeys,
+    int RolledKeys,
+    int TotalLooseKeys,
+    double AvgLooseKeysPerRaid,
+    int CapHits,
+    RealRaidRarityBreakdown AllRarity,
+    RealRaidRarityBreakdown GuarRarity,
+    RealRaidRarityBreakdown RolledRarity);
+
+public sealed record RealRaidGuardrailStats(
+    int CappedWorldKeyContainerDrops,
+    int ExcludedSafeBankKeys,
+    int SafeCommonRandomKeys,
+    int HomeMapContainerRandomKeys,
+    int OffMapContainerRandomKeys,
+    double HomeMapContainerRandomSharePercent);
+
+public sealed record RealRaidKeySpawnStats(
+    MongoId TemplateId,
+    string Name,
+    string Kind,
+    string Rarity,
+    bool IsHomeMap,
+    bool IsSingleCopyWorldCapped,
+    int TotalCopies,
+    int ContainerCopies,
+    int LooseCopies,
+    IReadOnlyDictionary<string, int> Sources);
+
 public sealed record WholeRaidSummaryStats(
     int RaidsSimulated,
     Dictionary<MongoId, RealRaidContainerStats> ContainerStats,
     double AvgLooseCatalogKeysPerRaid,
-    int CappedWorldKeyContainerDrops);
+    int CappedWorldKeyContainerDrops,
+    int TotalKeys,
+    int ContainerCopies,
+    int LooseCopies,
+    double AvgTotalKeysPerRaid,
+    double AvgContainerKeysPerRaid,
+    double AvgLooseKeysPerRaid,
+    int TotalContainersSpawned,
+    int TotalRndContainerKeys,
+    int TotalFrcContainerKeys,
+    int NestedContainerKeys,
+    RealRaidRarityBreakdown TotalRarity,
+    RealRaidRarityBreakdown ContainerRarity,
+    RealRaidRarityBreakdown ContainerRandomRarity,
+    RealRaidRarityBreakdown ContainerForcedRarity,
+    RealRaidRarityBreakdown NestedContainerRarity,
+    IReadOnlyDictionary<string, RealRaidFamilyStats> FamilyStats,
+    RealRaidLooseStats Loose,
+    RealRaidGuardrailStats Guardrails,
+    IReadOnlyList<RealRaidKeySpawnStats> SpawnedKeys);
+
+internal sealed record RealRaidMapStaticMetadata(
+    string FolderName,
+    string BaseLocationId,
+    FrozenSet<string> StaticWeaponIds,
+    FrozenSet<(string ContainerId, MongoId ItemTpl)> StaticForcedPairs,
+    FrozenSet<string> ForcedOrGuaranteedLoosePointIds);
 
 /// <summary>
 /// Boots SPT 4.1.6's actual compiled <see cref="LocationLootGenerator"/> against a live read-only
@@ -48,12 +156,28 @@ public sealed record WholeRaidSummaryStats(
 /// </summary>
 public sealed class RealSptRaidEngineHarness
 {
+    private static readonly string[] OrderedFamilyNames =
+    [
+        "Jacket",
+        "FilingCabinetDrawer",
+        "DuffleBag",
+        "Safe",
+        "DeadScav",
+        "Custom",
+        "OtherStatic"
+    ];
+
     private readonly LocationLootGenerator _generator;
     private readonly LocationTable _locationTable;
     private readonly LocationConfig _locationConfig;
+    private readonly TemplateTable _templateTable;
+    private readonly ItemFilterService _itemFilter;
+    private readonly ConfigProvider _configProvider;
     private readonly CounterTrackerHelper _counterTracker;
     private readonly ICloner _cloner;
     private readonly Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>> _staticAmmoByMap;
+    private readonly Dictionary<string, RealRaidMapStaticMetadata> _mapMetadataByFolder;
+    private readonly Dictionary<string, string> _mapAliasToFolder;
     private readonly TestLoggerProxy _generatorLoggerRecorder;
     private readonly TestLoggerProxy _receiptLoggerRecorder;
     private readonly TestLoggerProxy _containerLoggerRecorder;
@@ -81,9 +205,14 @@ public sealed class RealSptRaidEngineHarness
         LocationLootGenerator generator,
         LocationTable locationTable,
         LocationConfig locationConfig,
+        TemplateTable templateTable,
+        ItemFilterService itemFilter,
+        ConfigProvider configProvider,
         CounterTrackerHelper counterTracker,
         ICloner cloner,
         Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>> staticAmmoByMap,
+        Dictionary<string, RealRaidMapStaticMetadata> mapMetadataByFolder,
+        Dictionary<string, string> mapAliasToFolder,
         KeyCatalog keyCatalog,
         MutableRaidSnapshotProvider snapshotProvider,
         TestLoggerProxy generatorLoggerRecorder,
@@ -94,9 +223,14 @@ public sealed class RealSptRaidEngineHarness
         _generator = generator;
         _locationTable = locationTable;
         _locationConfig = locationConfig;
+        _templateTable = templateTable;
+        _itemFilter = itemFilter;
+        _configProvider = configProvider;
         _counterTracker = counterTracker;
         _cloner = cloner;
         _staticAmmoByMap = staticAmmoByMap;
+        _mapMetadataByFolder = mapMetadataByFolder;
+        _mapAliasToFolder = mapAliasToFolder;
         KeyCatalog = keyCatalog;
         SnapshotProvider = snapshotProvider;
         _generatorLoggerRecorder = generatorLoggerRecorder;
@@ -159,6 +293,8 @@ public sealed class RealSptRaidEngineHarness
 
         var locationTable = (LocationTable)RuntimeHelpers.GetUninitializedObject(typeof(LocationTable));
         var staticAmmoByMap = new Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>>(StringComparer.OrdinalIgnoreCase);
+        var mapMetadataByFolder = new Dictionary<string, RealRaidMapStaticMetadata>(StringComparer.OrdinalIgnoreCase);
+        var mapAliasToFolder = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         var mapProps = new (string Folder, string PropName)[]
         {
@@ -199,6 +335,18 @@ public sealed class RealSptRaidEngineHarness
                 System.IO.Path.Combine(mapDir, "staticContainers.json"))!;
             var rawLooseLoot = jsonUtil.DeserializeFromFile<LooseLoot>(
                 System.IO.Path.Combine(mapDir, "looseLoot.json"))!;
+
+            mapMetadataByFolder[folder] = BuildMapStaticMetadata(folder, locBase.Id, rawStaticCont, rawLooseLoot);
+            mapAliasToFolder[folder] = folder;
+            if (!string.IsNullOrWhiteSpace(locBase.Id))
+            {
+                mapAliasToFolder[locBase.Id] = folder;
+            }
+
+            if (BalanceConstants.MapIdToFriendlySlug.TryGetValue(folder, out string? friendlySlug))
+            {
+                mapAliasToFolder[friendlySlug] = folder;
+            }
 
             Dictionary<MongoId, StaticLootDetails>? cachedStatic = cacheStaticLoot ? cloner.Clone(rawStaticLoot)! : null;
 
@@ -329,111 +477,378 @@ public sealed class RealSptRaidEngineHarness
             cloner);
 
         return new RealSptRaidEngineHarness(
-            generator, locationTable, locCfg, counterTracker, cloner, staticAmmoByMap, keyCatalog, snapshotProvider,
-            genRecorder, receiptRecorder, containerRecorder, looseRecorder);
+            generator,
+            locationTable,
+            locCfg,
+            templateTable,
+            itemFilter,
+            configProvider,
+            counterTracker,
+            cloner,
+            staticAmmoByMap,
+            mapMetadataByFolder,
+            mapAliasToFolder,
+            keyCatalog,
+            snapshotProvider,
+            genRecorder,
+            receiptRecorder,
+            containerRecorder,
+            looseRecorder);
     }
 
     public WholeRaidSummaryStats SimulateWholeRaids(
         string mapFolder,
         int raidCount,
-        IReadOnlyCollection<MongoId> trackedContainerIds)
+        IReadOnlyCollection<MongoId>? trackedContainerIds = null)
     {
-        var trackedSet = trackedContainerIds.ToHashSet();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(raidCount);
+
+        string trimmed = mapFolder.Trim();
+        string locId = _mapAliasToFolder.TryGetValue(trimmed, out string? mappedFolder)
+            ? mappedFolder
+            : trimmed.ToLowerInvariant();
+        if (_locationTable.GetLocation(locId) == null)
+        {
+            throw new InvalidOperationException($"Location '{locId}' not found.");
+        }
+
+        RealRaidMapStaticMetadata mapMeta = _mapMetadataByFolder.TryGetValue(locId, out RealRaidMapStaticMetadata? meta)
+            ? meta
+            : new RealRaidMapStaticMetadata(
+                locId,
+                locId,
+                FrozenSet<string>.Empty,
+                FrozenSet<(string ContainerId, MongoId ItemTpl)>.Empty,
+                FrozenSet<string>.Empty);
+
+        var raids = new List<IEnumerable<SpawnpointTemplate>>(raidCount);
+        for (int r = 0; r < raidCount; r++)
+        {
+            raids.Add(_generator.GenerateLocationLoot(locId));
+        }
+
+        return AnalyzeRaids(
+            raids,
+            mapMeta,
+            KeyCatalog.ById,
+            _templateTable.Items,
+            _itemFilter,
+            _locationConfig,
+            _configProvider.Settings.CustomContainerTargets,
+            trackedContainerIds);
+    }
+
+    internal static WholeRaidSummaryStats AnalyzeRaids(
+        IReadOnlyList<IEnumerable<SpawnpointTemplate>> raids,
+        RealRaidMapStaticMetadata mapMeta,
+        FrozenDictionary<MongoId, KeyDescriptor> catalogById,
+        Dictionary<MongoId, TemplateItem>? templateItems,
+        ItemFilterService? itemFilter,
+        LocationConfig? locationConfig,
+        FrozenDictionary<MongoId, double>? customContainerTargets,
+        IReadOnlyCollection<MongoId>? trackedContainerIds = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(raids.Count);
+
+        int raidCount = raids.Count;
+        var trackedSet = trackedContainerIds?.ToHashSet() ?? [];
         var countsByContainer = trackedSet.ToDictionary(
             static id => id,
             static _ => (Containers: 0, Items: 0, RandomKeys: 0, ForcedKeys: 0));
 
-        string locId = mapFolder.ToLowerInvariant();
-        Location loc = _locationTable.GetLocation(locId)
-                       ?? throw new InvalidOperationException($"Location '{locId}' not found.");
+        var familyAccum = OrderedFamilyNames.ToDictionary(
+            static name => name,
+            static _ => new FamilyAccumulator(),
+            StringComparer.Ordinal);
 
-        var forcedPairs = (loc.StaticContainers?.Value?.StaticForced ?? [])
-            .Where(static f => !string.IsNullOrEmpty(f.ContainerId))
-            .Select(static f => (ContainerId: f.ContainerId!, f.ItemTpl))
-            .ToHashSet();
-
-        var cappedKeyIds = (_locationConfig.LootMaxSpawnLimits ?? [])
+        var cappedKeyIds = (locationConfig?.LootMaxSpawnLimits ?? [])
             .SelectMany(static kv => kv.Value ?? [])
-            .Where(kv => kv.Value == BalanceConstants.SingleCopyWorldSpawnCap && KeyCatalog.ById.ContainsKey(kv.Key))
+            .Where(static kv => kv.Value == BalanceConstants.SingleCopyWorldSpawnCap)
             .Select(static kv => kv.Key)
             .ToHashSet();
 
+        Dictionary<MongoId, int>? mapLimits = LookupMapLimits(locationConfig, mapMeta.FolderName, mapMeta.BaseLocationId);
+
+        int totalKeys = 0;
+        int containerCopies = 0;
+        int looseCopies = 0;
         int totalLooseCatalogKeys = 0;
-        int cappedContainerDrops = 0;
+        int totalContainersSpawned = 0;
+        int totalRndContainerKeys = 0;
+        int totalFrcContainerKeys = 0;
+        int nestedContainerKeys = 0;
+        int loosePointsSpawned = 0;
+        int looseGuarKeys = 0;
+        int looseRolledKeys = 0;
+        int looseCapHits = 0;
 
-        for (int r = 0; r < raidCount; r++)
+        RealRaidRarityBreakdown totalRarity = RealRaidRarityBreakdown.Empty;
+        RealRaidRarityBreakdown containerRarity = RealRaidRarityBreakdown.Empty;
+        RealRaidRarityBreakdown containerRandomRarity = RealRaidRarityBreakdown.Empty;
+        RealRaidRarityBreakdown containerForcedRarity = RealRaidRarityBreakdown.Empty;
+        RealRaidRarityBreakdown nestedContainerRarity = RealRaidRarityBreakdown.Empty;
+        RealRaidRarityBreakdown looseRarity = RealRaidRarityBreakdown.Empty;
+        RealRaidRarityBreakdown looseGuarRarity = RealRaidRarityBreakdown.Empty;
+        RealRaidRarityBreakdown looseRolledRarity = RealRaidRarityBreakdown.Empty;
+
+        int cappedWorldKeyContainerDrops = 0;
+        int excludedSafeBankKeys = 0;
+        int safeCommonRandomKeys = 0;
+        int homeMapContainerRandomKeys = 0;
+        int offMapContainerRandomKeys = 0;
+
+        var spawnedKeysByTpl = new Dictionary<MongoId, KeyTallyAccumulator>();
+        var creditedForcedPerContainer = new HashSet<MongoId>();
+        var raidKeyCopiesByTpl = new Dictionary<MongoId, int>();
+
+        foreach (IEnumerable<SpawnpointTemplate> spawned in raids)
         {
-            IEnumerable<SpawnpointTemplate> spawned = _generator.GenerateLocationLoot(locId);
+            raidKeyCopiesByTpl.Clear();
 
-            foreach (SpawnpointTemplate sp in spawned)
+            foreach (SpawnpointTemplate? sp in spawned)
             {
-                var itemList = sp.Items?.ToList();
-                if (itemList is not { Count: > 0 })
+                if (sp?.Items == null)
                 {
                     continue;
                 }
 
-                MongoId rootTpl = itemList[0].Template;
-                bool isContainerSpawn = sp.IsContainer == true || trackedSet.Contains(rootTpl);
-
-                if (isContainerSpawn)
+                if (!string.IsNullOrEmpty(sp.Id) && mapMeta.StaticWeaponIds.Contains(sp.Id))
                 {
-                    var rootId = itemList[0].Id;
+                    continue;
+                }
 
-                    for (int i = 1; i < itemList.Count; i++)
+                using IEnumerator<SptLootItem> e = sp.Items.GetEnumerator();
+                if (!e.MoveNext() || e.Current == null)
+                {
+                    continue;
+                }
+
+                SptLootItem root = e.Current;
+                MongoId rootTpl = root.Template;
+                bool isTargetFamily = BalanceConstants.TargetContainersByTemplateId.TryGetValue(rootTpl, out ContainerFamily family);
+                bool isCustomFamily = !isTargetFamily
+                                      && customContainerTargets != null
+                                      && customContainerTargets.ContainsKey(rootTpl);
+                string familyKey;
+                if (isCustomFamily)
+                {
+                    family = ContainerFamily.Custom;
+                    familyKey = nameof(ContainerFamily.Custom);
+                }
+                else if (isTargetFamily)
+                {
+                    familyKey = family.ToString();
+                }
+                else
+                {
+                    familyKey = "OtherStatic";
+                }
+
+                bool isSafeBank = rootTpl == BalanceConstants.ExcludedCashOnlyTellerSafeBankId;
+                bool isTracked = trackedSet.Contains(rootTpl);
+                bool isContainer = sp.IsContainer == true || isTargetFamily || isCustomFamily || isTracked;
+
+                if (isContainer)
+                {
+                    totalContainersSpawned++;
+                    FamilyAccumulator fam = familyAccum[familyKey];
+                    fam.Spawned++;
+
+                    string rootId = root.Id.ToString();
+                    creditedForcedPerContainer.Clear();
+
+                    int directItems = 0;
+                    int trackedRandomKeys = 0;
+                    int trackedForcedKeys = 0;
+
+                    while (e.MoveNext())
                     {
-                        var child = itemList[i];
-                        if (!string.IsNullOrEmpty(child.ParentId) && child.ParentId == rootId && child.SlotId == "main")
+                        SptLootItem? child = e.Current;
+                        if (child == null)
                         {
-                            if (cappedKeyIds.Contains(child.Template))
-                            {
-                                cappedContainerDrops++;
-                            }
+                            continue;
                         }
-                    }
 
-                    if (!trackedSet.Contains(rootTpl))
-                    {
-                        continue;
-                    }
+                        bool isDirectChild = !string.IsNullOrEmpty(child.ParentId)
+                                             && string.Equals(child.ParentId, rootId, StringComparison.Ordinal);
 
-                    int rootLootItems = 0;
-                    int randomKeyItems = 0;
-                    int forcedKeyItems = 0;
-                    var creditedForcedTpls = new HashSet<MongoId>();
-
-                    for (int i = 1; i < itemList.Count; i++)
-                    {
-                        var child = itemList[i];
-                        if (!string.IsNullOrEmpty(child.ParentId) && child.ParentId == rootId && child.SlotId == "main")
+                        if (isDirectChild)
                         {
-                            rootLootItems++;
-                            if (KeyCatalog.ById.ContainsKey(child.Template))
+                            directItems++;
+                            fam.DirectItems++;
+
+                            if (TryClassifyKey(
+                                    child.Template,
+                                    catalogById,
+                                    templateItems,
+                                    itemFilter,
+                                    cappedKeyIds,
+                                    mapMeta,
+                                    out ClassifiedKey cls))
                             {
-                                if (!string.IsNullOrEmpty(sp.Id)
-                                    && forcedPairs.Contains((sp.Id, child.Template))
-                                    && creditedForcedTpls.Add(child.Template))
+                                bool isForced = !string.IsNullOrEmpty(sp.Id)
+                                                && mapMeta.StaticForcedPairs.Contains((sp.Id, child.Template))
+                                                && creditedForcedPerContainer.Add(child.Template);
+                                if (isForced)
                                 {
-                                    forcedKeyItems++;
+                                    trackedForcedKeys++;
+                                    fam.ForcedKeys++;
+                                    fam.ForcedRarity = fam.ForcedRarity.WithIncrement(cls.ReceiptBucket);
+                                    totalFrcContainerKeys++;
+                                    containerForcedRarity = containerForcedRarity.WithIncrement(cls.ReceiptBucket);
                                 }
                                 else
                                 {
-                                    randomKeyItems++;
+                                    trackedRandomKeys++;
+                                    fam.RandomKeys++;
+                                    fam.RandomRarity = fam.RandomRarity.WithIncrement(cls.ReceiptBucket);
+                                    totalRndContainerKeys++;
+                                    containerRandomRarity = containerRandomRarity.WithIncrement(cls.ReceiptBucket);
+
+                                    if (isTargetFamily && family == ContainerFamily.Safe && cls.ReceiptBucket == RealRaidRarityBucket.Common)
+                                    {
+                                        safeCommonRandomKeys++;
+                                    }
+
+                                    if (isTargetFamily || isCustomFamily)
+                                    {
+                                        if (cls.IsHomeMap)
+                                        {
+                                            homeMapContainerRandomKeys++;
+                                        }
+                                        else
+                                        {
+                                            offMapContainerRandomKeys++;
+                                        }
+                                    }
                                 }
+
+                                if (cls.IsSingleCopyWorldCapped)
+                                {
+                                    cappedWorldKeyContainerDrops++;
+                                }
+
+                                if (isSafeBank)
+                                {
+                                    excludedSafeBankKeys++;
+                                }
+
+                                containerCopies++;
+                                totalKeys++;
+                                containerRarity = containerRarity.WithIncrement(cls.ReceiptBucket);
+                                totalRarity = totalRarity.WithIncrement(cls.ReceiptBucket);
+                                IncrementRaidKeyCopy(raidKeyCopiesByTpl, cls.TemplateId);
+
+                                string srcLabel = (isTargetFamily || isCustomFamily)
+                                    ? ShortFamilyLabel(family)
+                                    : "Static";
+                                RecordKeyTally(spawnedKeysByTpl, cls, srcLabel, isLoose: false);
+                            }
+                        }
+                        else if (TryClassifyKey(
+                                     child.Template,
+                                     catalogById,
+                                     templateItems,
+                                     itemFilter,
+                                     cappedKeyIds,
+                                     mapMeta,
+                                     out ClassifiedKey nestedCls))
+                        {
+                            nestedContainerKeys++;
+                            containerCopies++;
+                            totalKeys++;
+                            nestedContainerRarity = nestedContainerRarity.WithIncrement(nestedCls.ReceiptBucket);
+                            containerRarity = containerRarity.WithIncrement(nestedCls.ReceiptBucket);
+                            totalRarity = totalRarity.WithIncrement(nestedCls.ReceiptBucket);
+                            IncrementRaidKeyCopy(raidKeyCopiesByTpl, nestedCls.TemplateId);
+
+                            if (nestedCls.IsSingleCopyWorldCapped)
+                            {
+                                cappedWorldKeyContainerDrops++;
+                            }
+
+                            if (isSafeBank)
+                            {
+                                excludedSafeBankKeys++;
+                            }
+
+                            RecordKeyTally(spawnedKeysByTpl, nestedCls, "Nested", isLoose: false);
+                        }
+                    }
+
+                    if (isTracked)
+                    {
+                        var prev = countsByContainer[rootTpl];
+                        countsByContainer[rootTpl] = (
+                            prev.Containers + 1,
+                            prev.Items + directItems,
+                            prev.RandomKeys + trackedRandomKeys,
+                            prev.ForcedKeys + trackedForcedKeys);
+                    }
+                }
+                else
+                {
+                    loosePointsSpawned++;
+                    SptLootItem? rootLoose = string.IsNullOrEmpty(root.ParentId) ? root : null;
+                    if (rootLoose == null)
+                    {
+                        while (e.MoveNext())
+                        {
+                            if (e.Current != null && string.IsNullOrEmpty(e.Current.ParentId))
+                            {
+                                rootLoose = e.Current;
+                                break;
                             }
                         }
                     }
 
-                    var prev = countsByContainer[rootTpl];
-                    countsByContainer[rootTpl] = (
-                        prev.Containers + 1,
-                        prev.Items + rootLootItems,
-                        prev.RandomKeys + randomKeyItems,
-                        prev.ForcedKeys + forcedKeyItems);
+                    if (rootLoose != null
+                        && TryClassifyKey(
+                            rootLoose.Template,
+                            catalogById,
+                            templateItems,
+                            itemFilter,
+                            cappedKeyIds,
+                            mapMeta,
+                            out ClassifiedKey looseCls))
+                    {
+                        if (looseCls.IsCataloged)
+                        {
+                            totalLooseCatalogKeys++;
+                        }
+
+                        bool isGuarOrForced = sp.IsAlwaysSpawn == true
+                                              || (!string.IsNullOrEmpty(sp.Id) && mapMeta.ForcedOrGuaranteedLoosePointIds.Contains(sp.Id));
+                        if (isGuarOrForced)
+                        {
+                            looseGuarKeys++;
+                            looseGuarRarity = looseGuarRarity.WithIncrement(looseCls.ReceiptBucket);
+                            RecordKeyTally(spawnedKeysByTpl, looseCls, "Loose-Forced", isLoose: true);
+                        }
+                        else
+                        {
+                            looseRolledKeys++;
+                            looseRolledRarity = looseRolledRarity.WithIncrement(looseCls.ReceiptBucket);
+                            RecordKeyTally(spawnedKeysByTpl, looseCls, "Loose-Rolled", isLoose: true);
+                        }
+
+                        looseCopies++;
+                        totalKeys++;
+                        looseRarity = looseRarity.WithIncrement(looseCls.ReceiptBucket);
+                        totalRarity = totalRarity.WithIncrement(looseCls.ReceiptBucket);
+                        IncrementRaidKeyCopy(raidKeyCopiesByTpl, looseCls.TemplateId);
+                    }
                 }
-                else if (KeyCatalog.ById.ContainsKey(rootTpl))
+            }
+
+            if (mapLimits != null && raidKeyCopiesByTpl.Count > 0)
+            {
+                foreach (var (tplId, limit) in mapLimits)
                 {
-                    totalLooseCatalogKeys++;
+                    if (limit > 0 && raidKeyCopiesByTpl.TryGetValue(tplId, out int count) && count >= limit)
+                    {
+                        looseCapHits++;
+                    }
                 }
             }
         }
@@ -456,11 +871,339 @@ public sealed class RealSptRaidEngineHarness
                     AvgTotalKeysPerRaid: (double)totalK / raidCount);
             });
 
+        var familyStats = new Dictionary<string, RealRaidFamilyStats>(OrderedFamilyNames.Length, StringComparer.Ordinal);
+        foreach (string famName in OrderedFamilyNames)
+        {
+            FamilyAccumulator acc = familyAccum[famName];
+            int famTot = acc.RandomKeys + acc.ForcedKeys;
+            double rndPer100 = acc.Spawned > 0 ? 100.0 * acc.RandomKeys / acc.Spawned : 0.0;
+            double totPer100 = acc.Spawned > 0 ? 100.0 * famTot / acc.Spawned : 0.0;
+            double p = acc.Spawned > 0 ? Math.Clamp((double)acc.RandomKeys / acc.Spawned, 0.0, 1.0) : 0.0;
+            double sePer100 = acc.Spawned > 0 ? 100.0 * Math.Sqrt(p * (1.0 - p) / acc.Spawned) : 0.0;
+
+            familyStats[famName] = new RealRaidFamilyStats(
+                Family: famName,
+                Spawned: acc.Spawned,
+                DirectItems: acc.DirectItems,
+                RandomKeys: acc.RandomKeys,
+                ForcedKeys: acc.ForcedKeys,
+                TotalKeys: famTot,
+                RandomPer100: rndPer100,
+                RandomSePer100: sePer100,
+                TotalPer100: totPer100,
+                RandomRarity: acc.RandomRarity,
+                ForcedRarity: acc.ForcedRarity);
+        }
+
+        int homeDenom = homeMapContainerRandomKeys + offMapContainerRandomKeys;
+        double homeSharePercent = homeDenom > 0 ? 100.0 * homeMapContainerRandomKeys / homeDenom : 0.0;
+
+        List<RealRaidKeySpawnStats> spawnedKeys = spawnedKeysByTpl.Values
+            .OrderByDescending(static k => k.TotalCopies)
+            .ThenBy(static k => k.Name, StringComparer.Ordinal)
+            .ThenBy(static k => k.TemplateId.ToString(), StringComparer.Ordinal)
+            .Select(static k => new RealRaidKeySpawnStats(
+                k.TemplateId,
+                k.Name,
+                k.Kind,
+                k.Rarity,
+                k.IsHomeMap,
+                k.IsSingleCopyWorldCapped,
+                k.TotalCopies,
+                k.ContainerCopies,
+                k.LooseCopies,
+                k.Sources))
+            .ToList();
+
         return new WholeRaidSummaryStats(
             RaidsSimulated: raidCount,
             ContainerStats: containerStats,
             AvgLooseCatalogKeysPerRaid: (double)totalLooseCatalogKeys / raidCount,
-            CappedWorldKeyContainerDrops: cappedContainerDrops);
+            CappedWorldKeyContainerDrops: cappedWorldKeyContainerDrops,
+            TotalKeys: totalKeys,
+            ContainerCopies: containerCopies,
+            LooseCopies: looseCopies,
+            AvgTotalKeysPerRaid: (double)totalKeys / raidCount,
+            AvgContainerKeysPerRaid: (double)containerCopies / raidCount,
+            AvgLooseKeysPerRaid: (double)looseCopies / raidCount,
+            TotalContainersSpawned: totalContainersSpawned,
+            TotalRndContainerKeys: totalRndContainerKeys,
+            TotalFrcContainerKeys: totalFrcContainerKeys,
+            NestedContainerKeys: nestedContainerKeys,
+            TotalRarity: totalRarity,
+            ContainerRarity: containerRarity,
+            ContainerRandomRarity: containerRandomRarity,
+            ContainerForcedRarity: containerForcedRarity,
+            NestedContainerRarity: nestedContainerRarity,
+            FamilyStats: familyStats,
+            Loose: new RealRaidLooseStats(
+                SpawnedPoints: loosePointsSpawned,
+                AvgPointsPerRaid: (double)loosePointsSpawned / raidCount,
+                GuarKeys: looseGuarKeys,
+                RolledKeys: looseRolledKeys,
+                TotalLooseKeys: looseCopies,
+                AvgLooseKeysPerRaid: (double)looseCopies / raidCount,
+                CapHits: looseCapHits,
+                AllRarity: looseRarity,
+                GuarRarity: looseGuarRarity,
+                RolledRarity: looseRolledRarity),
+            Guardrails: new RealRaidGuardrailStats(
+                CappedWorldKeyContainerDrops: cappedWorldKeyContainerDrops,
+                ExcludedSafeBankKeys: excludedSafeBankKeys,
+                SafeCommonRandomKeys: safeCommonRandomKeys,
+                HomeMapContainerRandomKeys: homeMapContainerRandomKeys,
+                OffMapContainerRandomKeys: offMapContainerRandomKeys,
+                HomeMapContainerRandomSharePercent: homeSharePercent),
+            SpawnedKeys: spawnedKeys);
+    }
+
+    private static RealRaidMapStaticMetadata BuildMapStaticMetadata(
+        string folder,
+        string? baseLocationId,
+        StaticContainerDetails rawStaticCont,
+        LooseLoot rawLooseLoot)
+    {
+        var staticWeaponIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (SpawnpointTemplate? weapon in rawStaticCont.StaticWeapons ?? [])
+        {
+            if (!string.IsNullOrEmpty(weapon?.Id))
+            {
+                staticWeaponIds.Add(weapon.Id);
+            }
+        }
+
+        var staticForcedPairs = new HashSet<(string ContainerId, MongoId ItemTpl)>();
+        foreach (StaticForced? forced in rawStaticCont.StaticForced ?? [])
+        {
+            if (!string.IsNullOrEmpty(forced?.ContainerId))
+            {
+                staticForcedPairs.Add((forced.ContainerId, forced.ItemTpl));
+            }
+        }
+
+        var forcedOrGuaranteedLooseIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Spawnpoint? forced in rawLooseLoot.SpawnpointsForced ?? [])
+        {
+            if (!string.IsNullOrEmpty(forced?.Template?.Id))
+            {
+                forcedOrGuaranteedLooseIds.Add(forced.Template.Id);
+            }
+        }
+
+        foreach (Spawnpoint? sp in rawLooseLoot.Spawnpoints ?? [])
+        {
+            if (sp?.Template != null
+                && !string.IsNullOrEmpty(sp.Template.Id)
+                && (sp.Template.IsAlwaysSpawn == true
+                    || (sp.Probability ?? 0.0) >= BalanceConstants.GuaranteedLooseSpawnProbabilityThreshold))
+            {
+                forcedOrGuaranteedLooseIds.Add(sp.Template.Id);
+            }
+        }
+
+        return new RealRaidMapStaticMetadata(
+            FolderName: folder,
+            BaseLocationId: string.IsNullOrWhiteSpace(baseLocationId) ? folder : baseLocationId,
+            StaticWeaponIds: staticWeaponIds.ToFrozenSet(StringComparer.Ordinal),
+            StaticForcedPairs: staticForcedPairs.ToFrozenSet(),
+            ForcedOrGuaranteedLoosePointIds: forcedOrGuaranteedLooseIds.ToFrozenSet(StringComparer.Ordinal));
+    }
+
+    private static bool TryClassifyKey(
+        MongoId tplId,
+        FrozenDictionary<MongoId, KeyDescriptor> catalogById,
+        Dictionary<MongoId, TemplateItem>? templateItems,
+        ItemFilterService? itemFilter,
+        HashSet<MongoId> cappedKeyIds,
+        RealRaidMapStaticMetadata mapMeta,
+        out ClassifiedKey classified)
+    {
+        bool isCapped = cappedKeyIds.Contains(tplId);
+
+        if (catalogById.TryGetValue(tplId, out KeyDescriptor? kd))
+        {
+            RealRaidRarityBucket bucket = kd.Kind == KeyKind.Keycard
+                ? RealRaidRarityBucket.Keycard
+                : kd.Rarity switch
+                {
+                    KeyRarity.Apex => RealRaidRarityBucket.Apex,
+                    KeyRarity.SuperRare => RealRaidRarityBucket.SuperRare,
+                    KeyRarity.Rare => RealRaidRarityBucket.Rare,
+                    _ => RealRaidRarityBucket.Common
+                };
+
+            bool isHomeMap = !kd.IsMapEntryKey
+                             && (kd.HomeMaps.Contains(mapMeta.BaseLocationId) || kd.HomeMaps.Contains(mapMeta.FolderName));
+
+            classified = new ClassifiedKey(
+                TemplateId: tplId,
+                Name: kd.Name,
+                Kind: kd.Kind == KeyKind.Keycard ? "keycard" : "key",
+                Rarity: FormatRarityLabel(kd.Rarity),
+                ReceiptBucket: bucket,
+                IsCataloged: true,
+                IsHomeMap: isHomeMap,
+                IsSingleCopyWorldCapped: isCapped);
+            return true;
+        }
+
+        if (templateItems == null
+            || !templateItems.TryGetValue(tplId, out TemplateItem? tpl)
+            || tpl == null
+            || TemplateTraversal.IsAbstractKeyNode(tplId, tpl)
+            || itemFilter?.IsItemBlacklisted(tplId) == true
+            || !TemplateTraversal.TryResolveKeyKind(tplId, templateItems, out KeyKind uncatalogedKind))
+        {
+            classified = default;
+            return false;
+        }
+
+        classified = new ClassifiedKey(
+            TemplateId: tplId,
+            Name: string.IsNullOrWhiteSpace(tpl.Name) ? tplId.ToString() : tpl.Name,
+            Kind: uncatalogedKind == KeyKind.Keycard ? "keycard" : "key",
+            Rarity: "uncataloged",
+            ReceiptBucket: RealRaidRarityBucket.Common,
+            IsCataloged: false,
+            IsHomeMap: false,
+            IsSingleCopyWorldCapped: isCapped);
+        return true;
+    }
+
+    private static string FormatRarityLabel(KeyRarity rarity) => rarity switch
+    {
+        KeyRarity.Apex => "apex",
+        KeyRarity.SuperRare => "superRare",
+        KeyRarity.Rare => "rare",
+        KeyRarity.Common => "common",
+        _ => "notExist"
+    };
+
+    private static string ShortFamilyLabel(ContainerFamily family) => family switch
+    {
+        ContainerFamily.Jacket => "Jacket",
+        ContainerFamily.FilingCabinetDrawer => "Drawer",
+        ContainerFamily.DuffleBag => "Duffle",
+        ContainerFamily.Safe => "Safe",
+        ContainerFamily.DeadScav => "DeadScav",
+        ContainerFamily.Custom => "Custom",
+        _ => "Static"
+    };
+
+    private static Dictionary<MongoId, int>? LookupMapLimits(
+        LocationConfig? locationConfig,
+        string folderName,
+        string baseLocationId)
+    {
+        Dictionary<string, Dictionary<MongoId, int>>? limitsByMap = locationConfig?.LootMaxSpawnLimits;
+        if (limitsByMap == null || limitsByMap.Count == 0)
+        {
+            return null;
+        }
+
+        if (limitsByMap.TryGetValue(folderName, out Dictionary<MongoId, int>? exact))
+        {
+            return exact;
+        }
+
+        if (limitsByMap.TryGetValue(baseLocationId, out Dictionary<MongoId, int>? exactBase))
+        {
+            return exactBase;
+        }
+
+        foreach (var (key, value) in limitsByMap)
+        {
+            if (string.Equals(key, folderName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, baseLocationId, StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    private static void IncrementRaidKeyCopy(Dictionary<MongoId, int> raidKeyCopiesByTpl, MongoId tplId)
+    {
+        raidKeyCopiesByTpl.TryGetValue(tplId, out int existing);
+        raidKeyCopiesByTpl[tplId] = existing + 1;
+    }
+
+    private static void RecordKeyTally(
+        Dictionary<MongoId, KeyTallyAccumulator> byTpl,
+        ClassifiedKey cls,
+        string sourceLabel,
+        bool isLoose)
+    {
+        if (!byTpl.TryGetValue(cls.TemplateId, out KeyTallyAccumulator? acc))
+        {
+            acc = new KeyTallyAccumulator(
+                cls.TemplateId,
+                cls.Name,
+                cls.Kind,
+                cls.Rarity,
+                cls.IsHomeMap,
+                cls.IsSingleCopyWorldCapped);
+            byTpl[cls.TemplateId] = acc;
+        }
+
+        acc.Add(sourceLabel, isLoose);
+    }
+
+    private readonly record struct ClassifiedKey(
+        MongoId TemplateId,
+        string Name,
+        string Kind,
+        string Rarity,
+        RealRaidRarityBucket ReceiptBucket,
+        bool IsCataloged,
+        bool IsHomeMap,
+        bool IsSingleCopyWorldCapped);
+
+    private sealed class FamilyAccumulator
+    {
+        public int Spawned;
+        public int DirectItems;
+        public int RandomKeys;
+        public int ForcedKeys;
+        public RealRaidRarityBreakdown RandomRarity = RealRaidRarityBreakdown.Empty;
+        public RealRaidRarityBreakdown ForcedRarity = RealRaidRarityBreakdown.Empty;
+    }
+
+    private sealed class KeyTallyAccumulator(
+        MongoId templateId,
+        string name,
+        string kind,
+        string rarity,
+        bool isHomeMap,
+        bool isSingleCopyWorldCapped)
+    {
+        public MongoId TemplateId { get; } = templateId;
+        public string Name { get; } = name;
+        public string Kind { get; } = kind;
+        public string Rarity { get; } = rarity;
+        public bool IsHomeMap { get; } = isHomeMap;
+        public bool IsSingleCopyWorldCapped { get; } = isSingleCopyWorldCapped;
+        public int TotalCopies { get; private set; }
+        public int ContainerCopies { get; private set; }
+        public int LooseCopies { get; private set; }
+        public Dictionary<string, int> Sources { get; } = new(StringComparer.Ordinal);
+
+        public void Add(string sourceLabel, bool isLoose)
+        {
+            TotalCopies++;
+            if (isLoose)
+            {
+                LooseCopies++;
+            }
+            else
+            {
+                ContainerCopies++;
+            }
+
+            Sources.TryGetValue(sourceLabel, out int existing);
+            Sources[sourceLabel] = existing + 1;
+        }
     }
 
     private sealed class InMemoryServerLocalisationService(RandomUtil rand, LocaleService localeSvc, JsonUtil jsonUtil)

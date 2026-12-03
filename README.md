@@ -230,7 +230,7 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
   ```powershell
   dotnet test .\KeysInLoot.Tests\KeysInLoot.Tests.csproj -c Release
   ```
-- **Run Optional Live `SPT_Data` & Whole-Raid `LocationLootGenerator` Parity Check (Read-Only):**
+- **Run Optional Live `SPT_Data` & Whole-Raid `LocationLootGenerator` Parity Check (Read-Only):** Verifies live catalog parity, per-family container rates, split rarities, loose spawn splits/cap hits, single-copy/SafeBank/Safe-Common guardrails, spawned-key ledger, and 1:1 parity with `RaidLootReceiptFeature` receipts:
   ```powershell
   $env:SPT_DATA_PATH = "C:\Path\To\SPT\SPT_Runtime\SPT_Data"
   dotnet test .\KeysInLoot.Tests\KeysInLoot.Tests.csproj -c Release

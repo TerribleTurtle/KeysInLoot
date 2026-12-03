@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using System.Text.RegularExpressions;
 using HarmonyLib;
 using KeysInLoot.Core;
 using KeysInLoot.Diagnostics;
@@ -1171,6 +1173,107 @@ public sealed class RaidLootReceiptTests
             }
 
             return null;
+        }
+    }
+
+    [SptDataFact]
+    public async Task LiveSptHarness_SimulateWholeRaids_ShouldMatchPreRaidLootReceipt1To1AcrossRaritiesContainersLooseAndGuardrails()
+    {
+        RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        try
+        {
+            string sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH")!;
+            var harness = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: static cfg => cfg.DebugLogs = true);
+
+            var containersRegex = new Regex(
+                @"^\s*Containers\s*\((?<sp>\d+)\s+spawned\s*/\s*\d+\s+defs;\s+\d+\s+pools\s+calibrated;\s+\d+\s+keys:\s+(?<rnd>\d+)\s+rnd,\s+(?<frc>\d+)\s+frc(?:,\s+(?<nested>\d+)\s+nested)?\):",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            var looseRegex = new Regex(
+                @"^\s*Loose\s*:\s*(?<pts>\d+)\s+pts\s*\|.*\|\s*(?<tot>\d+)\s+keys\s*\((?<guar>\d+)\s+guar/frc,\s*(?<rolled>\d+)\s+rolled\)\s*\|\s*(?<caps>\d+)\s+cap\s+hits",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            var spawnedRegex = new Regex(
+                @"^\s*Spawned\s+Keys\s*\((?<tot>\d+)\s+total:\s+(?<ctr>\d+)\s+container,\s+(?<loose>\d+)\s+loose\s*\|\s*Common:(?<c>\d+),\s*Rare:(?<r>\d+),\s*SuperRare:(?<sr>\d+),\s*Apex:(?<a>\d+),\s*Card:(?<card>\d+)",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+            static int ParseInt(Match m, string group) =>
+                m.Groups[group].Success ? int.Parse(m.Groups[group].Value, CultureInfo.InvariantCulture) : 0;
+
+            foreach (var (mapInput, raids) in new (string Map, int Raids)[] { ("customs", 5), ("tarkovstreets", 3), ("labyrinth", 3) })
+            {
+                harness.ClearReceiptLogs();
+                WholeRaidSummaryStats stats = harness.SimulateWholeRaids(mapInput, raids);
+
+                var receipts = harness.ReceiptLogEntries
+                    .Where(static e => e.Level == "Info" && e.Message.Contains("Pre-Raid Loot Receipt:", StringComparison.Ordinal))
+                    .Select(static e => e.Message)
+                    .ToList();
+                Assert.Equal(raids, receipts.Count);
+
+                int recContainersSpawned = 0, recRndCtr = 0, recFrcCtr = 0, recNestedCtr = 0;
+                int recLoosePts = 0, recLooseGuar = 0, recLooseRolled = 0, recLooseCaps = 0;
+                int recTotalKeys = 0, recCtrCopies = 0, recLooseCopies = 0;
+                RealRaidRarityBreakdown recRarity = RealRaidRarityBreakdown.Empty;
+
+                foreach (string msg in receipts)
+                {
+                    Match cm = containersRegex.Match(msg);
+                    Assert.True(cm.Success, $"Could not parse Containers line in receipt:\n{msg}");
+                    recContainersSpawned += ParseInt(cm, "sp");
+                    recRndCtr += ParseInt(cm, "rnd");
+                    recFrcCtr += ParseInt(cm, "frc");
+                    recNestedCtr += ParseInt(cm, "nested");
+
+                    Match lm = looseRegex.Match(msg);
+                    Assert.True(lm.Success, $"Could not parse Loose line in receipt:\n{msg}");
+                    recLoosePts += ParseInt(lm, "pts");
+                    recLooseGuar += ParseInt(lm, "guar");
+                    recLooseRolled += ParseInt(lm, "rolled");
+                    recLooseCaps += ParseInt(lm, "caps");
+
+                    Match sm = spawnedRegex.Match(msg);
+                    Assert.True(sm.Success, $"Could not parse Spawned Keys line in receipt:\n{msg}");
+                    recTotalKeys += ParseInt(sm, "tot");
+                    recCtrCopies += ParseInt(sm, "ctr");
+                    recLooseCopies += ParseInt(sm, "loose");
+                    recRarity = recRarity.Add(new RealRaidRarityBreakdown(
+                        ParseInt(sm, "c"),
+                        ParseInt(sm, "r"),
+                        ParseInt(sm, "sr"),
+                        ParseInt(sm, "a"),
+                        ParseInt(sm, "card")));
+                }
+
+                // Exact 1:1 parity between RealSptRaidEngineHarness and RaidLootReceiptFeature
+                Assert.Equal(recTotalKeys, stats.TotalKeys);
+                Assert.Equal(recCtrCopies, stats.ContainerCopies);
+                Assert.Equal(recLooseCopies, stats.LooseCopies);
+                Assert.Equal(recRarity, stats.TotalRarity);
+                Assert.Equal(recContainersSpawned, stats.TotalContainersSpawned);
+                Assert.Equal(recRndCtr, stats.TotalRndContainerKeys);
+                Assert.Equal(recFrcCtr, stats.TotalFrcContainerKeys);
+                Assert.Equal(recNestedCtr, stats.NestedContainerKeys);
+                Assert.Equal(recLoosePts, stats.Loose.SpawnedPoints);
+                Assert.Equal(recLooseGuar, stats.Loose.GuarKeys);
+                Assert.Equal(recLooseRolled, stats.Loose.RolledKeys);
+                Assert.Equal(recLooseCaps, stats.Loose.CapHits);
+
+                // Guardrails & structural invariants
+                Assert.Equal(0, stats.Guardrails.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(stats.TotalKeys, stats.SpawnedKeys.Sum(static k => k.TotalCopies));
+                Assert.Equal(stats.TotalRarity, stats.ContainerRarity.Add(stats.Loose.AllRarity));
+                Assert.Equal(
+                    stats.ContainerRarity,
+                    stats.ContainerRandomRarity.Add(stats.ContainerForcedRarity).Add(stats.NestedContainerRarity));
+            }
+        }
+        finally
+        {
+            RaidLootReceiptFeature.ResetGlobalPatchForTest();
         }
     }
 
