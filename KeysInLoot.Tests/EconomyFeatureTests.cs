@@ -18,6 +18,7 @@ public sealed class EconomyFeatureTests
     [InlineData("Hardcore")]
     [InlineData("Balanced")]
     [InlineData("Casual")]
+    [InlineData("Maniac")]
     [InlineData("Custom")]
     public async Task PresetsAndCustomDefault_ShouldPerformZeroFleaFenceOrPriceMutationsByDefault(string preset)
     {

@@ -12,10 +12,12 @@ namespace KeysInLoot.Features;
 /// Snapshots vanilla container grid areas (<c>CellsH * CellsV</c>) at startup and—only when
 /// <c>overrideLootDistribution</c> is enabled—updates Jacket, Duffle Bag, and Dead Scav grids/caps.
 /// <para>
-/// Across all 3 built-in presets, <c>2x2</c> Jacket grids remain 100% untouched (<c>Hardcore</c> &amp;
-/// <c>Balanced</c> leave counts/grids completely vanilla; <c>Casual</c> raises Jacket <c>MaxCount</c> to <c>2</c>
-/// on the untouched <c>2x2</c> grid for EFT client UX). Filing Cabinet Drawers,
-/// Safes, and <c>customContainerTargets</c> are never grid-modified.
+/// <c>Hardcore</c>, <c>Balanced</c>, and <c>Casual</c> keep <c>2x2</c> Jacket grids 100% untouched
+/// (<c>Hardcore</c> &amp; <c>Balanced</c> leave counts/grids completely vanilla; <c>Casual</c> raises Jacket
+/// <c>MaxCount</c> to <c>2</c> on the untouched <c>2x2</c> grid for EFT client UX). <c>Maniac</c> expands
+/// Jackets to <c>3x3</c> (<c>MaxCount = 9</c>) and raises standard Duffle <c>MaxCount</c> from <c>3</c> to <c>4</c>
+/// for its additive item-count rolls while keeping uncapped (<c>MaxCount &lt;= 0</c>) templates uncapped.
+/// Filing Cabinet Drawers, Safes, and <c>customContainerTargets</c> are never grid-modified.
 /// </para>
 /// </summary>
 [Injectable(InjectionType.Singleton)]
@@ -102,7 +104,7 @@ public sealed class ContainerGridFeature : IStartupFeature, IPostLoadFeature, IC
                 ? Math.Max(oldCap, Math.Max(maxConfiguredCount, newH * newV))
                 : Math.Max(oldCap, maxConfiguredCount);
 
-            if (newCap != oldCap)
+            if (gridProps.MaxCount is > 0 && newCap != oldCap)
             {
                 gridProps.MaxCount = newCap;
             }

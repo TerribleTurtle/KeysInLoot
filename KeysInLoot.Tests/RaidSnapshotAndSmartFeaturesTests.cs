@@ -1178,6 +1178,10 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
     [InlineData("Casual",   32, 1.0, 1.0, 1.3111111111111111, 1.3111111111111111, 1.3111111111111111, 1.3111111111111111)]
     [InlineData("Casual",   42, 1.0, 1.0, 1.35, 1.35, 1.35, 1.35)]
     [InlineData("Casual",   60, 1.0, 1.0, 1.35, 1.35, 1.35, 1.35)]
+    [InlineData("Maniac",    1, 1.0, 1.0, 1.0,  1.0,  1.0,  1.0)]
+    [InlineData("Maniac",   10, 1.0, 1.0, 1.0,  1.0,  1.0,  1.0)]
+    [InlineData("Maniac",   25, 1.0, 1.0, 1.0,  1.0,  1.0,  1.0)]
+    [InlineData("Maniac",   60, 1.0, 1.0, 1.0,  1.0,  1.0,  1.0)]
     public void LevelProgressionFeature_ShouldMatchExactPresetCurvesAcrossLevelsAndKeycardAtMin(
         string preset,
         int level,
@@ -1638,6 +1642,63 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.False(OwnedKeyDampeningFeature.IsExemptFromDampening(unknownDesc, exemptJackpotKeysFromDampening: false, env.TemplateTable));
         Assert.False(OwnedKeyDampeningFeature.IsExemptFromDampening(modded5Desc, exemptJackpotKeysFromDampening: true, env.TemplateTable));
         Assert.True(OwnedKeyDampeningFeature.IsExemptFromDampening(standard40Desc, exemptJackpotKeysFromDampening: false, env.TemplateTable));
+    }
+
+    [Fact]
+    public async Task ManiacSmartRules_ShouldKeepUnthrottledRatesAcrossWipe_PreserveHomeAndQuestHelpersWithZeroClampHits_AndSupportOptInAntiDupe()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Maniac");
+        ResolvedSettings maniac = ctx.ConfigProvider.Settings;
+        Assert.Equal("Maniac", maniac.Preset.ToString());
+
+        var levelFeature = new LevelProgressionFeature();
+        var dampFeature = new OwnedKeyDampeningFeature(ctx.Environment.TemplateTable);
+        var questFeature = new ActiveQuestBoostFeature();
+        var target = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
+
+        FrozenSet<MongoId> allCatalogIds = ctx.KeyCatalog.Keys.Select(static k => k.Id).ToFrozenSet();
+        KeyDescriptor questKey = ctx.KeyCatalog.Keys.First(static k => k.QuestIds.Count > 0 && !k.ExemptFromDampening && k.MaxUses >= 20);
+        MongoId activeQuestId = questKey.QuestIds.First();
+
+        var l1Unowned = new RaidSnapshot("bigmap", 1, [new PlayerRaidState(1, FrozenSet.Create(activeQuestId), FrozenSet<MongoId>.Empty)]);
+        var l60AllOwned = new RaidSnapshot("bigmap", 60, [new PlayerRaidState(60, FrozenSet<MongoId>.Empty, allCatalogIds)]);
+
+        // 1. Level scaling & anti-dupe are OFF by default on Maniac -> 1.0x across L1..L60 and even when owning all 217 keys
+        foreach (KeyDescriptor k in ctx.KeyCatalog.Keys)
+        {
+            Assert.Equal(1.0, levelFeature.Evaluate(k, target, l1Unowned, maniac));
+            Assert.Equal(1.0, levelFeature.Evaluate(k, target, l60AllOwned, maniac));
+            Assert.Equal(1.0, dampFeature.Evaluate(k, target, l60AllOwned, maniac));
+        }
+
+        // 2. Active unowned quest boost (3.0x) and Home-Map boost (1.6x) produce 0 ClampHits and preserve M1
+        Assert.Equal(3.0, questFeature.Evaluate(questKey, target, l1Unowned, maniac));
+        ContainerWeightResult evalQuest = ctx.WeightPipeline.EvaluateContainer(
+            ctx.KeyCatalog.Keys,
+            ContainerFamily.Jacket,
+            l1Unowned,
+            maniac);
+        Assert.Equal(0, evalQuest.ClampHits);
+
+        ContainerWeightResult evalAllOwned = ctx.WeightPipeline.EvaluateContainer(
+            ctx.KeyCatalog.Keys,
+            ContainerFamily.Jacket,
+            l60AllOwned,
+            maniac);
+        Assert.Equal(evalQuest.LevelMassM1, evalAllOwned.LevelMassM1, precision: 9);
+
+        // 3. Opt-in Section 3 ownedKeyMultiplier < 1.0 dampens standard multi-use keys while sparing all 43 curated jackpot/keycard/1..10-use items
+        ResolvedSettings maniacOptInDamp = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Maniac",
+            OwnedKeyMultiplier = 0.50
+        });
+        Assert.Equal(0.50, dampFeature.Evaluate(questKey, target, l60AllOwned, maniacOptInDamp));
+        foreach (KeyDescriptor exempt in ctx.KeyCatalog.Keys.Where(static k => k.ExemptFromDampening || k.MaxUses == 1 || k.Kind == KeyKind.Keycard))
+        {
+            Assert.Equal(1.0, dampFeature.Evaluate(exempt, target, l60AllOwned, maniacOptInDamp));
+        }
     }
 
     private static TemplateTable CreateKeyTemplateTable(params (MongoId Id, MongoId ParentId, int? MaxUses)[] keyDefs)

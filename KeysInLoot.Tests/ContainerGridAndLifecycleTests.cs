@@ -113,6 +113,84 @@ public sealed class ContainerGridAndLifecycleTests
     }
 
     [Fact]
+    public async Task ContainerGridFeature_ManiacPresetAndUncappedTemplates_ShouldExpandJacketsTo3x3RaiseStdDuffleMaxCountTo4AndKeepUncappedGridsUncapped()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var vanillaEnv = snapshot.CreateFreshEnvironment();
+        var maniac = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Maniac");
+
+        Assert.Equal("Maniac", maniac.ConfigProvider.Settings.Preset.ToString());
+        Assert.True(maniac.ConfigProvider.Settings.Distribution.OverrideLootDistribution);
+        Assert.Equal(3, maniac.ConfigProvider.Settings.Distribution.MinCellsH);
+        Assert.Equal(3, maniac.ConfigProvider.Settings.Distribution.MinCellsV);
+        Assert.False(maniac.ConfigProvider.Settings.Distribution.HasUserCustomItemCountOverride);
+
+        // 1. Standard & Labyrinth Jackets expand 2x2 (MaxCount 1) -> 3x3 (MaxCount 9) while preserving VanillaArea = 4 and PostArea = 9 across RefreshPostLoad
+        foreach (MongoId jacketId in new[] { BalanceConstants.StandardJacketTemplateId, BalanceConstants.LabyrinthJacketTemplateId })
+        {
+            Assert.Equal((3, 3, 9), ContainerLootSimulator.ReadContainerGridLimits(maniac.Environment.TemplateTable, jacketId));
+            Assert.Equal(4, maniac.GridFeature.GetVanillaGridArea(jacketId));
+            Assert.Equal(9, maniac.GridFeature.GetPostGridArea(jacketId));
+        }
+
+        maniac.GridFeature.RefreshPostLoad();
+        foreach (MongoId jacketId in new[] { BalanceConstants.StandardJacketTemplateId, BalanceConstants.LabyrinthJacketTemplateId })
+        {
+            Assert.Equal(4, maniac.GridFeature.GetVanillaGridArea(jacketId));
+            Assert.Equal(9, maniac.GridFeature.GetPostGridArea(jacketId));
+        }
+
+        // 2. Standard Duffle Bag (4x3, MaxCount 3) raises MaxCount -> 4 matching Advanced Duffle (4x3, MaxCount 4) without resizing H/V
+        Assert.Equal((4, 3, 4), ContainerLootSimulator.ReadContainerGridLimits(maniac.Environment.TemplateTable, BalanceConstants.StandardDuffleBagTemplateId));
+        Assert.Equal((4, 3, 4), ContainerLootSimulator.ReadContainerGridLimits(maniac.Environment.TemplateTable, BalanceConstants.AdvancedDuffleBagTemplateId));
+        Assert.Equal(12, maniac.GridFeature.GetVanillaGridArea(BalanceConstants.StandardDuffleBagTemplateId));
+        Assert.Equal(12, maniac.GridFeature.GetPostGridArea(BalanceConstants.StandardDuffleBagTemplateId));
+
+        // 3. Dead Scavs (4x4, MaxCount 5), Filing Cabinet Drawers (2x2, MaxCount 1), and Safes remain 100% untouched across all remaining templates
+        foreach (MongoId untouchedId in new[]
+                 {
+                     BalanceConstants.StandardDeadScavTemplateId,
+                     BalanceConstants.LabyrinthDeadScavTemplateId,
+                     BalanceConstants.FilingCabinetDrawerTemplateId,
+                     BalanceConstants.StandardSafeTemplateId,
+                     BalanceConstants.TerragroupSafeTemplateId
+                 })
+        {
+            Assert.Equal(
+                ContainerLootSimulator.ReadContainerGridLimits(vanillaEnv.TemplateTable, untouchedId),
+                ContainerLootSimulator.ReadContainerGridLimits(maniac.Environment.TemplateTable, untouchedId));
+            int vanillaArea = vanillaEnv.TemplateTable.Items[untouchedId].Properties!.Grids!.First().Properties is { } gp
+                ? (gp.CellsH ?? 1) * (gp.CellsV ?? 1)
+                : 0;
+            Assert.Equal(vanillaArea, maniac.GridFeature.GetVanillaGridArea(untouchedId));
+            Assert.Equal(vanillaArea, maniac.GridFeature.GetPostGridArea(untouchedId));
+        }
+
+        // 4. Early-mod uncapped templates (MaxCount == 0, -1, or null) stay uncapped even when Jackets expand 2x2 -> 3x3 or Duffles configure 4-item rolls
+        foreach (double? uncappedMaxCount in new double?[] { 0.0, -1.0, null })
+        {
+            var uncappedEnv = snapshot.CreateFreshEnvironment();
+            GridProperties jGrid = uncappedEnv.TemplateTable.Items[BalanceConstants.StandardJacketTemplateId].Properties!.Grids!.First().Properties!;
+            GridProperties dGrid = uncappedEnv.TemplateTable.Items[BalanceConstants.StandardDuffleBagTemplateId].Properties!.Grids!.First().Properties!;
+            jGrid.MaxCount = uncappedMaxCount;
+            dGrid.MaxCount = uncappedMaxCount;
+
+            var uncappedGridFeature = new ContainerGridFeature(
+                maniac.ConfigProvider,
+                uncappedEnv.TemplateTable,
+                TestLoggerProxy.Create<ContainerGridFeature>());
+            uncappedGridFeature.Apply();
+
+            Assert.Equal(3, jGrid.CellsH);
+            Assert.Equal(3, jGrid.CellsV);
+            Assert.Equal(uncappedMaxCount, jGrid.MaxCount);
+            Assert.Equal(4, dGrid.CellsH);
+            Assert.Equal(3, dGrid.CellsV);
+            Assert.Equal(uncappedMaxCount, dGrid.MaxCount);
+        }
+    }
+
+    [Fact]
     public async Task Plugins_CatchAndLogBoundaries_EnabledFalseZeroMutation_AndModdedMapFallbackKey()
     {
         var snapshot = SptDatabaseLoader.LoadGoldenFixture();

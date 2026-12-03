@@ -30,6 +30,13 @@
   //       Drawers (9.5/100), ~1 in 13 Duffles & Safes (8.0/100), ~1 in 17 Dead Scavs (6.0/100).
   //       Colored Keycards unlocked in all containers, full odds at Level 16, 55% fewer owned
   //       duplicates, 4x active quest boost, 3x local-map boost, 8x world spawns (up to 25%).
+  //   - "Maniac" (Classic 1.7.0 Tribute):
+  //       ~1.2 keys per Jacket (118.0/100 on 3x3 Jackets; ~101% barter loot kept via 1-4 item
+  //       rolls), ~0.63 per Duffle (63.0/100; ~93% barter kept), ~0.93 per Dead Scav (93.0/100;
+  //       ~91-94% non-key loot kept), ~1 in 18 Drawers (5.5/100), ~1 in 13 Safes (8.0/100).
+  //       Full rare/Marked/Colored-card odds (~4.65% keycards) from Level 1, owned duplicates
+  //       kept for cash & Cultist Circle, 3x active quest boost, 1.6x local-map boost, 8x world
+  //       spawns (up to 25%).
   //   - "Custom":
   //       Uses the manual "custom" block in Section 5 (leave Section 3 set to null).
   "preset": "Balanced",
@@ -75,23 +82,23 @@
   //   3. Anti-Dupe & Quest Boost: Cuts already-owned standard keys and boosts unowned
   //      active quest keys so duplicate clutter drops as your stash fills up.
 
-  // true/false, or null for preset default (true on Hardcore/Balanced/Casual).
+  // true/false, or null for preset default (true on Hardcore/Balanced/Casual, false on Maniac).
   "enableLevelScaling": null,
 
-  // homeMapBoostMultiplier: >= 1.0 (null = preset: 1.6 Balanced [subtle], 2.2 Hardcore [No-Flea target farming], 3.0 Casual).
+  // homeMapBoostMultiplier: >= 1.0 (null = preset: 1.6 Balanced/Maniac [subtle], 2.2 Hardcore [No-Flea target farming], 3.0 Casual).
   "enableHomeMapBoost": null,
   "homeMapBoostMultiplier": null,
 
   // ownedKeyMultiplier: Decimal 0.0-1.0 (NOT a percentage!):
   //   0.65 = 35% fewer owned duplicates (Balanced), 0.45 = 55% fewer (Casual),
-  //   1.0 = off (Hardcore), 0.0 = remove owned standard keys.
+  //   1.0 = off (Hardcore/Maniac), 0.0 = remove owned standard keys.
   // 1-use keys are always spared. When exemptJackpotKeysFromDampening is true, all 13 Keycards,
   // 29 limited 1..10-use keys, Chekannaya 15, and <=10-use modded keys are spared too.
   "enableOwnedKeyDampening": null,
   "ownedKeyMultiplier": null,
   "exemptJackpotKeysFromDampening": null,
 
-  // questKeyBoostMultiplier: >= 1.0 (null = preset: 2.0 Hardcore, 3.0 Balanced, 4.0 Casual).
+  // questKeyBoostMultiplier: >= 1.0 (null = preset: 2.0 Hardcore, 3.0 Balanced/Maniac, 4.0 Casual).
   "enableQuestKeyBoost": null,
   "questKeyBoostMultiplier": null,
 
@@ -100,8 +107,8 @@
   // Spots already >= maxLooseKeyProbability are never boosted higher (early-level scaling and
   // anti-dupe still apply if non-guaranteed). 100% guaranteed spawns stay at 100%, and mixed
   // valuable spots (Giving Tree, Marked Rooms) keep 100% of their vanilla GPU/LedX rates.
-  //   - looseKeyMultiplier: >= 0.0 odds multiplier (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual).
-  //   - maxLooseKeyProbability: Decimal 0.01-0.95 (NOT a percentage! Use 0.15 for 15%, 0.25 for 25%;
+  //   - looseKeyMultiplier: >= 0.0 odds multiplier (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual/Maniac).
+  //   - maxLooseKeyProbability: Decimal 0.01-0.95 (NOT a percentage! Use 0.15 for 15% [Hardcore/Balanced], 0.25 for 25% [Casual/Maniac];
   //     typing 15 clamps to 0.95 = 95%).
   "enableLooseKeyBoost": null,
   "looseKeyMultiplier": null,

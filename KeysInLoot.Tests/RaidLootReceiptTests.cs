@@ -1277,6 +1277,168 @@ public sealed class RaidLootReceiptTests
         }
     }
 
+    [Fact]
+    public async Task ManiacReceipt_WhenDebugLogsTrue_ShouldLogBounded25LineReceiptWithLevelAndOwnedOff_ZeroClampHits_AndActiveQuestFloor()
+    {
+        RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        try
+        {
+            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var env = snapshot.CreateFreshEnvironment();
+
+            var cfgProvider = new ConfigProvider(
+                ConfigLoader.Resolve(new KeysInLootConfig
+                {
+                    Enabled = true,
+                    DebugLogs = true,
+                    Preset = "Maniac"
+                }),
+                AppContext.BaseDirectory);
+
+            var itemFilter = new ItemFilterService(env.ItemConfig);
+            var keyCatalog = new KeyCatalog(cfgProvider, env.TemplateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
+            keyCatalog.Hydrate();
+
+            var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");
+            MongoId aquariusQuestId = keyCatalog.ById[dorm206KeyId].QuestIds.First();
+            KeyDescriptor ownedStdKey = keyCatalog.Keys.First(static k => k.MaxUses >= 20 && !k.ExemptFromDampening && k.Kind == KeyKind.Key);
+
+            var soloId = new MongoId("111111111111111111118888");
+            DateTimeOffset nowUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var profiles = new Dictionary<MongoId, SptProfile>
+            {
+                [soloId] = CreateFullProfile(
+                    soloId,
+                    secretLoginUsername: "SECRET_MANIAC_LOGIN",
+                    nickname: "CedarSolo",
+                    side: "Bear",
+                    memberCategory: MemberCategory.Default,
+                    level: 1,
+                    items: [CreateKeyItem(ownedStdKey.Id, used: 0)],
+                    quests: [new QuestStatus { QId = aquariusQuestId, StartTime = 0, Status = QuestStatusEnum.Started, StatusTimers = [] }])
+            };
+
+            SaveServer saveServer = CreateSaveServer(profiles);
+            ProfileActivityService activityService = CreateActivityService(new Dictionary<MongoId, DateTimeOffset>
+            {
+                [soloId] = nowUtc.AddSeconds(-3)
+            });
+
+            var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+            tracker.SetClockForTest(() => nowUtc);
+            var snapshotProvider = new RaidSnapshotProvider(
+                saveServer, activityService, tracker, env.TemplateTable, TestLoggerProxy.Create<RaidSnapshotProvider>());
+            snapshotProvider.SetClockForTest(() => nowUtc);
+
+            env.LocationConfig.StaticLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["bigmap"] = 1.0 };
+            env.LocationConfig.LooseLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["bigmap"] = 1.0 };
+            env.LocationConfig.ContainerRandomisationSettings ??= new ContainerRandomisationSettings
+            {
+                Enabled = false,
+                Maps = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase),
+                ContainerTypesToNotRandomise = []
+            };
+
+            var staticContDetails = new StaticContainerDetails
+            {
+                StaticWeapons = [],
+                StaticForced = [],
+                StaticContainers =
+                [
+                    new StaticContainerData
+                    {
+                        Probability = 1.0f,
+                        Template = new SpawnpointTemplate
+                        {
+                            Id = "maniac_jacket_1",
+                            IsContainer = true,
+                            IsAlwaysSpawn = true,
+                            IsGroupPosition = false,
+                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa11"), Template = BalanceConstants.StandardJacketTemplateId }]
+                        }
+                    },
+                    new StaticContainerData
+                    {
+                        Probability = 1.0f,
+                        Template = new SpawnpointTemplate
+                        {
+                            Id = "maniac_deadscav_1",
+                            IsContainer = true,
+                            IsAlwaysSpawn = true,
+                            IsGroupPosition = false,
+                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa12"), Template = BalanceConstants.StandardDeadScavTemplateId }]
+                        }
+                    }
+                ]
+            };
+            typeof(Location).GetProperty(nameof(Location.StaticContainers))!.SetValue(
+                env.LocationTable.Bigmap!,
+                new LazyLoad<StaticContainerDetails>(() => staticContDetails, false));
+
+            LooseLoot origBigmapLoose = env.LocationTable.Bigmap!.LooseLoot!.Value!;
+            var gpuTpl = new MongoId("57347ca924597744596b4e71");
+            Spawnpoint[] cleanLoosePoints = (origBigmapLoose.Spawnpoints ?? [])
+                .Where(sp => (sp.Template?.Items ?? []).All(it => keyCatalog.ById.ContainsKey(it.Template) || it.Template == gpuTpl))
+                .ToArray();
+            typeof(Location).GetProperty(nameof(Location.LooseLoot))!.SetValue(
+                env.LocationTable.Bigmap!,
+                new LazyLoad<LooseLoot>(() => origBigmapLoose with
+                {
+                    SpawnpointCount = new SpawnpointCount { Mean = 3.0, Std = 0.0 },
+                    SpawnpointsForced = [],
+                    Spawnpoints = cleanLoosePoints
+                }, false));
+
+            var pipeline = new WeightPipeline([
+                new LevelProgressionFeature(),
+                new HomeMapAffinityFeature(),
+                new OwnedKeyDampeningFeature(env.TemplateTable),
+                new ActiveQuestBoostFeature()
+            ]);
+            var econ = new EconomyFeature(cfgProvider, keyCatalog, env.TemplateTable, env.TraderConfig, env.RagfairConfig, TestLoggerProxy.Create<EconomyFeature>());
+            var grid = new ContainerGridFeature(cfgProvider, env.TemplateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+            var contFeature = new ContainerLootFeature(
+                cfgProvider, keyCatalog, snapshotProvider, pipeline, grid, itemFilter, env.LocationConfig,
+                ContainerLootSimulator.CreateTestSeasonalEventService(), TestLoggerProxy.Create<ContainerLootFeature>());
+            var looseFeature = new LooseLootFeature(cfgProvider, keyCatalog, snapshotProvider, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
+
+            var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
+            var receiptFeature = new RaidLootReceiptFeature(
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
+
+            var earlyPlugin = new KeysInLootEarlyPlugin(cfgProvider, keyCatalog, [econ, grid], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
+            var latePlugin = new KeysInLootLatePlugin(cfgProvider, keyCatalog, env.LocationTable, [grid, econ], [contFeature, looseFeature], TestLoggerProxy.Create<KeysInLootLatePlugin>());
+            var diagPlugin = new KeysInLootDiagnosticPlugin(cfgProvider, receiptFeature, TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());
+
+            await earlyPlugin.OnLoadAsync(CancellationToken.None);
+            await latePlugin.OnLoadAsync(CancellationToken.None);
+            await diagPlugin.OnLoadAsync(CancellationToken.None);
+
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap"}""", soloId, "{}", CancellationToken.None);
+            LocationLootGenerator generator = CreateInMemoryGenerator(env);
+            List<SpawnpointTemplate> raidLoot = generator.GenerateLocationLoot("bigmap");
+            Assert.NotEmpty(raidLoot);
+            Assert.Null(RaidReceiptContext.Current);
+
+            string receipt = Assert.Single(receiptRecorder.Entries, static e => e.Level == "Info").Message;
+            string[] lines = receipt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            Assert.InRange(lines.Length, 10, 25);
+            Assert.Contains("preset=Maniac", receipt, StringComparison.Ordinal);
+            Assert.Contains("Level=OFF", receipt, StringComparison.Ordinal);
+            Assert.Contains("Home=1.60x", receipt, StringComparison.Ordinal);
+            Assert.Contains("ClampHits=0", receipt, StringComparison.Ordinal);
+            Assert.Contains("Quest=3.00x", receipt, StringComparison.Ordinal);
+            Assert.Contains("Owned=OFF", receipt, StringComparison.Ordinal);
+            Assert.Contains("Unknown key", receipt, StringComparison.Ordinal);
+            Assert.Contains("CedarSolo", receipt, StringComparison.Ordinal);
+            Assert.DoesNotContain("SECRET_MANIAC_LOGIN", receipt, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        }
+    }
+
     private sealed class ReceiptPurityAuditScope : IDisposable
     {
         private const string HarmonyId = "com.musicmaniac.keysinloot.tests.purity";

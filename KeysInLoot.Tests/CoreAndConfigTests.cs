@@ -600,7 +600,7 @@ public sealed class CoreAndConfigTests
     public void ConfigLoader_Resolve_ShouldWarnOnClampedValuesDecimalPercentTyposAndCustomSection3Overrides()
     {
         // 1. Default embedded config.jsonc and clean presets emit zero warnings
-        foreach (string presetName in new[] { "Hardcore", "Balanced", "Casual" })
+        foreach (string presetName in new[] { "Hardcore", "Balanced", "Casual", "Maniac" })
         {
             var (cleanLogger, cleanRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
             ConfigLoader.Resolve(new KeysInLootConfig { Preset = presetName }, cleanLogger);
@@ -733,6 +733,11 @@ public sealed class CoreAndConfigTests
             (
                 "EnabledFalseWithNullCustom",
                 """{"configVersion":4,"enabled":false,"preset":"Balanced","mapMultipliers":null,"containerMultipliers":null,"custom":null}""",
+                true
+            ),
+            (
+                "AcceptManiacPreset",
+                """{"configVersion":4,"enabled":true,"preset":"Maniac"}""",
                 true
             ),
             (
@@ -1427,6 +1432,90 @@ public sealed class CoreAndConfigTests
         }
 
         Assert.False(TemplateTraversal.TryResolveKeyKind(deepLeaf, items, out _));
+    }
+
+    [Fact]
+    public void ManiacPreset_ShouldResolveExactSafeClassic170TributeSettings_AutoEnableOwnedDampeningOnExplicitOverride_AndSyncBugReportTemplate()
+    {
+        Assert.Equal(0.95, BalanceConstants.MaxContainerPerSlotKeyShare);
+        Assert.Equal(3, BalanceConstants.ManiacJacketGridCells);
+        Assert.True(Enum.TryParse<PresetName>("Maniac", ignoreCase: false, out PresetName maniacEnum));
+        Assert.Equal(PresetName.Maniac, maniacEnum);
+        Assert.Same(BalanceConstants.ManiacPreset, BalanceConstants.GetPresetDefinition(PresetName.Maniac));
+
+        var (logger, recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings maniac = ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Maniac" }, logger);
+        ResolvedSettings maniacTrimmed = ConfigLoader.Resolve(new KeysInLootConfig { Preset = "  maniac " }, logger);
+
+        Assert.Empty(recorder.Entries);
+        Assert.Equal(maniacEnum, maniac.Preset);
+        Assert.Equal(maniacEnum, maniacTrimmed.Preset);
+        Assert.Equal(maniac.Distribution, maniacTrimmed.Distribution);
+        Assert.Equal(maniac.SmartRules, maniacTrimmed.SmartRules);
+        Assert.Equal(maniac.LooseLoot, maniacTrimmed.LooseLoot);
+        Assert.Equal(maniac.TargetKeysPer100, maniacTrimmed.TargetKeysPer100);
+        Assert.Equal(maniac.TierRatios, maniacTrimmed.TierRatios);
+
+        // Distribution: 3x3 Jacket floor, additive 0-empty rolls, non-Custom eCal == ePost
+        Assert.True(maniac.Distribution.OverrideLootDistribution);
+        Assert.Equal(3, maniac.Distribution.MinCellsH);
+        Assert.Equal(3, maniac.Distribution.MinCellsV);
+        Assert.False(maniac.Distribution.HasUserCustomItemCountOverride);
+        Assert.Equal(
+            [(1, 200f), (2, 500f), (3, 250f), (4, 50f)],
+            maniac.Distribution.JacketsItemCounts!.Select(static x => (x.Count, x.RelativeProbability)));
+        Assert.Equal(
+            [(1, 150f), (2, 350f), (3, 350f), (4, 150f)],
+            maniac.Distribution.DuffleBagsItemCounts!.Select(static x => (x.Count, x.RelativeProbability)));
+        Assert.Equal(
+            [(2, 150f), (3, 300f), (4, 300f), (5, 250f)],
+            maniac.Distribution.DeadScavsItemCounts!.Select(static x => (x.Count, x.RelativeProbability)));
+
+        // Container targets & tier ratios
+        Assert.Equal(new TargetKeysPer100Settings(118.0, 63.0, 93.0, 5.5, 8.0), maniac.TargetKeysPer100);
+        Assert.Equal(new RarityWeightsSettings(1.0, 1.0, 0.90, 0.75, 0.50), maniac.TierRatios.Key);
+        Assert.Equal(new RarityWeightsSettings(0.85, 0.85, 0.85, 0.85, 0.60), maniac.TierRatios.Keycard);
+        Assert.Equal(new RarityWeightsSettings(0.0, 0.0, 0.85, 0.75, 0.55), maniac.TierRatios.SafeKey);
+        Assert.Equal(new RarityWeightsSettings(0.0, 0.0, 0.85, 0.85, 0.65), maniac.TierRatios.SafeKeycard);
+
+        // Unthrottled SmartRules + gentle map/quest helpers + Casual-parity loose world spawns + untouched economy
+        Assert.False(maniac.SmartRules.EnableLevelScaling);
+        Assert.Equal(new LevelCurveSettings(1, 10, 25, 1.0, 1.0, 1.0, 1.0, 1.0), maniac.SmartRules.LevelCurve);
+        Assert.True(maniac.SmartRules.EnableHomeMapBoost);
+        Assert.Equal(1.6, maniac.SmartRules.HomeMapBoostMultiplier);
+        Assert.False(maniac.SmartRules.EnableOwnedKeyDampening);
+        Assert.Equal(1.0, maniac.SmartRules.OwnedKeyMultiplier);
+        Assert.True(maniac.SmartRules.ExemptJackpotKeysFromDampening);
+        Assert.True(maniac.SmartRules.EnableQuestKeyBoost);
+        Assert.Equal(3.0, maniac.SmartRules.QuestKeyBoostMultiplier);
+
+        Assert.True(maniac.LooseLoot.EnableLooseKeyBoost);
+        Assert.Equal(8.0, maniac.LooseLoot.LooseKeyMultiplier);
+        Assert.Equal(0.25, maniac.LooseLoot.MaxLooseKeyProbability);
+        Assert.False(maniac.Economy.BanKeysFromFlea);
+        Assert.False(maniac.Economy.BanKeysFromFence);
+
+        // Section 3 ownedKeyMultiplier < 1.0 auto-enables dampening on Maniac just like Hardcore
+        ResolvedSettings maniacWithDampening = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Maniac",
+            OwnedKeyMultiplier = 0.50
+        });
+        Assert.True(maniacWithDampening.SmartRules.EnableOwnedKeyDampening);
+        Assert.Equal(0.50, maniacWithDampening.SmartRules.OwnedKeyMultiplier);
+
+        // Verify .github/ISSUE_TEMPLATE/bug_report.yml includes Maniac in the preset dropdown
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(System.IO.Path.Combine(dir.FullName, "release.ps1")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        string bugReportPath = System.IO.Path.Combine(dir!.FullName, ".github", "ISSUE_TEMPLATE", "bug_report.yml");
+        Assert.True(File.Exists(bugReportPath));
+        string bugReportText = File.ReadAllText(bugReportPath, Encoding.UTF8);
+        Assert.Contains("- Maniac", bugReportText, StringComparison.Ordinal);
     }
 
     private static void AddModdedKeyTemplate(

@@ -33,6 +33,7 @@ body:
         - Balanced (Default)
         - Hardcore
         - Casual
+        - Maniac
         - Custom
     validations:
       required: true

@@ -481,6 +481,11 @@ public static class ConfigLoader
             return PresetName.Casual;
         }
 
+        if (string.Equals(trimmed, nameof(PresetName.Maniac), StringComparison.OrdinalIgnoreCase))
+        {
+            return PresetName.Maniac;
+        }
+
         if (string.Equals(trimmed, nameof(PresetName.Custom), StringComparison.OrdinalIgnoreCase))
         {
             return PresetName.Custom;

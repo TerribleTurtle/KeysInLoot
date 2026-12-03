@@ -10,6 +10,7 @@ public enum PresetName
     Hardcore,
     Balanced,
     Casual,
+    Maniac,
     Custom
 }
 

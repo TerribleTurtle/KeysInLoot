@@ -1793,6 +1793,176 @@ public sealed class ContainerAndLooseSimulationTests
         Assert.Equal(1, cappedEntry.Sources["Static"]);
     }
 
+    [Fact]
+    public async Task ManiacPreset_ShouldHitClassic170TargetsWithUnclampedS0_Preserve91To101PercentBarterLoot_EmitKeycardAndApexShares_AndRespectS095SafetyCeiling()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+        bool ownsUnknown = false;
+
+        var maniacCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Maniac",
+            snapshotFactory: mapId => new RaidSnapshot(
+                mapId,
+                PartyLevel: 1,
+                [new PlayerRaidState(1, FrozenSet<MongoId>.Empty, ownsUnknown ? FrozenSet.Create(unknownKeyId) : FrozenSet<MongoId>.Empty)]));
+        var vanillaCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            configure: static cfg => cfg.Enabled = false);
+        vanillaCtx.KeyCatalog.Hydrate();
+
+        Assert.False(maniacCtx.ConfigProvider.Settings.DebugLogs);
+        Assert.Equal("Maniac", maniacCtx.ConfigProvider.Settings.Preset.ToString());
+
+        // 1. Unclamped s0 (118 / 215 = 0.548837... <= 0.95) hits exact 118.0 / 63.0 / 93.0 / 5.5 / 8.0 targets on 1.0x maps
+        var gzJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, "sandbox", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var woodsJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var woodsDuffle = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, "woods", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
+        var woodsScav = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, "woods", "DeadScav", BalanceConstants.StandardDeadScavTemplateId);
+        var streetsDrawer = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, "tarkovstreets", "Drawer", BalanceConstants.FilingCabinetDrawerTemplateId);
+        var woodsSafe = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, "woods", "Safe", BalanceConstants.StandardSafeTemplateId);
+        var customsSafe = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, "bigmap", "Safe", BalanceConstants.StandardSafeTemplateId);
+
+        Assert.Equal(2.15, gzJacket.ExpectedTotalItemsPerContainer, precision: 4);
+        Assert.Equal(118.0, gzJacket.ExpectedKeysPer100Containers, precision: 3);
+        Assert.Equal(118.0, woodsJacket.ExpectedKeysPer100Containers, precision: 3);
+        Assert.Equal(2.50, woodsDuffle.ExpectedTotalItemsPerContainer, precision: 4);
+        Assert.Equal(63.0, woodsDuffle.ExpectedKeysPer100Containers, precision: 3);
+        Assert.Equal(3.65, woodsScav.ExpectedTotalItemsPerContainer, precision: 4);
+        Assert.Equal(93.0, woodsScav.ExpectedKeysPer100Containers, precision: 3);
+        Assert.Equal(5.5, streetsDrawer.ExpectedKeysPer100Containers, precision: 3);
+        Assert.Equal(8.0, woodsSafe.ExpectedKeysPer100Containers, precision: 3);
+        Assert.Equal(0.0, woodsSafe.ExpectedCommonPer100);
+        Assert.Equal(0.0, customsSafe.ExpectedCommonPer100);
+
+        // 2. Additive barter loot preservation (~101% on standard 1.0x maps with vanilla keys, >= 97% on Ground Zero/Factory vs v1.7.0's 1.1%, > 80% even on 1.20x/1.25x maps)
+        static double NonKeyPerContainer(AnalyticalContainerMetrics m) =>
+            m.ExpectedTotalItemsPerContainer - (m.ExpectedKeysPer100Containers / 100.0);
+
+        var vanillaWoodsJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(vanillaCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var vanillaGzJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(vanillaCtx, "sandbox", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var factoryJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, "factory4_day", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var vanillaFactoryJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(vanillaCtx, "factory4_day", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var vanillaWoodsDuffle = ContainerLootSimulator.ComputeAnalyticalMetrics(vanillaCtx, "woods", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
+        var vanillaWoodsScav = ContainerLootSimulator.ComputeAnalyticalMetrics(vanillaCtx, "woods", "DeadScav", BalanceConstants.StandardDeadScavTemplateId);
+
+        Assert.InRange(NonKeyPerContainer(woodsJacket) / NonKeyPerContainer(vanillaWoodsJacket), 0.99, 1.05);     // ~101% vanilla Jacket barter loot kept on Woods
+        Assert.InRange(NonKeyPerContainer(gzJacket) / NonKeyPerContainer(vanillaGzJacket), 0.99, 1.05);           // ~101% vanilla Jacket barter loot kept on Ground Zero
+        Assert.InRange(NonKeyPerContainer(factoryJacket) / NonKeyPerContainer(vanillaFactoryJacket), 0.99, 1.05); // ~101% vanilla Jacket barter loot kept on Factory
+
+        foreach (var (folder, _) in ContainerLootSimulator.PlayableMaps)
+        {
+            MongoId jid = folder == "labyrinth"
+                ? BalanceConstants.LabyrinthJacketTemplateId
+                : BalanceConstants.StandardJacketTemplateId;
+            var mj = ContainerLootSimulator.ComputeAnalyticalMetrics(maniacCtx, folder, "Jacket", jid);
+            var vj = ContainerLootSimulator.ComputeAnalyticalMetrics(vanillaCtx, folder, "Jacket", jid);
+            if (mj.ExistsOnMap && vj.ExistsOnMap)
+            {
+                Assert.True(
+                    NonKeyPerContainer(mj) / NonKeyPerContainer(vj) >= 0.80,
+                    $"Expected >= 80% Jacket barter loot kept even on boosted map '{folder}', got {NonKeyPerContainer(mj) / NonKeyPerContainer(vj):P2}.");
+            }
+        }
+
+        double duffleBarterRatio = NonKeyPerContainer(woodsDuffle) / NonKeyPerContainer(vanillaWoodsDuffle);
+        double scavBarterRatio = NonKeyPerContainer(woodsScav) / NonKeyPerContainer(vanillaWoodsScav);
+        Assert.InRange(duffleBarterRatio, 0.91, 0.97); // ~93% vanilla Duffle barter loot kept
+        Assert.InRange(scavBarterRatio, 0.91, 0.97);   // ~93.7% analytical Scav non-key loot kept
+
+        var maniacScavMc = ContainerLootSimulator.RunMonteCarlo(maniacCtx, "woods", BalanceConstants.StandardDeadScavTemplateId, trials: 12_000, seed: 1700);
+        var vanillaScavMc = ContainerLootSimulator.RunMonteCarlo(vanillaCtx, "woods", BalanceConstants.StandardDeadScavTemplateId, trials: 12_000, seed: 1700);
+        double mcScavNonKeyRatio = (maniacScavMc.SimulatedItemsPerContainer - (maniacScavMc.SimulatedKeysPer100Containers / 100.0))
+                                   / (vanillaScavMc.SimulatedItemsPerContainer - (vanillaScavMc.SimulatedKeysPer100Containers / 100.0));
+        Assert.InRange(mcScavNonKeyRatio, 0.88, 0.96); // ~91% Monte Carlo Scav non-key loot kept
+
+        double drawerNonKeyShare = NonKeyPerContainer(streetsDrawer) / streetsDrawer.ExpectedTotalItemsPerContainer;
+        double safeNonKeyShare = NonKeyPerContainer(woodsSafe) / woodsSafe.ExpectedTotalItemsPerContainer;
+        Assert.InRange(drawerNonKeyShare, 0.94, 0.96); // ~94.5% Drawer items stay non-key
+        Assert.InRange(safeNonKeyShare, 0.96, 0.985);  // ~97.3% Safe items stay valuables/cash
+
+        // 3. ~4.65% non-Safe keycard share (including Apex Colored/Storage cards) & ~4% Apex mechanical key share
+        var neutralManiac = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Maniac",
+            configure: static cfg => cfg.EnableHomeMapBoost = false);
+        var neutralJacketPool = neutralManiac.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
+        double totalKeyPoolW = 0.0;
+        double keycardPoolW = 0.0;
+        double apexCardPoolW = 0.0;
+        double apexMechKeyPoolW = 0.0;
+        foreach (ItemDistribution d in neutralJacketPool)
+        {
+            if (neutralManiac.KeyCatalog.ById.TryGetValue(d.Tpl, out KeyDescriptor? kd))
+            {
+                double w = d.RelativeProbability ?? 0f;
+                totalKeyPoolW += w;
+                if (kd.Kind == KeyKind.Keycard)
+                {
+                    keycardPoolW += w;
+                    if (kd.Rarity == KeyRarity.Apex)
+                    {
+                        apexCardPoolW += w;
+                    }
+                }
+                else if (kd.Rarity == KeyRarity.Apex)
+                {
+                    apexMechKeyPoolW += w;
+                }
+            }
+        }
+
+        Assert.True(apexCardPoolW > 0.0, "Maniac non-Safe containers must include Apex Colored/Storage Keycards.");
+        Assert.InRange(keycardPoolW / totalKeyPoolW, 0.044, 0.049);    // ~4.65% keycard share
+        Assert.InRange(apexMechKeyPoolW / totalKeyPoolW, 0.035, 0.045); // ~3.8-4.1% Apex mechanical key share
+
+        // 4. Streets SafeBank cash-only exclusion, global cap=1 world-key protection, and Customs Dead Scav Unknown key floor release
+        var streetsStatic = maniacCtx.Environment.LocationTable.TarkovStreets!.StaticLoot!.Value!;
+        Assert.DoesNotContain(
+            streetsStatic[BalanceConstants.ExcludedCashOnlyTellerSafeBankId].ItemDistribution!,
+            d => maniacCtx.KeyCatalog.ById.ContainsKey(d.Tpl));
+
+        var cappedKeys = maniacCtx.Environment.LocationConfig.LootMaxSpawnLimits.Values
+            .SelectMany(static m => m)
+            .Where(kv => kv.Value == BalanceConstants.SingleCopyWorldSpawnCap && maniacCtx.KeyCatalog.ById.ContainsKey(kv.Key))
+            .Select(static kv => kv.Key)
+            .ToHashSet();
+        Assert.DoesNotContain(neutralJacketPool, d => cappedKeys.Contains(d.Tpl));
+
+        ownsUnknown = false;
+        var dsUnowned = maniacCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!;
+        double unkUnownedShare = dsUnowned.Where(d => d.Tpl == unknownKeyId).Sum(d => (double)(d.RelativeProbability ?? 0f))
+                                 / dsUnowned.Sum(d => (double)(d.RelativeProbability ?? 0f));
+        Assert.True(unkUnownedShare >= 0.0519, $"Expected unowned Unknown key share >= 5.19% on Maniac, got {unkUnownedShare:P3}");
+
+        ownsUnknown = true;
+        var dsOwned = maniacCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!;
+        double unkOwnedShare = dsOwned.Where(d => d.Tpl == unknownKeyId).Sum(d => (double)(d.RelativeProbability ?? 0f))
+                               / dsOwned.Sum(d => (double)(d.RelativeProbability ?? 0f));
+        Assert.True(unkOwnedShare < 0.003, $"Expected owned Unknown key share < 0.30% on Maniac, got {unkOwnedShare:P3}");
+
+        // 5. Loose world spawns (8.0x, cap 0.25 -> 0.06% becomes ~0.47%) & s0 = 0.95 extreme clamp verification
+        double loose006 = LooseLootFeature.ComputeSaturatedLooseProbability(0.0006, 8.0, 0.25);
+        Assert.InRange(loose006, 0.0046, 0.0048); // ~0.47%
+        Assert.Equal(0.3607, LooseLootFeature.ComputeSaturatedLooseProbability(0.3607, 8.0, 0.25), precision: 6);
+
+        var extremeCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Custom",
+            configure: static cfg =>
+            {
+                cfg.Custom = new CustomPresetConfig
+                {
+                    TargetKeysPer100Containers = new TargetKeysPer100Dto { FilingCabinetDrawer = 9999.0 }
+                };
+            });
+        var extremeDrawer = ContainerLootSimulator.ComputeAnalyticalMetrics(extremeCtx, "tarkovstreets", "Drawer", BalanceConstants.FilingCabinetDrawerTemplateId);
+        double clampedPerSlotShare = extremeDrawer.TotalKeyAndKeycardWeight / extremeDrawer.TotalPoolWeight;
+        Assert.Equal(0.95, clampedPerSlotShare, precision: 4);
+    }
+
     private sealed class CountingEnumerable<T>(IReadOnlyList<T> items) : IEnumerable<T>
     {
         private int _enumerationCount;

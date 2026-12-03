@@ -6,7 +6,8 @@ namespace KeysInLoot.Core;
 
 /// <summary>
 /// Centralized tuning constants, safety clamps, load-order priorities, EFT template/currency IDs,
-/// and built-in preset definitions (<see cref="HardcorePreset"/>, <see cref="BalancedPreset"/>, <see cref="CasualPreset"/>).
+/// and built-in preset definitions (<see cref="HardcorePreset"/>, <see cref="BalancedPreset"/>,
+/// <see cref="CasualPreset"/>, <see cref="ManiacPreset"/>).
 /// </summary>
 public static class BalanceConstants
 {
@@ -227,10 +228,11 @@ public static class BalanceConstants
     public const double PerHundredContainersDivisor = 100.0;
 
     /// <summary>
-    /// Safety ceiling (<c>0.50</c> = 50% per-slot key share) on <c>s0 = target / (100 * E_cal[N])</c> so odds ratio
-    /// <c>rho0 = s0 / (1 - s0)</c> stays bounded (<c>&lt;= 1.0</c>) and never divides by zero.
+    /// Safety ceiling (<c>0.95</c> = 95% per-slot key share) on <c>s0 = target / (100 * E_cal[N])</c> so high-density
+    /// presets (<c>Maniac</c> <c>s0 = 118 / 215 = 0.5488</c>) remain unclipped while odds ratio <c>rho0 = s0 / (1 - s0)</c>
+    /// stays finite (<c>&lt;= 19.0</c>) and never divides by zero.
     /// </summary>
-    public const double MaxContainerPerSlotKeyShare = 0.50;
+    public const double MaxContainerPerSlotKeyShare = 0.95;
 
     /// <summary>
     /// Upper clamp (<c>1e30</c>) on emitted container item weights—comfortably below <see cref="float.MaxValue"/>
@@ -244,8 +246,14 @@ public static class BalanceConstants
     /// </summary>
     public const double MinEmittedPoolWeightEpsilon = 1e-9;
 
-    /// <summary>Vanilla EFT Jacket &amp; Filing Cabinet Drawer grid width/height (<c>2x2</c> cells), preserved on all presets.</summary>
+    /// <summary>
+    /// Vanilla EFT Jacket &amp; Filing Cabinet Drawer grid width/height (<c>2x2</c> cells), preserved on
+    /// <c>Hardcore</c>, <c>Balanced</c>, and <c>Casual</c>.
+    /// </summary>
     public const int VanillaJacketGridCells = 2;
+
+    /// <summary>Classic <c>v1.7.0</c> tribute Jacket grid width/height (<c>3x3</c> cells) used by <see cref="ManiacPreset"/>.</summary>
+    public const int ManiacJacketGridCells = 3;
 
     /// <summary>Minimum allowed container grid dimension (<c>1</c> cell) in <c>Custom</c> mode.</summary>
     public const int MinContainerGridCells = 1;
@@ -352,6 +360,42 @@ public static class BalanceConstants
     [
         new(Count: 1, RelativeProbability: 720f),
         new(Count: 2, RelativeProbability: 280f)
+    ];
+
+    /// <summary>
+    /// <c>Maniac</c> preset Jacket item-count distribution (<c>[1: 20%, 2: 50%, 3: 25%, 4: 5%]</c>; <c>E[N] = 2.15</c>)
+    /// on <c>3x3</c> Jackets (<c>MaxCount = 9</c>), keeping <c>~101%</c> of vanilla Jacket barter loot alongside <c>118.0/100</c> keys.
+    /// </summary>
+    public static readonly IReadOnlyList<ItemCountWeight> ManiacJacketItemCounts =
+    [
+        new(Count: 1, RelativeProbability: 200f),
+        new(Count: 2, RelativeProbability: 500f),
+        new(Count: 3, RelativeProbability: 250f),
+        new(Count: 4, RelativeProbability: 50f)
+    ];
+
+    /// <summary>
+    /// <c>Maniac</c> preset Duffle Bag item-count distribution (<c>[1: 15%, 2: 35%, 3: 35%, 4: 15%]</c>; <c>E[N] = 2.50</c>)
+    /// on <c>4x3</c> Duffles (<c>MaxCount = 4</c>), keeping <c>~93%</c> of vanilla Duffle barter loot alongside <c>63.0/100</c> keys.
+    /// </summary>
+    public static readonly IReadOnlyList<ItemCountWeight> ManiacDuffleBagItemCounts =
+    [
+        new(Count: 1, RelativeProbability: 150f),
+        new(Count: 2, RelativeProbability: 350f),
+        new(Count: 3, RelativeProbability: 350f),
+        new(Count: 4, RelativeProbability: 150f)
+    ];
+
+    /// <summary>
+    /// <c>Maniac</c> preset Dead Scav item-count distribution (<c>[2: 15%, 3: 30%, 4: 30%, 5: 25%]</c>; <c>E[N] = 3.65</c>)
+    /// on <c>4x4</c> Dead Scavs (<c>MaxCount = 5</c>), keeping <c>~91–94%</c> of vanilla Scav non-key loot alongside <c>93.0/100</c> keys.
+    /// </summary>
+    public static readonly IReadOnlyList<ItemCountWeight> ManiacDeadScavItemCounts =
+    [
+        new(Count: 2, RelativeProbability: 150f),
+        new(Count: 3, RelativeProbability: 300f),
+        new(Count: 4, RelativeProbability: 300f),
+        new(Count: 5, RelativeProbability: 250f)
     ];
 
     public static readonly ContainerDistributionSettings VanillaContainerDistribution = new(
@@ -482,11 +526,56 @@ public static class BalanceConstants
             SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.30, Apex: 0.14),
             SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.15, SuperRare: 0.14, Apex: 0.07)));
 
+    /// <summary>Built-in <c>Maniac</c> (Safe Classic <c>v1.7.0</c> Tribute) preset definition.</summary>
+    public static readonly PresetDefinition ManiacPreset = new(
+        Name: PresetName.Maniac,
+        Distribution: new ContainerDistributionSettings(
+            OverrideLootDistribution: true,
+            MinCellsH: ManiacJacketGridCells,
+            MinCellsV: ManiacJacketGridCells,
+            JacketsItemCounts: ManiacJacketItemCounts,
+            DuffleBagsItemCounts: ManiacDuffleBagItemCounts,
+            DeadScavsItemCounts: ManiacDeadScavItemCounts),
+        SmartRules: new SmartRulesSettings(
+            EnableLevelScaling: false,
+            LevelCurve: new LevelCurveSettings(
+                MinLevel: 1,
+                FullLevel: 10,
+                MaxLevel: 25,
+                RareAtMin: 1.0,
+                SuperRareAtMin: 1.0,
+                ApexAtMin: 1.0,
+                KeycardAtMin: 1.0,
+                HighTierAtMax: 1.0),
+            EnableHomeMapBoost: true,
+            HomeMapBoostMultiplier: 1.6,
+            EnableOwnedKeyDampening: false,
+            OwnedKeyMultiplier: 1.0,
+            ExemptJackpotKeysFromDampening: true,
+            EnableQuestKeyBoost: true,
+            QuestKeyBoostMultiplier: 3.0),
+        LooseLoot: new LooseLootSettings(
+            EnableLooseKeyBoost: true,
+            LooseKeyMultiplier: 8.0,
+            MaxLooseKeyProbability: 0.25),
+        TargetKeysPer100: new TargetKeysPer100Settings(
+            Jacket: 118.0,
+            DuffleBag: 63.0,
+            DeadScav: 93.0,
+            FilingCabinetDrawer: 5.5,
+            Safe: 8.0),
+        TierRatios: new TierRatiosSettings(
+            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.90, SuperRare: 0.75, Apex: 0.50),
+            Keycard: new RarityWeightsSettings(NotExist: 0.85, Common: 0.85, Rare: 0.85, SuperRare: 0.85, Apex: 0.60),
+            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.85, SuperRare: 0.75, Apex: 0.55),
+            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.85, SuperRare: 0.85, Apex: 0.65)));
+
     /// <summary>Returns the canonical <see cref="PresetDefinition"/> for a built-in preset (fallback: <see cref="BalancedPreset"/>).</summary>
     public static PresetDefinition GetPresetDefinition(PresetName preset) => preset switch
     {
         PresetName.Hardcore => HardcorePreset,
         PresetName.Casual => CasualPreset,
+        PresetName.Maniac => ManiacPreset,
         _ => BalancedPreset,
     };
 }

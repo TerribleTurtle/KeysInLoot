@@ -29,10 +29,11 @@
         "Hardcore",
         "Balanced",
         "Casual",
+        "Maniac",
         "Custom"
       ],
       "default": "Balanced",
-      "description": "Built-in balance personality ('Hardcore', 'Balanced', 'Casual') or 'Custom' for manual control. Use 'enabled': false to turn the mod off."
+      "description": "Built-in balance personality ('Hardcore', 'Balanced', 'Casual', 'Maniac') or 'Custom' for manual control. Use 'enabled': false to turn the mod off."
     },
     "spawnWeightMultiplier": {
       "type": "number",
@@ -62,7 +63,7 @@
         "null"
       ],
       "default": null,
-      "description": "Shifts Rare, SuperRare, Apex, and Keycard quality upward as your PMC or party levels up while keeping total keys per 100 containers steady."
+      "description": "Shifts Rare, SuperRare, Apex, and Keycard quality upward as your PMC or party levels up while keeping total keys per 100 containers steady (null = preset: true Hardcore/Balanced/Casual, false Maniac)."
     },
     "enableHomeMapBoost": {
       "type": [
@@ -79,7 +80,7 @@
       ],
       "minimum": 1.0,
       "default": null,
-      "description": "Boost multiplier for keys that unlock doors on the current map without changing total keys per 100 containers (null = preset: 2.2 Hardcore, 1.6 Balanced, 3.0 Casual)."
+      "description": "Boost multiplier for keys that unlock doors on the current map without changing total keys per 100 containers (null = preset: 2.2 Hardcore, 1.6 Balanced/Maniac, 3.0 Casual)."
     },
     "enableOwnedKeyDampening": {
       "type": [
@@ -87,7 +88,7 @@
         "null"
       ],
       "default": null,
-      "description": "Reduces drop odds for standard keys already owned in usable condition by all active human squadmates (null = preset: false Hardcore, true Balanced/Casual)."
+      "description": "Reduces drop odds for standard keys already owned in usable condition by all active human squadmates (null = preset: false Hardcore/Maniac, true Balanced/Casual)."
     },
     "ownedKeyMultiplier": {
       "type": [
@@ -97,7 +98,7 @@
       "minimum": 0.0,
       "maximum": 1.0,
       "default": null,
-      "description": "Decimal multiplier (0.0-1.0, not a percentage) applied to already-owned non-exempt standard keys: 0.65 = 35% fewer (Balanced), 0.45 = 55% fewer (Casual), 1.0 = off (Hardcore), 0.0 = remove owned standard keys."
+      "description": "Decimal multiplier (0.0-1.0, not a percentage) applied to already-owned non-exempt standard keys: 0.65 = 35% fewer (Balanced), 0.45 = 55% fewer (Casual), 1.0 = off (Hardcore/Maniac), 0.0 = remove owned standard keys."
     },
     "exemptJackpotKeysFromDampening": {
       "type": [
@@ -122,7 +123,7 @@
       ],
       "minimum": 1.0,
       "default": null,
-      "description": "Multiplier applied to unowned keys required by active quests (null = preset: 2.0 Hardcore, 3.0 Balanced, 4.0 Casual)."
+      "description": "Multiplier applied to unowned keys required by active quests (null = preset: 2.0 Hardcore, 3.0 Balanced/Maniac, 4.0 Casual)."
     },
     "enableLooseKeyBoost": {
       "type": [
@@ -139,7 +140,7 @@
       ],
       "minimum": 0.0,
       "default": null,
-      "description": "Base multiplier combined with per-key smart rules (level, owned-key reduction, active quest) for non-guaranteed key-only world spawns (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual)."
+      "description": "Base multiplier combined with per-key smart rules (level, owned-key reduction, active quest) for non-guaranteed key-only world spawns (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual/Maniac)."
     },
     "maxLooseKeyProbability": {
       "type": [
@@ -149,7 +150,7 @@
       "minimum": 0.01,
       "maximum": 0.95,
       "default": null,
-      "description": "Decimal ceiling (0.01-0.95, not a percentage: use 0.15 for 15%, 0.25 for 25%) for boosted static world key spawns; vanilla spots already >= this value are never boosted higher, though early-level rarity scaling and anti-duplicate rules still apply to non-guaranteed spots (null = preset: 0.15 Hardcore/Balanced, 0.25 Casual)."
+      "description": "Decimal ceiling (0.01-0.95, not a percentage: use 0.15 for 15%, 0.25 for 25%) for boosted static world key spawns; vanilla spots already >= this value are never boosted higher, though early-level rarity scaling and anti-duplicate rules still apply to non-guaranteed spots (null = preset: 0.15 Hardcore/Balanced, 0.25 Casual/Maniac)."
     },
     "protectCappedWorldKeySpawns": {
       "type": "boolean",

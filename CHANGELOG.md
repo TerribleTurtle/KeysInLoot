@@ -7,11 +7,11 @@
 
 ### Highlights
 * **Container key drops (`Balanced` default):** Makes all 217 tradable keys and keycards findable across Jackets (including Labyrinth), Filing Cabinet Drawers, Duffle Bags, Safes (excluding Streets' cash-only teller drawer), and Dead Scavs (including Labyrinth). Works on all 13 vanilla maps plus modded maps without pushing out standard barter loot.
-* **4-tier key catalog:** Sorts keys into `Common`, `Rare`, `SuperRare`, and `Apex`. Keeps low-value closet keys out of Safes, restricts Colored Keycards to Safes and world spawns on `Hardcore` and `Balanced` (all containers on `Casual`), and picks up modded keys and durability overrides automatically.
+* **4-tier key catalog:** Sorts keys into `Common`, `Rare`, `SuperRare`, and `Apex`. Keeps low-value closet keys out of Safes, restricts Colored Keycards to Safes and world spawns on `Hardcore` and `Balanced` (all containers on `Casual` and `Maniac`), and picks up modded keys and durability overrides automatically.
 * **Per-raid dynamic rules (Solo & FIKA co-op):** Supports solo raids, player-hosted and Headless FIKA squads, and chained map-to-map transits:
-  * **Level scaling:** Shifts key quality upward with PMC/party level while keeping Level-1 total key counts flat.
-  * **Home-map bias:** Favors keys that unlock doors on the map you are raiding (`1.6x` subtle nudge on Balanced, `2.2x` on Hardcore for No-Flea target farming, `3.0x` on Casual).
-  * **Anti-duplicate reduction:** Cuts repeat drops of standard keys you already own (`-35%` Balanced, `-55%` Casual, Off on Hardcore). Spares `1`-use keys, worn keys (`<= 2` uses left), Keycards, and jackpot keys.
+  * **Level scaling:** Shifts key quality upward with PMC/party level while keeping Level-1 total key counts flat (full odds from Level 1 on `Maniac`).
+  * **Home-map bias:** Favors keys that unlock doors on the map you are raiding (`1.6x` subtle nudge on Balanced and Maniac, `2.2x` on Hardcore for No-Flea target farming, `3.0x` on Casual).
+  * **Anti-duplicate reduction:** Cuts repeat drops of standard keys you already own (`-35%` Balanced, `-55%` Casual, Off on Hardcore and Maniac). Spares `1`-use keys, worn keys (`<= 2` uses left), Keycards, and jackpot keys.
   * **Quest boost & native floor:** Boosts unowned active quest keys and keeps Customs Dead Scav's baseline `Unknown key` chance while unowned, even if multipliers are set to `0`.
   * **Loose world spawns & single-copy protection:** Lifts `0.05%–0.3%` static world key spawns without boosting generous spots, guaranteed spawns, or mixed GPU/LedX pools. Keeps `1`-per-raid world keys (*Relaxation*, *Skybridge*, *Labs residential*) out of containers globally.
 * **Optional Flea & Fence key bans:** Adds `banKeysFromFlea` and `banKeysFromFence` (`false` by default) for self-found key runs without turning off the rest of the Flea Market.
@@ -24,6 +24,7 @@
 | **Hardcore** | `~1 in 10` · `~1 in 21` · `~1 in 40` · `~1 in 40` · `~1 in 50` | Level 32 | Kept | `2x` quest · `2.2x` map | `3x` *(up to 15%)* |
 | **Balanced** *(Default)* | `~1 in 7` · `~1 in 18` · `~1 in 29` · `~1 in 29` · `~1 in 40` | Level 22 | 35% fewer | `3x` quest · `1.6x` map | `4x` *(up to 15%)* |
 | **Casual** | `~1 in 4` · `~1 in 11` · `~1 in 13` · `~1 in 13` · `~1 in 17` *(+Colored cards)* | Level 16 | 55% fewer | `4x` quest · `3x` map | `8x` *(up to 25%)* |
+| **Maniac** *(1.7.0 Tribute)* | `~1.2/Jacket (3x3)` · `~1 in 18` · `~2 in 3` · `~1 in 13` · `~1/Scav` *(~4.65% cards)* | Level 1 | Kept | `3x` quest · `1.6x` map | `8x` *(up to 25%)* |
 | **Custom** | Custom per-container rates | Configurable | Configurable | Configurable | Configurable |
 
 <details>

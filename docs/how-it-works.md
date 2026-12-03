@@ -6,19 +6,19 @@ All constants, thresholds, container template IDs, currency IDs, and built-in pr
 
 ## 1. Built-in preset parameter matrix
 
-| Parameter | `Hardcore` | `Balanced` *(Default)* | `Casual` |
-| :--- | :---: | :---: | :---: |
-| Container Targets / 100 *(Jacket / Drawer / Duffle / Safe / DeadScav)* | `10.0 / 4.8 / 2.5 / 2.5 / 2.0` | `15.0 / 5.5 / 3.5 / 3.5 / 2.5` | `28.0 / 9.5 / 8.0 / 8.0 / 6.0` |
-| Non-Safe Key Ratios *(NotExist / Common / Rare / SuperRare / Apex)* | `1.0 / 1.0 / 0.50 / 0.18 / 0.025` | `1.0 / 1.0 / 0.55 / 0.22 / 0.05` | `1.0 / 1.0 / 0.60 / 0.28 / 0.07` |
-| Non-Safe Keycard Ratios *(NotExist / Common / Rare / SuperRare / Apex)* | `0.12 / 0.12 / 0.10 / 0.06 / 0.0` | `0.15 / 0.15 / 0.12 / 0.08 / 0.0` | `0.20 / 0.20 / 0.15 / 0.10 / 0.025` |
-| Safe Key Ratios *(NotExist / Common / Rare / SuperRare / Apex)* | `0 / 0 / 0.50 / 0.22 / 0.05` | `0 / 0 / 0.50 / 0.28 / 0.10` | `0 / 0 / 0.50 / 0.30 / 0.14` |
-| Safe Keycard Ratios *(NotExist / Common / Rare / SuperRare / Apex)* | `0 / 0 / 0.12 / 0.08 / 0.025` | `0 / 0 / 0.15 / 0.12 / 0.05` | `0 / 0 / 0.15 / 0.14 / 0.07` |
-| Level Curve *(min / full / max · rare / super / apex / card -> max)* | `1/32/48 · 0.40/0.15/0.05/0.10 -> 1.15` | `1/22/42 · 0.60/0.30/0.12/0.20 -> 1.25` | `1/16/34 · 0.75/0.50/0.30/0.40 -> 1.35` |
-| Home-Map Boost | `2.2x` | `1.6x` | `3.0x` |
-| Owned Duplicate Multiplier | `1.0` *(off)* | `0.65` *(35% fewer)* | `0.45` *(55% fewer)* |
-| Active Quest Boost | `2.0x` | `3.0x` | `4.0x` |
-| Loose World Multiplier / Cap | `3.0x` / `0.15` | `4.0x` / `0.15` | `8.0x` / `0.25` |
-| Jacket Item Rolls | Standard | Standard | `[1: 72%, 2: 28%]` |
+| Parameter | `Hardcore` | `Balanced` *(Default)* | `Casual` | `Maniac` |
+| :--- | :---: | :---: | :---: | :---: |
+| Container Targets / 100 *(Jacket / Drawer / Duffle / Safe / DeadScav)* | `10.0 / 4.8 / 2.5 / 2.5 / 2.0` | `15.0 / 5.5 / 3.5 / 3.5 / 2.5` | `28.0 / 9.5 / 8.0 / 8.0 / 6.0` | `118.0 / 5.5 / 63.0 / 8.0 / 93.0` |
+| Non-Safe Key Ratios *(NotExist / Common / Rare / SuperRare / Apex)* | `1.0 / 1.0 / 0.50 / 0.18 / 0.025` | `1.0 / 1.0 / 0.55 / 0.22 / 0.05` | `1.0 / 1.0 / 0.60 / 0.28 / 0.07` | `1.0 / 1.0 / 0.90 / 0.75 / 0.50` |
+| Non-Safe Keycard Ratios *(NotExist / Common / Rare / SuperRare / Apex)* | `0.12 / 0.12 / 0.10 / 0.06 / 0.0` | `0.15 / 0.15 / 0.12 / 0.08 / 0.0` | `0.20 / 0.20 / 0.15 / 0.10 / 0.025` | `0.85 / 0.85 / 0.85 / 0.85 / 0.60` |
+| Safe Key Ratios *(NotExist / Common / Rare / SuperRare / Apex)* | `0 / 0 / 0.50 / 0.22 / 0.05` | `0 / 0 / 0.50 / 0.28 / 0.10` | `0 / 0 / 0.50 / 0.30 / 0.14` | `0 / 0 / 0.85 / 0.75 / 0.55` |
+| Safe Keycard Ratios *(NotExist / Common / Rare / SuperRare / Apex)* | `0 / 0 / 0.12 / 0.08 / 0.025` | `0 / 0 / 0.15 / 0.12 / 0.05` | `0 / 0 / 0.15 / 0.14 / 0.07` | `0 / 0 / 0.85 / 0.85 / 0.65` |
+| Level Curve *(min / full / max · rare / super / apex / card -> max)* | `1/32/48 · 0.40/0.15/0.05/0.10 -> 1.15` | `1/22/42 · 0.60/0.30/0.12/0.20 -> 1.25` | `1/16/34 · 0.75/0.50/0.30/0.40 -> 1.35` | `OFF (1/10/25 · 1.0 -> 1.0)` |
+| Home-Map Boost | `2.2x` | `1.6x` | `3.0x` | `1.6x` |
+| Owned Duplicate Multiplier | `1.0` *(off)* | `0.65` *(35% fewer)* | `0.45` *(55% fewer)* | `1.0` *(off)* |
+| Active Quest Boost | `2.0x` | `3.0x` | `4.0x` | `3.0x` |
+| Loose World Multiplier / Cap | `3.0x` / `0.15` | `4.0x` / `0.15` | `8.0x` / `0.25` | `8.0x` / `0.25` |
+| Jacket Grid & Container Item Rolls | `2x2` · Standard | `2x2` · Standard | `2x2` · Jacket `[1: 72%, 2: 28%]` | `3x3` Jacket · Jacket `[1: 20%, 2: 50%, 3: 25%, 4: 5%]`, Duffle `[1: 15%, 2: 35%, 3: 35%, 4: 15%]`, Scav `[2: 15%, 3: 30%, 4: 30%, 5: 25%]` |
 
 ## 2. Curated 4-tier key catalog (`data/key_catalog.jsonc`)
 
@@ -27,7 +27,7 @@ All constants, thresholds, container template IDs, currency IDs, and built-in pr
 - `Common` (51 items): Starter, cabin, closet, and early utility keys (including *Saving the Mole*'s `TerraGroup science office key` mapped to `Sandbox` / `Sandbox_high`). Always stays at `1.0x` from Level 1 with `0.0` weight in Safes.
 - `Rare` (85 items): Mid-tier loot rooms and standard progression quest keys.
 - `SuperRare` (59 items): High-value loot rooms, 6 entry/utility keycards, and limited-use boss or Labyrinth keys.
-- `Apex` (22 items): 7 Colored/Storage Keycards (6 Labs colored cards plus `TerraGroup storage room keycard`), 7 Marked Room keys, 4 Arena Ref Hideout keys, Chekannaya 15, Old house room, Car dealership closed section, and Rusted bloody key. Apex Keycards have `0.0` weight outside Safes on `Hardcore` and `Balanced` (Safes and loose world spawns only), and unlock across all containers (`0.025`) on `Casual`.
+- `Apex` (22 items): 7 Colored/Storage Keycards (6 Labs colored cards plus `TerraGroup storage room keycard`), 7 Marked Room keys, 4 Arena Ref Hideout keys, Chekannaya 15, Old house room, Car dealership closed section, and Rusted bloody key. Apex Keycards have `0.0` weight outside Safes on `Hardcore` and `Balanced` (Safes and loose world spawns only), and unlock across all containers on `Casual` (`0.025`) and `Maniac` (`0.60`, giving a `~4.65%` total non-Safe keycard share).
 - Modded keys: Discovered automatically from `RarityPvE`, or promoted to `Apex` when Handbook base price is at least `600,000 RUB`.
 
 ### Target container templates
@@ -61,7 +61,7 @@ When a raid generates loot on map `m`, each target container runs a 3-stage pipe
 5. Live container calibration and focused native quest floor:
    - Pristine `(VanillaCounts, VanillaItems)` baselines are cached per `StaticLootDetails` instance in a `ConditionalWeakTable`. Every `LazyLoad` call returns shallow-cloned `StaticLoot` and `StaticLootDetails` views so cached pools stay thread-safe and never compound across raids.
    - Calibration measures active `W_nonKey` (excluding inactive seasonal items and `LootableItemBlacklist`) and expected item draws `E_cal[N]` bounded by container grid area `CellsH * CellsV` (`E_post[N]` on built-in presets; `E_vanilla[N]` on `custom.*ItemCounts` and `customContainerTargets`, refreshed non-destructively at `PostLoad`).
-   - Per-slot key share is `s0 = clamp((targetKeysPer100 * containerMult) / (100 * E_cal[N]), 0, 0.50)`, odds are `rho0 = s0 / (1 - s0)`, and `alpha = (W_nonKey * rho0 * spawnWeightMultiplier * mapMultiplier) / M1`. Keys emit `W_i = clamp(alpha * w3_i, 0, 1e30)` whenever `W_i > 1e-9`.
+   - Per-slot key share is `s0 = clamp((targetKeysPer100 * containerMult) / (100 * E_cal[N]), 0, 0.95)`, odds are `rho0 = s0 / (1 - s0)`, and `alpha = (W_nonKey * rho0 * spawnWeightMultiplier * mapMultiplier) / M1`. Keys emit `W_i = clamp(alpha * w3_i, 0, 1e30)` whenever `W_i > 1e-9`.
    - Focused native quest floor: When a vanilla container pool holds at most 2 cataloged keys and a native quest key holds at least 1% share (such as Customs Dead Scav, where `Unknown key` is the sole key at 5.193%), unowned native quest-key floors are solved simultaneously (`wRest * share_k / (1 - sumShares)`) even at `0` multipliers, then released once an unused copy is owned.
 
 ## 4. World loose key spawns (`LooseLootFeature`)
@@ -78,7 +78,7 @@ Root spawnpoint items join `ItemDistribution[].ComposedKey.Key` to `SptLootItem.
 
 ### Worked world-spawn examples (pure key spot, `avgMod = 1.0`)
 
-| Vanilla Spot Chance | Hardcore (`3x`, cap `15%`) | Balanced (`4x`, cap `15%`) | Casual (`8x`, cap `25%`) |
+| Vanilla Spot Chance | Hardcore (`3x`, cap `15%`) | Balanced (`4x`, cap `15%`) | Casual / Maniac (`8x`, cap `25%`) |
 | :---: | :---: | :---: | :---: |
 | 0.06% | 0.18% | 0.24% | 0.47% |
 | 0.30% | 0.87% | 1.13% | 2.21% |
