@@ -12,7 +12,7 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
 - Adaptive container drops: Jackets, Filing Cabinets, Duffle Bags, Safes, and Dead Scavs scale rarity with your PMC level, favor keys for your current map, cut repeats of standard keys you own, and boost unowned active quest keys.
 - Lifted world key spawns: Static world spawns below 0.3% rise along a smooth curve toward each preset's cap. Generous spawns are never boosted higher, and mixed GPU or LedX spots keep 100% of their non-key drop share.
 - Protected key spawns: Focused vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, even at 0x multipliers. Single-copy (1-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so a container roll never eats their world spawn.
-- Solo and FIKA co-op: Install on the server only. Solo raids isolate your profile automatically; FIKA co-op raids (including Headless hosts and transits) combine all active human squadmates.
+- Solo and FIKA co-op: Install on the server only. Solo raids isolate your profile automatically; FIKA co-op raids (including Headless hosts and transits) combine all active players in your squad.
 
 ## Install
 
@@ -54,8 +54,8 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
 How the presets differ:
 
 - Level scaling keeps total keys per 100 containers flat from Level 1 onward, while rare keys, Marked keys, and keycards ramp up to full drop rates by the level listed above (`Maniac` gives full odds immediately at Level 1).
-- `Balanced` and `Casual` cut repeat drops of standard multi-use keys in your stash while sparing keycards and limited-use/jackpot keys. `Hardcore` and `Maniac` leave duplicates on for Therapist sales and Cultist Circle sacrifices; current-map doors get boosted on every preset (2.2x Hardcore, 1.6x Balanced and Maniac, 3x Casual), as do active unowned quest keys (2x Hardcore, 3x Balanced and Maniac, 4x Casual).
-- `Casual` adds a 28% chance of 2-item Jacket rolls on the standard 2x2 grid and unlocks all 7 Apex keycards (Colored Labs cards plus TerraGroup Storage Room) in all containers. `Maniac` is a classic 1.7.0 tribute: it expands Jackets to 3x3 and uses multi-item rolls across Jackets, Duffle Bags, and Dead Scavs so its ~1.2 keys per Jacket (~4.65% keycards and ~4% Marked/Apex keys) keep 91% to 101% of standard barter loot while leaving Drawers at ~1 in 18.
+- `Balanced` and `Casual` cut repeat drops of standard multi-use keys in your stash while sparing keycards, 1-use keys, and rare limited-use keys. `Hardcore` and `Maniac` leave duplicates on for Therapist sales and Cultist Circle sacrifices; current-map doors get boosted on every preset (2.2x Hardcore, 1.6x Balanced and Maniac, 3x Casual), as do active unowned quest keys (2x Hardcore, 3x Balanced and Maniac, 4x Casual).
+- `Casual` adds a 28% chance of 2-item Jacket rolls on the standard 2x2 grid and unlocks all 7 rare 10-use keycards (Colored Labs cards plus TerraGroup Storage Room) in all containers. `Maniac` is a classic 1.7.0 tribute: it expands Jackets to 3x3 and uses multi-item rolls across Jackets, Duffle Bags, and Dead Scavs so its ~1.2 keys per Jacket (~4.65% keycards and ~4% top-tier rare/Marked keys) keep 91% to 101% of standard barter loot while leaving Drawers at ~1 in 18.
 - Loose world spawns multiply ultra-low odds (3x Hardcore, 4x Balanced, 8x Casual and Maniac) up to a saturation cap (15% Hardcore and Balanced, 25% Casual and Maniac). A 0.06% spot moves to 0.18% on Hardcore, 0.24% on Balanced, and 0.47% on Casual and Maniac. Spots already at or above the cap are never boosted higher, though early-level scaling and duplicate reduction still apply to non-guaranteed spots.
 
 ## Common tweaks (`config.jsonc`)
@@ -75,9 +75,9 @@ Open `config.jsonc` for inline comments and editor autocomplete covering all 13 
 
 ## Mod compatibility
 
-- **Works out of the box:** SVM, UnbreakableKeys (durability edits work regardless of load order), Live Flea Prices, Cultist Circle mods, Item Limits Begone (single-copy world keys unlock in containers automatically if their raid limit rises), Gilded Key Storage, Keymaster, WTT-CommonLib (custom maps and keys), SAIN, BigBrain, Waypoints, Questing Bots, Acid's Bot Systems, BetterKeys, UI Fixes, MoreCheckmarks, Show Me The Money, and Dynamic Maps.
+- **Works out of the box:** SVM, UnbreakableKeys, Live Flea Prices, Cultist Circle mods, Item Limits Begone, Gilded Key Storage, Keymaster, WTT-CommonLib (custom maps and keys), SAIN, BigBrain, Waypoints, Questing Bots, Acid's Bot Systems, BetterKeys, UI Fixes, MoreCheckmarks, Show Me The Money, and Dynamic Maps.
 - **Quick notes:**
-  - *Project FIKA:* Server host only. Combines human players active in the last 20 minutes (ignoring Headless hosts and logged-out profiles), averages party level, cuts duplicates only when everyone owns a usable copy, and boosts quests needed by any active player. Returns to solo isolation after leaving co-op.
+  - *Project FIKA:* Server host only. Combines players active in the last 20 minutes (ignoring Headless hosts and logged-out profiles), averages party level, cuts duplicates only when everyone owns a usable copy, and boosts quests needed by any active player. Returns to solo isolation after leaving co-op.
   - *Loot overhauls (LotsOfLootRedux, CustomLootPool, UltimateLootEditor):* Keys scale alongside global loot multipliers; lower `spawnWeightMultiplier` (e.g. `0.5`) or pick `Hardcore` if you want extra general loot without extra keys. On LotsOfLootRedux, keep `NormalizedStaticLootConfig` and `NormalizedLooseLootConfig` at `false` so custom rarity weights don't get flattened.
 - **Not compatible:** Other mods that directly overwrite container key tables, such as KeyHunter.
 
