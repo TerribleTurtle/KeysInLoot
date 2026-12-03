@@ -5,7 +5,7 @@
 ![Mid-Wipe Safe](https://img.shields.io/badge/Save_Files-Mid--Wipe_Safe-1f883d?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6e7781?style=flat-square)](LICENSE)
 
-In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static container, each map's Jackets cover only a fraction of the pool, standard Safes drop zero keys, and dozens of loose world spawns sit below 0.3%. Keys In Loot makes all 217 tradable keys and keycards findable across all 13 maps (including Labyrinth) while pacing progression across your wipe.
+In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static container, each map's Jackets cover only a fraction of the pool, standard Safes drop zero keys, and dozens of loose world spawns sit below 0.3%. Keys In Loot makes all 217 tradable keys and keycards findable across all 13 maps (including Labyrinth) while pacing progression across your wipe—or switch to the `Maniac` preset for the classic v1.7.0 3x3 Jacket drop feel.
 
 ## What it does
 
