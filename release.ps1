@@ -1,9 +1,10 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 param(
     [switch]$Overwrite,
     [switch]$PackageOnly,
     [string]$TagName,
-    [string]$BumpVersion
+    [string]$BumpVersion,
+    [string]$ZipPath
 )
 $ErrorActionPreference = "Stop"
 
@@ -53,8 +54,8 @@ function Update-VersionedFile {
 }
 
 if (-not [string]::IsNullOrWhiteSpace($BumpVersion)) {
-    if ($Overwrite -or $PackageOnly -or -not [string]::IsNullOrWhiteSpace($TagName)) {
-        throw "-BumpVersion cannot be combined with -Overwrite, -PackageOnly, or -TagName."
+    if ($Overwrite -or $PackageOnly -or -not [string]::IsNullOrWhiteSpace($TagName) -or -not [string]::IsNullOrWhiteSpace($ZipPath)) {
+        throw "-BumpVersion cannot be combined with -Overwrite, -PackageOnly, -TagName, or -ZipPath."
     }
 
     $newVersion = $BumpVersion.Trim()
@@ -101,7 +102,7 @@ if (-not [string]::IsNullOrWhiteSpace($BumpVersion)) {
         -Pattern '\[KeysInLoot\] Ready v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?' `
         -Replacement "[KeysInLoot] Ready v$newVersion" `
         -Description "README console banner version" `
-        -MinMatches 2
+        -MinMatches 1
 
     # 4. Bug report issue template (mod-version placeholder only)
     Update-VersionedFile `
@@ -143,6 +144,10 @@ if (-not [string]::IsNullOrWhiteSpace($BumpVersion)) {
     Write-Host "  2. Run '.\release.ps1 -PackageOnly' to validate schemas, version sync, tests, DLL metadata, and zip."
     Write-Host "  3. Commit and push to main, then publish via '.\release.ps1', 'git tag $newVersion && git push origin $newVersion', or CI workflow_dispatch."
     exit 0
+}
+
+if (-not [string]::IsNullOrWhiteSpace($ZipPath) -and $PackageOnly) {
+    throw "-ZipPath cannot be combined with -PackageOnly."
 }
 
 function ConvertFrom-JsoncToPureJson {
@@ -360,39 +365,6 @@ if (-not $PackageOnly) {
     }
 }
 
-Write-Host "Running test suite in Release mode..."
-& dotnet @("test", $testCsprojPath, "-c", "Release")
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet test failed with exit code $LASTEXITCODE"
-}
-
-Write-Host "Building mod in Release mode for version $version..."
-if (Test-Path -LiteralPath $distRootPath) {
-    Remove-Item -LiteralPath $distRootPath -Recurse -Force
-}
-& dotnet @("build", $csprojPath, "-c", "Release", "--no-incremental")
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet build failed with exit code $LASTEXITCODE"
-}
-
-if (-not (Test-Path -LiteralPath $distModPath)) {
-    throw "Expected build output directory '$distModPath' was not created."
-}
-
-$distRootFull = [System.IO.Path]::GetFullPath($distRootPath)
-$stagePrefix = $distRootFull.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-$stagedFiles = @(Get-ChildItem -LiteralPath $distRootFull -File -Recurse | Sort-Object FullName)
-
-$forbiddenFiles = @($stagedFiles | Where-Object {
-    $_.Name -like "*.pdb" -or
-    $_.Name -like "*.deps.json" -or
-    $_.Name -like "*.cs"
-})
-if ($forbiddenFiles.Count -gt 0) {
-    $badList = ($forbiddenFiles | ForEach-Object { $_.FullName }) -join ", "
-    throw "Forbidden debug/dependency/source files staged in dist: $badList"
-}
-
 $expectedEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 @(
     "SPT_Runtime/user/mods/KeysInLoot/KeysInLoot.dll",
@@ -403,84 +375,130 @@ $expectedEntries = [System.Collections.Generic.HashSet[string]]::new([System.Str
     "SPT_Runtime/user/mods/KeysInLoot/schemas/key_catalog.schema.json"
 ) | ForEach-Object { [void]$expectedEntries.Add($_) }
 
-$seenEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-$entryPairs = @()
-
-foreach ($file in $stagedFiles) {
-    if (-not $file.FullName.StartsWith($stagePrefix, [System.StringComparison]::Ordinal)) {
-        throw "Staged file '$($file.FullName)' is outside '$stagePrefix'."
-    }
-    $relPosix = $file.FullName.Substring($stagePrefix.Length).Replace('\', '/')
-    if (-not $expectedEntries.Contains($relPosix)) {
-        throw "Unexpected file staged in dist: '$relPosix'"
-    }
-    [void]$seenEntries.Add($relPosix)
-    $entryPairs += [PSCustomObject]@{
-        FullName  = $file.FullName
-        EntryName = $relPosix
-    }
-}
-
-if ($seenEntries.Count -ne $expectedEntries.Count) {
-    $missing = @($expectedEntries | Where-Object { -not $seenEntries.Contains($_) }) -join ", "
-    throw "Incomplete staging tree in dist; missing required files: $missing"
-}
-
-$builtDllPath = [System.IO.Path]::Combine($distModPath, "KeysInLoot.dll")
-Write-Host "Verifying compiled DLL PE version metadata in $builtDllPath..."
-$builtAsmVersion = [System.Reflection.AssemblyName]::GetAssemblyName($builtDllPath).Version
-if ($null -eq $builtAsmVersion -or "$($builtAsmVersion.Major).$($builtAsmVersion.Minor).$($builtAsmVersion.Build)" -ne $coreVersion) {
-    throw "Built DLL AssemblyVersion '$builtAsmVersion' does not match project version '$version' (core '$coreVersion')."
-}
-$builtFileVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($builtDllPath)
-$builtFileCore = "$($builtFileVer.FileMajorPart).$($builtFileVer.FileMinorPart).$($builtFileVer.FileBuildPart)"
-if ($builtFileCore -ne $coreVersion) {
-    throw "Built DLL FileVersion '$($builtFileVer.FileVersion)' does not match project version '$version' (core '$coreVersion')."
-}
-$builtProductVer = if ($null -ne $builtFileVer.ProductVersion) { $builtFileVer.ProductVersion.Trim() } else { "" }
-if ($builtProductVer -ne $version -and -not $builtProductVer.StartsWith("$version+", [System.StringComparison]::Ordinal)) {
-    throw "Built DLL ProductVersion/InformationalVersion '$builtProductVer' does not match project version '$version'."
-}
-
 $zipName = "KeysInLoot-$version.zip"
-$zipPath = [System.IO.Path]::Combine($repoRoot, $zipName)
-if (Test-Path -LiteralPath $zipPath) {
-    Remove-Item -LiteralPath $zipPath -Force
-}
-
-Write-Host "Creating deterministic POSIX zip archive at $zipPath..."
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$deterministicZipEpoch = [System.DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [System.TimeSpan]::Zero)
-$zipStream = [System.IO.File]::Open($zipPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-try {
-    $archive = [System.IO.Compression.ZipArchive]::new($zipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+
+if ([string]::IsNullOrWhiteSpace($ZipPath)) {
+    Write-Host "Running test suite in Release mode..."
+    & dotnet @("test", $testCsprojPath, "-c", "Release")
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet test failed with exit code $LASTEXITCODE"
+    }
+
+    Write-Host "Building mod in Release mode for version $version..."
+    if (Test-Path -LiteralPath $distRootPath) {
+        Remove-Item -LiteralPath $distRootPath -Recurse -Force
+    }
+    & dotnet @("build", $csprojPath, "-c", "Release", "--no-incremental", "--no-restore")
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet build failed with exit code $LASTEXITCODE"
+    }
+
+    if (-not (Test-Path -LiteralPath $distModPath)) {
+        throw "Expected build output directory '$distModPath' was not created."
+    }
+
+    $distRootFull = [System.IO.Path]::GetFullPath($distRootPath)
+    $stagePrefix = $distRootFull.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    $stagedFiles = @(Get-ChildItem -LiteralPath $distRootFull -File -Recurse | Sort-Object FullName)
+
+    $forbiddenFiles = @($stagedFiles | Where-Object {
+        $_.Name -like "*.pdb" -or
+        $_.Name -like "*.deps.json" -or
+        $_.Name -like "*.cs"
+    })
+    if ($forbiddenFiles.Count -gt 0) {
+        $badList = ($forbiddenFiles | ForEach-Object { $_.FullName }) -join ", "
+        throw "Forbidden debug/dependency/source files staged in dist: $badList"
+    }
+
+    $seenEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $entryPairs = @()
+
+    foreach ($file in $stagedFiles) {
+        if (-not $file.FullName.StartsWith($stagePrefix, [System.StringComparison]::Ordinal)) {
+            throw "Staged file '$($file.FullName)' is outside '$stagePrefix'."
+        }
+        $relPosix = $file.FullName.Substring($stagePrefix.Length).Replace('\', '/')
+        if (-not $expectedEntries.Contains($relPosix)) {
+            throw "Unexpected file staged in dist: '$relPosix'"
+        }
+        [void]$seenEntries.Add($relPosix)
+        $entryPairs += [PSCustomObject]@{
+            FullName  = $file.FullName
+            EntryName = $relPosix
+        }
+    }
+
+    if ($seenEntries.Count -ne $expectedEntries.Count) {
+        $missing = @($expectedEntries | Where-Object { -not $seenEntries.Contains($_) }) -join ", "
+        throw "Incomplete staging tree in dist; missing required files: $missing"
+    }
+
+    $builtDllPath = [System.IO.Path]::Combine($distModPath, "KeysInLoot.dll")
+    Write-Host "Verifying compiled DLL PE version metadata in $builtDllPath..."
+    $builtAsmVersion = [System.Reflection.AssemblyName]::GetAssemblyName($builtDllPath).Version
+    if ($null -eq $builtAsmVersion -or "$($builtAsmVersion.Major).$($builtAsmVersion.Minor).$($builtAsmVersion.Build)" -ne $coreVersion) {
+        throw "Built DLL AssemblyVersion '$builtAsmVersion' does not match project version '$version' (core '$coreVersion')."
+    }
+    $builtFileVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($builtDllPath)
+    $builtFileCore = "$($builtFileVer.FileMajorPart).$($builtFileVer.FileMinorPart).$($builtFileVer.FileBuildPart)"
+    if ($builtFileCore -ne $coreVersion) {
+        throw "Built DLL FileVersion '$($builtFileVer.FileVersion)' does not match project version '$version' (core '$coreVersion')."
+    }
+    $builtProductVer = if ($null -ne $builtFileVer.ProductVersion) { $builtFileVer.ProductVersion.Trim() } else { "" }
+    if ($builtProductVer -ne $version -and -not $builtProductVer.StartsWith("$version+", [System.StringComparison]::Ordinal)) {
+        throw "Built DLL ProductVersion/InformationalVersion '$builtProductVer' does not match project version '$version'."
+    }
+
+    $resolvedZipPath = [System.IO.Path]::Combine($repoRoot, $zipName)
+    if (Test-Path -LiteralPath $resolvedZipPath) {
+        Remove-Item -LiteralPath $resolvedZipPath -Force
+    }
+
+    Write-Host "Creating deterministic POSIX zip archive at $resolvedZipPath..."
+    $deterministicZipEpoch = [System.DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [System.TimeSpan]::Zero)
+    $zipStream = [System.IO.File]::Open($resolvedZipPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
     try {
-        foreach ($pair in $entryPairs) {
-            $entry = $archive.CreateEntry($pair.EntryName, [System.IO.Compression.CompressionLevel]::Optimal)
-            $entry.LastWriteTime = $deterministicZipEpoch
-            $srcStream = [System.IO.File]::OpenRead($pair.FullName)
-            try {
-                $dstStream = $entry.Open()
+        $archive = [System.IO.Compression.ZipArchive]::new($zipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+        try {
+            foreach ($pair in $entryPairs) {
+                $entry = $archive.CreateEntry($pair.EntryName, [System.IO.Compression.CompressionLevel]::Optimal)
+                $entry.LastWriteTime = $deterministicZipEpoch
+                $srcStream = [System.IO.File]::OpenRead($pair.FullName)
                 try {
-                    $srcStream.CopyTo($dstStream)
+                    $dstStream = $entry.Open()
+                    try {
+                        $srcStream.CopyTo($dstStream)
+                    } finally {
+                        $dstStream.Dispose()
+                    }
                 } finally {
-                    $dstStream.Dispose()
+                    $srcStream.Dispose()
                 }
-            } finally {
-                $srcStream.Dispose()
             }
+        } finally {
+            $archive.Dispose()
         }
     } finally {
-        $archive.Dispose()
+        $zipStream.Dispose()
     }
-} finally {
-    $zipStream.Dispose()
+} else {
+    $resolvedZipPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ZipPath)
+    if (-not (Test-Path -LiteralPath $resolvedZipPath -PathType Leaf)) {
+        throw "Specified -ZipPath archive not found: '$resolvedZipPath'"
+    }
+    $providedName = [System.IO.Path]::GetFileName($resolvedZipPath)
+    if ($providedName -cne $zipName) {
+        throw "Specified -ZipPath filename '$providedName' does not match expected archive name '$zipName'."
+    }
+    Write-Host "Using pre-built release archive at $resolvedZipPath (skipping dotnet test/build)..."
 }
 
-$verifyArchive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+$verifyArchive = [System.IO.Compression.ZipFile]::OpenRead($resolvedZipPath)
 try {
-    if ($verifyArchive.Entries.Count -ne $entryPairs.Count) {
-        throw "Zip verification failed: expected $($entryPairs.Count) entries, got $($verifyArchive.Entries.Count)."
+    if ($verifyArchive.Entries.Count -ne $expectedEntries.Count) {
+        throw "Zip verification failed: expected $($expectedEntries.Count) entries, got $($verifyArchive.Entries.Count)."
     }
     $verifiedEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($entry in $verifyArchive.Entries) {
@@ -503,11 +521,45 @@ try {
     $verifyArchive.Dispose()
 }
 
-Write-Host "Release packaged and verified at $zipPath ($($entryPairs.Count) POSIX entries)."
+Write-Host "Release packaged and verified at $resolvedZipPath ($($expectedEntries.Count) POSIX entries)."
 
 if ($PackageOnly) {
     Write-Host "PackageOnly switch set; skipping GitHub Release upload."
     exit 0
+}
+
+function Test-GitHubReleaseExists {
+    param(
+        [Parameter(Mandatory = $true)][string]$Repository,
+        [Parameter(Mandatory = $true)][string]$Tag
+    )
+
+    $encodedTag = [System.Uri]::EscapeDataString($Tag)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = (& gh @("api", "repos/$Repository/releases/tags/$encodedTag", "-i") 2>&1 | Out-String)
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+
+    if ($exitCode -eq 0) {
+        return $true
+    }
+    if ($output -match '(?m)^HTTP/\S+\s+404\b|\(HTTP 404\)') {
+        return $false
+    }
+    throw "gh api repos/$Repository/releases/tags/$encodedTag failed (exit $exitCode): $($output.Trim())"
+}
+
+if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_REPOSITORY)) {
+    $repoSlug = $env:GITHUB_REPOSITORY.Trim()
+} else {
+    $repoSlug = (& gh @("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoSlug)) {
+        throw "Failed to resolve GitHub repository slug (owner/repo)."
+    }
 }
 
 $tempDir = if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
@@ -517,44 +569,19 @@ try {
     $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     [System.IO.File]::WriteAllLines($notesFile, [string[]]$changelogNotes, $utf8NoBom)
 
-    Write-Host "Checking GitHub Releases for tag '$releaseTag'..."
+    Write-Host "Checking GitHub Releases in $repoSlug for tag '$releaseTag'..."
     $alternateTag = if ($releaseTag.StartsWith("v")) { $releaseTag.Substring(1) } else { "v$releaseTag" }
-    $prevAltEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $ghAltOutput = (& gh @("release", "view", $alternateTag) 2>&1 | Out-String)
-        $ghAltExit = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $prevAltEap
-    }
-    if ($ghAltExit -eq 0) {
+    if (Test-GitHubReleaseExists -Repository $repoSlug -Tag $alternateTag) {
         throw "Refusing to publish '$releaseTag': a GitHub Release already exists under alternate tag '$alternateTag'. Keep one consistent tag per version."
-    } elseif ($ghAltOutput -notmatch "(?i)release not found") {
-        throw "gh release view '$alternateTag' failed (exit $ghAltExit): $($ghAltOutput.Trim())"
     }
 
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $ghViewOutput = (& gh @("release", "view", $releaseTag) 2>&1 | Out-String)
-        $ghViewExit = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $prevEap
-    }
-
-    if ($ghViewExit -eq 0) {
-        $releaseExists = $true
-    } elseif ($ghViewOutput -match "(?i)release not found") {
-        $releaseExists = $false
-    } else {
-        throw "gh release view '$releaseTag' failed (exit $ghViewExit): $($ghViewOutput.Trim())"
-    }
+    $releaseExists = Test-GitHubReleaseExists -Repository $repoSlug -Tag $releaseTag
 
     if ($releaseExists) {
         if (-not $Overwrite) {
             throw "Release '$releaseTag' already exists. Pass -Overwrite to clobber existing release assets."
         }
-        $existingAssets = @(& gh @("release", "view", $releaseTag, "--json", "assets", "--jq", ".assets[].name"))
+        $existingAssets = @(& gh @("release", "view", $releaseTag, "--repo", $repoSlug, "--json", "assets", "--jq", ".assets[].name"))
         if ($LASTEXITCODE -eq 0) {
             $staleAssets = @($existingAssets | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne $zipName })
             if ($staleAssets.Count -gt 0) {
@@ -562,12 +589,12 @@ try {
             }
         }
         Write-Host "Release '$releaseTag' already exists and -Overwrite is set. Uploading asset..."
-        & gh @("release", "upload", $releaseTag, $zipPath, "--clobber")
+        & gh @("release", "upload", $releaseTag, $resolvedZipPath, "--repo", $repoSlug, "--clobber")
         if ($LASTEXITCODE -ne 0) {
             throw "gh release upload failed with exit code $LASTEXITCODE"
         }
         Write-Host "Updating release notes for '$releaseTag'..."
-        & gh @("release", "edit", $releaseTag, "--notes-file", $notesFile)
+        & gh @("release", "edit", $releaseTag, "--repo", $repoSlug, "--notes-file", $notesFile)
         if ($LASTEXITCODE -ne 0) {
             throw "gh release edit failed with exit code $LASTEXITCODE"
         }
@@ -576,7 +603,7 @@ try {
             $prevVtEap = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             try {
-                & gh @("workflow", "run", "virustotal-scan.yml", "-f", "tag=$releaseTag")
+                & gh @("workflow", "run", "virustotal-scan.yml", "--repo", $repoSlug, "-f", "tag=$releaseTag")
                 $vtDispatchExit = $LASTEXITCODE
             } finally {
                 $ErrorActionPreference = $prevVtEap
@@ -587,7 +614,7 @@ try {
         }
     } else {
         Write-Host "Creating new GitHub Release '$releaseTag' (target commit $localHead)..."
-        & gh @("release", "create", $releaseTag, $zipPath, "--title", $releaseTag, "--target", $localHead, "--notes-file", $notesFile)
+        & gh @("release", "create", $releaseTag, $resolvedZipPath, "--repo", $repoSlug, "--title", $releaseTag, "--target", $localHead, "--notes-file", $notesFile)
         if ($LASTEXITCODE -ne 0) {
             throw "gh release create failed with exit code $LASTEXITCODE"
         }

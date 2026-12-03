@@ -10,41 +10,62 @@ on:
         required: true
         type: string
 
+concurrency:
+  group: virustotal-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
 jobs:
   scan:
     name: Scan Release Assets
-    if: github.event_name == 'workflow_dispatch' || (github.actor != 'github-actions[bot]' && !contains(github.event.release.body, 'virustotal.com'))
-    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.actor != 'github-actions[bot]' && !contains(github.event.release.body || '', 'virustotal.com/gui/file-analysis/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write # Required to update the release body with scan results
-    env:
-      VT_API_KEY: ${{ secrets.VT_API_KEY }}
     steps:
-      - name: Download Release Assets
-        if: env.VT_API_KEY != ''
+      - name: Check VT_API_KEY Secret
+        id: vt_key
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          if [ -n "$VT_API_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::VT_API_KEY secret is not configured; skipping VirusTotal scan."
+          fi
+
+      - name: Checkout Code
+        if: steps.vt_key.outputs.configured == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Release Assets (Manual Dispatch)
+        if: github.event_name == 'workflow_dispatch' && steps.vt_key.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           mkdir -p release-assets
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "*.zip" --dir release-assets
 
       - name: VirusTotal Scan
         id: vt
-        if: env.VT_API_KEY != ''
-        uses: crazy-max/ghaction-virustotal@d34968c958ae283fe976efed637081b9f9dcf74f # v4.2.0
+        if: steps.vt_key.outputs.configured == 'true'
+        uses: crazy-max/ghaction-virustotal@936d8c5c00afe97d3d9a1af26d017cfdf26800a2 # v5.0.0
         with:
           vt_api_key: ${{ secrets.VT_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           update_release_body: false
           files: |
-            release-assets/*.zip
+            ${{ github.event_name == 'release' && '\.zip$' || 'release-assets/*.zip' }}
 
       - name: Ensure VirusTotal Analysis Link in Release Body
-        if: steps.vt.outputs.analysis != ''
+        if: steps.vt_key.outputs.configured == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -52,34 +73,7 @@ jobs:
           VT_ANALYSIS: ${{ steps.vt.outputs.analysis }}
         run: |
           $ErrorActionPreference = "Stop"
-          $currentBody = & gh @("release", "view", $env:RELEASE_TAG, "--repo", $env:GITHUB_REPOSITORY, "--json", "body", "--jq", ".body")
-          if ($LASTEXITCODE -ne 0) {
-              throw "Failed to read release body for '$($env:RELEASE_TAG)'"
-          }
-          $bodyText = ((@($currentBody) -join "`n") -replace "`r`n", "`n")
-          $links = @()
-          foreach ($entry in ($env:VT_ANALYSIS -split ",")) {
-              $parts = $entry -split "=", 2
-              if ($parts.Count -eq 2 -and -not [string]::IsNullOrWhiteSpace($parts[1])) {
-                  $fileName = [System.IO.Path]::GetFileName($parts[0].Trim())
-                  $links += "  * [``$fileName``]($($parts[1].Trim()))"
-              }
-          }
-          if ($links.Count -eq 0) {
-              exit 0
-          }
-          $cleanBody = [regex]::Replace($bodyText, '(?s)\r?\n*🛡\uFE0F? \[VirusTotal GitHub Action\].*$', '').TrimEnd()
-          $vtSection = "`n`n🛡 [VirusTotal GitHub Action](https://github.com/crazy-max/ghaction-virustotal) analysis:`n" + ($links -join "`n")
-          $updatedBody = $cleanBody + $vtSection + "`n"
-          $tempBody = Join-Path ([System.IO.Path]::GetTempPath()) "kil_vt_dispatch_$([Guid]::NewGuid().ToString('N')).md"
-          try {
-              [System.IO.File]::WriteAllText($tempBody, $updatedBody, [System.Text.UTF8Encoding]::new($false))
-              & gh @("release", "edit", $env:RELEASE_TAG, "--repo", $env:GITHUB_REPOSITORY, "--notes-file", $tempBody)
-              if ($LASTEXITCODE -ne 0) {
-                  throw "Failed to update release body for '$($env:RELEASE_TAG)'"
-              }
-          } finally {
-              if (Test-Path -LiteralPath $tempBody) {
-                  Remove-Item -LiteralPath $tempBody -Force -ErrorAction SilentlyContinue
-              }
-          }
+          ./.github/scripts/update-vt-notes.ps1 `
+              -ReleaseTag $env:RELEASE_TAG `
+              -Repository $env:GITHUB_REPOSITORY `
+              -Analysis $env:VT_ANALYSIS
