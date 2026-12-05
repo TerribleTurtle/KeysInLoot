@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Models.Common;
@@ -16,9 +17,10 @@ public interface IConfigProvider
 }
 
 /// <summary>
-/// Loads, validates, and resolves <c>config.jsonc</c> (<c>configVersion: 4</c>), writing the embedded default
-/// only when <c>config.jsonc</c> is missing, leaving malformed or unsupported files untouched on disk while
-/// falling back to in-memory <c>Balanced</c> defaults, and warning on unrecognized <c>[JsonExtensionData]</c> keys.
+/// Loads, validates, and resolves <c>config.jsonc</c> (<c>configVersion: 4</c>) plus optional
+/// <c>config.user.jsonc</c> overrides merged at the JSON DOM layer, writing the embedded default
+/// only when <c>config.jsonc</c> is missing, leaving malformed or unsupported files untouched on disk,
+/// and warning on unrecognized <c>[JsonExtensionData]</c> keys.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class ConfigProvider : IConfigProvider
@@ -52,6 +54,9 @@ public sealed class ConfigProvider : IConfigProvider
 
 public static class ConfigLoader
 {
+    private const string BaseConfigFileName = "config.jsonc";
+    private const string UserConfigFileName = "config.user.jsonc";
+
     public static readonly JsonSerializerOptions JsoncOptions = new()
     {
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -59,17 +64,37 @@ public static class ConfigLoader
         PropertyNameCaseInsensitive = false
     };
 
+    private static readonly JsonDocumentOptions JsoncDocumentOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
     public static ResolvedSettings Load(
         string modDirectory,
         ISptLogger<ConfigProvider>? logger = null)
     {
-        string configPath = System.IO.Path.Combine(modDirectory, "config.jsonc");
+        string configPath = System.IO.Path.Combine(modDirectory, BaseConfigFileName);
+        string userConfigPath = System.IO.Path.Combine(modDirectory, UserConfigFileName);
         string defaultText = ReadEmbeddedDefaultConfig();
 
+        (string baseText, KeysInLootConfig baseConfig) = LoadBaseConfig(configPath, defaultText, logger);
+        KeysInLootConfig effectiveConfig = File.Exists(userConfigPath)
+            ? TryApplyUserOverrides(baseText, baseConfig, userConfigPath, logger)
+            : baseConfig;
+
+        return Resolve(effectiveConfig, logger);
+    }
+
+    private static (string BaseText, KeysInLootConfig BaseConfig) LoadBaseConfig(
+        string configPath,
+        string defaultText,
+        ISptLogger<ConfigProvider>? logger)
+    {
         if (!File.Exists(configPath))
         {
             TryWriteFileUtf8NoBom(configPath, defaultText, logger);
-            return LoadDefault(defaultText, logger);
+            return (defaultText, DeserializeDefault(defaultText));
         }
 
         string existingText;
@@ -80,7 +105,7 @@ public static class ConfigLoader
         catch (Exception ex)
         {
             logger?.Error($"[KeysInLoot] Failed reading '{configPath}': {ex.Message}. Falling back to embedded default config.");
-            return LoadDefault(defaultText, logger);
+            return (defaultText, DeserializeDefault(defaultText));
         }
 
         KeysInLootConfig? parsed;
@@ -92,7 +117,7 @@ public static class ConfigLoader
         {
             logger?.Warning(
                 $"[KeysInLoot] Malformed or invalid config.jsonc ({ex.Message}); leaving file untouched and using default Balanced settings.");
-            return LoadDefault(defaultText, logger);
+            return (defaultText, DeserializeDefault(defaultText));
         }
 
         if (parsed == null || parsed.ConfigVersion != BalanceConstants.CurrentConfigVersion)
@@ -100,11 +125,109 @@ public static class ConfigLoader
             string verDesc = parsed?.ConfigVersion?.ToString(CultureInfo.InvariantCulture) ?? "missing";
             logger?.Warning(
                 $"[KeysInLoot] Unsupported or missing configVersion ({verDesc}, expected {BalanceConstants.CurrentConfigVersion}) in config.jsonc; leaving file untouched and using default Balanced settings. Delete or rename config.jsonc and restart the server to generate a fresh v{BalanceConstants.CurrentConfigVersion} file.");
-            return LoadDefault(defaultText, logger);
+            return (defaultText, DeserializeDefault(defaultText));
         }
 
-        return Resolve(parsed, logger);
+        return (existingText, parsed);
     }
+
+    private static KeysInLootConfig TryApplyUserOverrides(
+        string baseText,
+        KeysInLootConfig baseConfig,
+        string userConfigPath,
+        ISptLogger<ConfigProvider>? logger)
+    {
+        string userText;
+        try
+        {
+            userText = File.ReadAllText(userConfigPath, Encoding.UTF8);
+        }
+        catch (Exception ex)
+        {
+            logger?.Warning(
+                $"[KeysInLoot] Failed reading '{userConfigPath}' ({ex.Message}); leaving files untouched and using {BaseConfigFileName}.");
+            return baseConfig;
+        }
+
+        JsonNode? userNode;
+        try
+        {
+            userNode = JsonNode.Parse(userText, nodeOptions: null, JsoncDocumentOptions);
+        }
+        catch (Exception ex)
+        {
+            logger?.Warning(
+                $"[KeysInLoot] Malformed or invalid {UserConfigFileName} ({ex.Message}); leaving files untouched and using {BaseConfigFileName}.");
+            return baseConfig;
+        }
+
+        if (userNode is not JsonObject userObj)
+        {
+            logger?.Warning(
+                $"[KeysInLoot] Invalid root value in {UserConfigFileName} (expected a JSON object); leaving files untouched and using {BaseConfigFileName}.");
+            return baseConfig;
+        }
+
+        if (userObj.TryGetPropertyValue("configVersion", out JsonNode? userVerNode))
+        {
+            if (userVerNode is not JsonValue verVal
+                || verVal.GetValueKind() != JsonValueKind.Number
+                || !verVal.TryGetValue<int>(out int verInt)
+                || verInt != BalanceConstants.CurrentConfigVersion)
+            {
+                string verDesc = userVerNode?.ToJsonString() ?? "null";
+                logger?.Warning(
+                    $"[KeysInLoot] Unsupported or invalid configVersion ({verDesc}, expected {BalanceConstants.CurrentConfigVersion}) in {UserConfigFileName}; leaving files untouched and using {BaseConfigFileName}.");
+                return baseConfig;
+            }
+        }
+
+        if (JsonNode.Parse(baseText, nodeOptions: null, JsoncDocumentOptions) is not JsonObject baseObj)
+        {
+            return baseConfig;
+        }
+
+        MergeJsonObject(baseObj, userObj);
+
+        try
+        {
+            KeysInLootConfig? merged = baseObj.Deserialize<KeysInLootConfig>(JsoncOptions);
+            if (merged == null)
+            {
+                logger?.Warning(
+                    $"[KeysInLoot] Failed deserializing merged {UserConfigFileName}; leaving files untouched and using {BaseConfigFileName}.");
+                return baseConfig;
+            }
+
+            logger?.Info($"[KeysInLoot] Applied user overrides from {UserConfigFileName}.");
+            return merged;
+        }
+        catch (Exception ex)
+        {
+            logger?.Warning(
+                $"[KeysInLoot] Invalid setting value or type in {UserConfigFileName} ({ex.Message}); leaving files untouched and using {BaseConfigFileName}.");
+            return baseConfig;
+        }
+    }
+
+    private static void MergeJsonObject(JsonObject target, JsonObject overlay)
+    {
+        foreach (KeyValuePair<string, JsonNode?> kvp in overlay)
+        {
+            if (kvp.Value is JsonObject overlayChild && target[kvp.Key] is JsonObject targetChild)
+            {
+                MergeJsonObject(targetChild, overlayChild);
+            }
+            else
+            {
+                target[kvp.Key] = kvp.Value?.DeepClone();
+            }
+        }
+    }
+
+    private static KeysInLootConfig DeserializeDefault(string defaultText) =>
+        JsonSerializer.Deserialize<KeysInLootConfig>(defaultText, JsoncOptions)
+        ?? new KeysInLootConfig();
 
     public static ResolvedSettings Resolve(KeysInLootConfig raw, ISptLogger<ConfigProvider>? logger = null)
     {
@@ -388,13 +511,6 @@ public static class ConfigLoader
 
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
-    }
-
-    private static ResolvedSettings LoadDefault(string defaultText, ISptLogger<ConfigProvider>? logger)
-    {
-        var raw = JsonSerializer.Deserialize<KeysInLootConfig>(defaultText, JsoncOptions)
-                  ?? new KeysInLootConfig();
-        return Resolve(raw, logger);
     }
 
     private static void LogCustomExtensionKeys(CustomPresetConfig custom, ISptLogger<ConfigProvider>? logger)

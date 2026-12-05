@@ -73,6 +73,20 @@ Everyday settings sit at the top of `config.jsonc` and work on every preset:
 
 Open `config.jsonc` for inline comments and editor autocomplete covering all 13 map slugs, per-container multipliers, smart-rule overrides, and `Custom` mode.
 
+### Keep your settings across updates (`config.user.jsonc`)
+
+Extracting a new release zip overwrites `config.jsonc`. To keep your tweaks across updates, create an optional `config.user.jsonc` next to `config.jsonc` with only the settings you want to change:
+
+```jsonc
+{
+  "preset": "Hardcore",
+  "banKeysFromFlea": true,
+  "mapMultipliers": { "woods": 1.5 }
+}
+```
+
+Comments and trailing commas work the same as in `config.jsonc`, and `configVersion` is optional (if you include it, set it to `4`). Nested objects such as `mapMultipliers`, `containerMultipliers`, and `custom` merge key by key; arrays replace the base list, and setting a Section 3 smart rule to `null` resets it to the active preset's default. If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and uses `config.jsonc`.
+
 ## Mod compatibility
 
 - **Works out of the box:** SVM, UnbreakableKeys, Live Flea Prices, Cultist Circle mods, Item Limits Begone, Gilded Key Storage, Keymaster, WTT-CommonLib (custom maps and keys), SAIN, BigBrain, Waypoints, Questing Bots, Acid's Bot Systems, BetterKeys, UI Fixes, MoreCheckmarks, Show Me The Money, and Dynamic Maps.
@@ -89,8 +103,8 @@ Yes. Loot pools change in memory per raid and never write custom data to your pr
 ### Does this replace GPU, LedX, or barter loot?
 Mixed valuable world spawns (Giving Tree, Marked Rooms) keep 100% of their non-key share. In containers, `Casual` and `Maniac` add extra item rolls to stay additive (`Maniac` keeps 91% to 101% of vanilla non-key loot across Jackets, Duffle Bags, and Dead Scavs while leaving Drawers ~94.5% non-key and Safes ~97.3% valuables); `Hardcore` and `Balanced` keep vanilla roll counts, so added keys replace a small fraction of standard draws (mostly in non-Customs Jackets).
 
-### What if I make a typo in `config.jsonc`?
-Your file stays untouched on disk. The server logs a startup warning and falls back to `Balanced` defaults if the file can't be parsed.
+### What if I make a typo in `config.jsonc` or `config.user.jsonc`?
+Your files stay untouched on disk. If `config.jsonc` can't be parsed, the server logs a startup warning and falls back to `Balanced` defaults; if `config.user.jsonc` has an error, it falls back to `config.jsonc`.
 
 ### How do I inspect raid loot or report a bug?
 Set `"debugLogs": true` for a compact server log summary per raid, or use the [Bug Report Form](https://github.com/TerribleTurtle/KeysInLoot/issues/new?template=bug_report.yml).

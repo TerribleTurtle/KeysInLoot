@@ -1518,6 +1518,259 @@ public sealed class CoreAndConfigTests
         Assert.Contains("- Maniac", bugReportText, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ConfigLoader_Load_ShouldMergeConfigUserJsoncAtJsonDomLayer_PreservingBaseValuesAndResettingNullableOverrides()
+    {
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_user_cfg_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string configPath = System.IO.Path.Combine(tempDir, "config.jsonc");
+            string userConfigPath = System.IO.Path.Combine(tempDir, "config.user.jsonc");
+
+            // 1. DOM merge preserves omitted non-nullable base values, resets explicit null Section 3 fields,
+            //    and merges nested mapMultipliers / containerMultipliers dictionaries recursively.
+            File.WriteAllText(
+                configPath,
+                """
+                {
+                  "configVersion": 4,
+                  "enabled": true,
+                  "preset": "Casual",
+                  "spawnWeightMultiplier": 1.7,
+                  "banKeysFromFlea": true,
+                  "banKeysFromFence": false,
+                  "protectCappedWorldKeySpawns": false,
+                  "debugLogs": true,
+                  "enableOwnedKeyDampening": false,
+                  "homeMapBoostMultiplier": 2.5,
+                  "mapMultipliers": {
+                    "customs": 1.20,
+                    "laboratory": 1.25
+                  },
+                  "containerMultipliers": {
+                    "jacket": 1.4
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            File.WriteAllText(
+                userConfigPath,
+                """
+                {
+                  // User overrides with comments and trailing commas; configVersion omitted intentionally.
+                  /* Switch preset and reset Section 3 fields back to preset defaults. */
+                  "preset": "Hardcore",
+                  "banKeysFromFence": true,
+                  "enableOwnedKeyDampening": null,
+                  "homeMapBoostMultiplier": null,
+                  "mapMultipliers": {
+                    "woods": 1.5,
+                    "Customs": 1.0,
+                  },
+                  "containerMultipliers": {
+                    "safe": 2.0,
+                  },
+                }
+                """,
+                Encoding.UTF8);
+
+            var (logger, recorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings merged = ConfigLoader.Load(tempDir, logger);
+
+            Assert.True(merged.Enabled);
+            Assert.Equal(PresetName.Hardcore, merged.Preset);
+            Assert.Equal(1.7, merged.SpawnWeightMultiplier);
+            Assert.True(merged.Economy.BanKeysFromFlea);
+            Assert.True(merged.Economy.BanKeysFromFence);
+            Assert.False(merged.ProtectCappedWorldKeySpawns);
+            Assert.True(merged.DebugLogs);
+            Assert.False(merged.SmartRules.EnableOwnedKeyDampening);
+            Assert.Equal(2.2, merged.SmartRules.HomeMapBoostMultiplier);
+            Assert.Equal(1.0, merged.MapMultipliers["customs"]);
+            Assert.Equal(1.25, merged.MapMultipliers["laboratory"]);
+            Assert.Equal(1.25, merged.MapMultipliers["labyrinth"]);
+            Assert.Equal(1.5, merged.MapMultipliers["woods"]);
+            Assert.Equal(1.4, merged.ContainerMultipliers[ContainerFamily.Jacket]);
+            Assert.Equal(2.0, merged.ContainerMultipliers[ContainerFamily.Safe]);
+            Assert.Contains(recorder.Entries, static e => e.Level == "Info" && e.Message.Contains("config.user.jsonc", StringComparison.Ordinal));
+            Assert.DoesNotContain(recorder.Entries, static e => e.Level is "Warning" or "Error");
+
+            // 2. Deep recursive merge inside custom.*, wholesale array replacement, and preserved Section 3 warning.
+            File.WriteAllText(
+                configPath,
+                """
+                {
+                  "configVersion": 4,
+                  "enabled": true,
+                  "preset": "Balanced",
+                  "homeMapBoostMultiplier": 2.4,
+                  "custom": {
+                    "overrideLootDistribution": true,
+                    "levelCurve": {
+                      "minLevel": 1,
+                      "fullLevel": 22,
+                      "maxLevel": 42
+                    },
+                    "jacketsItemCounts": [
+                      { "count": 1, "relativeProbability": 500 },
+                      { "count": 2, "relativeProbability": 500 }
+                    ]
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            File.WriteAllText(
+                userConfigPath,
+                """
+                {
+                  "configVersion": 4,
+                  "preset": "Custom",
+                  "custom": {
+                    "levelCurve": {
+                      "fullLevel": 18
+                    },
+                    "jacketsItemCounts": [
+                      { "count": 3, "relativeProbability": 100 }
+                    ]
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            var (customLogger, customRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings customMerged = ConfigLoader.Load(tempDir, customLogger);
+
+            Assert.Equal(PresetName.Custom, customMerged.Preset);
+            Assert.Equal(1, customMerged.SmartRules.LevelCurve.MinLevel);
+            Assert.Equal(18, customMerged.SmartRules.LevelCurve.FullLevel);
+            Assert.Equal(42, customMerged.SmartRules.LevelCurve.MaxLevel);
+            Assert.NotNull(customMerged.Distribution.JacketsItemCounts);
+            Assert.Single(customMerged.Distribution.JacketsItemCounts!);
+            Assert.Equal(3, customMerged.Distribution.JacketsItemCounts![0].Count);
+            Assert.Equal(2.4, customMerged.SmartRules.HomeMapBoostMultiplier);
+            Assert.Contains(
+                customRecorder.Entries,
+                static e => e.Level == "Warning" && e.Message.Contains("homeMapBoostMultiplier", StringComparison.Ordinal));
+
+            // 3. Missing config.jsonc regenerates default file AND still applies existing config.user.jsonc on first boot.
+            File.Delete(configPath);
+            File.WriteAllText(
+                userConfigPath,
+                """{ "preset": "Maniac", "banKeysFromFlea": true }""",
+                Encoding.UTF8);
+
+            var (regenLogger, regenRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings regenMerged = ConfigLoader.Load(tempDir, regenLogger);
+
+            Assert.True(File.Exists(configPath));
+            Assert.Equal(PresetName.Maniac, regenMerged.Preset);
+            Assert.True(regenMerged.Economy.BanKeysFromFlea);
+            Assert.Contains(regenRecorder.Entries, static e => e.Level == "Info" && e.Message.Contains("config.user.jsonc", StringComparison.Ordinal));
+            Assert.DoesNotContain(regenRecorder.Entries, static e => e.Level is "Warning" or "Error");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ConfigLoader_Load_ShouldFallbackToBaseConfigAndLeaveFilesUntouched_WhenConfigUserJsoncIsInvalid()
+    {
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_user_bad_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string configPath = System.IO.Path.Combine(tempDir, "config.jsonc");
+            string userConfigPath = System.IO.Path.Combine(tempDir, "config.user.jsonc");
+
+            const string validBase = """
+                {
+                  "configVersion": 4,
+                  "enabled": true,
+                  "preset": "Casual",
+                  "spawnWeightMultiplier": 1.8,
+                  "banKeysFromFlea": true
+                }
+                """;
+            File.WriteAllText(configPath, validBase, Encoding.UTF8);
+
+            string[] invalidOverlays =
+            [
+                "{ not valid jsonc",
+                "null",
+                "[1, 2, 3]",
+                """{ "configVersion": 3, "preset": "Hardcore" }""",
+                """{ "configVersion": 5, "preset": "Hardcore" }""",
+                """{ "configVersion": "4", "preset": "Hardcore" }""",
+                """{ "configVersion": null, "preset": "Hardcore" }""",
+                """{ "enabled": "yes" }""",
+                """{ "spawnWeightMultiplier": null }""",
+                """{ "mapMultipliers": { "customs": null } }"""
+            ];
+
+            foreach (string rawInvalid in invalidOverlays)
+            {
+                File.WriteAllText(userConfigPath, rawInvalid, Encoding.UTF8);
+                var (badLogger, badRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+
+                ResolvedSettings resolved = ConfigLoader.Load(tempDir, badLogger);
+
+                Assert.Equal(PresetName.Casual, resolved.Preset);
+                Assert.Equal(1.8, resolved.SpawnWeightMultiplier);
+                Assert.True(resolved.Economy.BanKeysFromFlea);
+                Assert.Equal(validBase, File.ReadAllText(configPath, Encoding.UTF8));
+                Assert.Equal(rawInvalid, File.ReadAllText(userConfigPath, Encoding.UTF8));
+                Assert.Equal(2, Directory.GetFiles(tempDir).Length);
+                Assert.Contains(
+                    badRecorder.Entries,
+                    static e => e.Level == "Warning" && e.Message.Contains("config.user.jsonc", StringComparison.Ordinal));
+            }
+
+            // Unknown key typo inside config.user.jsonc warns while applying valid settings.
+            File.WriteAllText(
+                userConfigPath,
+                """{ "preset": "Hardcore", "typoUserSetting": 123 }""",
+                Encoding.UTF8);
+            var (typoLogger, typoRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings withTypo = ConfigLoader.Load(tempDir, typoLogger);
+            Assert.Equal(PresetName.Hardcore, withTypo.Preset);
+            Assert.Contains(
+                typoRecorder.Entries,
+                static e => e.Level == "Warning" && e.Message.Contains("typoUserSetting", StringComparison.Ordinal));
+
+            // Broken base config.jsonc + valid config.user.jsonc warns about config.jsonc, leaves it untouched,
+            // and applies config.user.jsonc over the embedded Balanced base.
+            const string brokenBase = "{ malformed base";
+            File.WriteAllText(configPath, brokenBase, Encoding.UTF8);
+            File.WriteAllText(userConfigPath, """{ "preset": "Hardcore", "banKeysFromFence": true }""", Encoding.UTF8);
+
+            var (brokenBaseLogger, brokenBaseRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings recovered = ConfigLoader.Load(tempDir, brokenBaseLogger);
+
+            Assert.Equal(PresetName.Hardcore, recovered.Preset);
+            Assert.True(recovered.Economy.BanKeysFromFence);
+            Assert.False(recovered.Economy.BanKeysFromFlea);
+            Assert.Equal(brokenBase, File.ReadAllText(configPath, Encoding.UTF8));
+            Assert.Contains(
+                brokenBaseRecorder.Entries,
+                static e => e.Level == "Warning" && e.Message.Contains("config.jsonc", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static void AddModdedKeyTemplate(
         TemplateTable table,
         MongoId id,

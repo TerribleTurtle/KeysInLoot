@@ -63,7 +63,7 @@ body:
     id: logs
     attributes:
       label: Server Console Log & Edited Config (Optional)
-      description: Paste any `[KeysInLoot]` lines from your server console (or `SPT_Runtime/user/logs/spt/spt*.log`) and any non-default `config.jsonc` settings.
+      description: Paste any `[KeysInLoot]` lines from your server console (or `SPT_Runtime/user/logs/spt/spt*.log`) and any edited `config.jsonc` or `config.user.jsonc` settings.
       render: text
     validations:
       required: false
