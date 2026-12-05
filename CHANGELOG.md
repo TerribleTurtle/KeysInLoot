@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.1.0]
+
+> **SPT `4.1.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**
+> Extract `KeysInLoot-2.1.0.zip` into your SPT root folder (next to `EscapeFromTarkov.exe`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
+
+Adds per-key drop controls and update-safe user config files while keeping all existing presets and drop rates the same.
+
+### What's New
+- Per-key drop controls (`excludedKeys` and `keyMultipliers`): Exclude specific keys or scale individual key odds (`0.0` to `1000.0`) across containers and random world spawns on any preset. Active overrides show up in the server console on startup (and in `debugLogs` raid receipts).
+- Update-safe user config (`config.user.jsonc`): Put just the settings you want to change in `SPT_Runtime/user/mods/KeysInLoot/config.user.jsonc` so future updates can replace `config.jsonc` without wiping your edits. Nested sections like `mapMultipliers` merge key by key, and if there's a typo, the server leaves your files untouched and falls back to `config.jsonc`.
+- Clearer setup docs: Added a per-key scaling guide and `config.user.jsonc` examples in the README and `config.jsonc` comments.
+
+### Upgrading from 2.0.0
+- Mid-wipe safe and ready out of the box: `Balanced` is still the default preset (with `Hardcore`, `Casual`, `Maniac`, and `Custom` available anytime), so no changes are needed if you use the defaults.
+- If you edited `config.jsonc` in 2.0.0: Extracting `KeysInLoot-2.1.0.zip` overwrites `config.jsonc`, so copy your changes into a new `config.user.jsonc` file and future updates will keep them automatically.
+
+See the [README](https://github.com/TerribleTurtle/KeysInLoot#readme) for setup examples and the per-key scaling table, or [How It Works](https://github.com/TerribleTurtle/KeysInLoot/blob/main/docs/how-it-works.md) for the full preset reference.
+
 ## [2.0.0]
 
 > **SPT `4.1.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**
@@ -12,7 +30,7 @@ Complete SPT `4.1.x` release continuing from `v1.7.0`. Makes all 217 tradable ke
 - Lifted loose spawns: Ultra-low static world key spawns (below 0.3%) rise smoothly toward each preset's cap without reducing GPU, LedX, or mixed non-key loot.
 - Protected quest & single-copy keys: Vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, and single-copy world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so their world spawns are never blocked.
 - Solo & FIKA co-op: Server-side only. Isolates your profile in solo raids and combines active human squadmates in FIKA co-op (ignoring Headless hosts and carrying across map transits).
-- Update-safe & self-found friendly: Supports an optional `config.user.jsonc` override file that survives updates, per-key `excludedKeys` / `keyMultipliers` overrides, optional `banKeysFromFlea` / `banKeysFromFence` toggles, automatic modded key/map discovery, and safe fallback without overwriting config files on typos.
+- Mod & self-found friendly: Picks up modded keys, maps, and durability overrides (such as UnbreakableKeys) automatically, includes optional `banKeysFromFlea` / `banKeysFromFence` toggles, and never overwrites `config.jsonc` on typos.
 
 ### Presets (`config.jsonc`)
 
