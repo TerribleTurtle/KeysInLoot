@@ -5,13 +5,13 @@
 ![Mid-Wipe Safe](https://img.shields.io/badge/Save_Files-Mid--Wipe_Safe-1f883d?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6e7781?style=flat-square)](LICENSE)
 
-In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static container, each map's Jackets cover only a fraction of the pool, standard Safes drop zero keys, and dozens of loose world spawns sit below 0.3%. Keys In Loot makes all 217 tradable keys and keycards findable across all 13 maps (including Labyrinth) while pacing progression across your wipe—or switch to the `Maniac` preset for the classic v1.7.0 3x3 Jacket drop feel.
+In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static container, each map's Jackets cover only a fraction of the pool, standard Safes drop zero keys, and dozens of loose world spawns sit below 0.3%. Keys In Loot makes all 217 tradable keys and keycards findable across all 13 maps (including Labyrinth) while pacing progression across your wipe. You can also switch to the `Maniac` preset for the classic v1.7.0 3x3 Jacket drop feel.
 
 ## What it does
 
 - Adaptive container drops: Jackets, Filing Cabinets, Duffle Bags, Safes, and Dead Scavs scale rarity with your PMC level, favor keys for your current map, cut repeats of standard keys you own, and boost unowned active quest keys.
 - Lifted world key spawns: Static world spawns below 0.3% rise along a smooth curve toward each preset's cap. Generous spawns are never boosted higher, and mixed GPU or LedX spots keep 100% of their non-key drop share.
-- Protected key spawns: Focused vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, even at 0x multipliers. Single-copy (1-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so a container roll never eats their world spawn.
+- Protected key spawns: Focused vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, even at 0x global or map multipliers (unless you explicitly exclude that key). Single-copy (1-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so a container roll never eats their world spawn.
 - Solo and FIKA co-op: Install on the server only. Solo raids isolate your profile automatically; FIKA co-op raids (including Headless hosts and transits) combine all active players in your squad.
 
 ## Install
@@ -35,7 +35,7 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
    ```
 
 > [!NOTE]
-> **FIKA Co-op:** Install on the SPT server host only. Player clients and Headless machines don't need this mod.
+> FIKA Co-op: Install on the SPT server host only. Player clients and Headless machines don't need this mod.
 
 ## Pick a preset
 
@@ -69,9 +69,35 @@ Everyday settings sit at the top of `config.jsonc` and work on every preset:
 | `spawnWeightMultiplier` | `1.0` | Scales container key odds globally (`1.5` gives about 35% to 48% more keys; `0.5` cuts them roughly in half). |
 | `banKeysFromFlea` / `banKeysFromFence` | `false` | Blocks all cataloged keys and keycards from the Flea Market or Fence for self-found runs without disabling the rest of the Flea. |
 | `mapMultipliers` | `customs: 1.20`, `laboratory: 1.25`, `labyrinth: 1.25` | Per-map container multipliers using map slugs, EFT internal IDs, or modded map IDs. |
+| `excludedKeys` / `keyMultipliers` | `[]` / `{}` | Exclude specific keys or scale their odds (`0.0` to `1000.0`) across containers and random world spawns. |
 | `debugLogs` | `false` | Logs a short per-raid loot receipt (session mode, active rules, container/loose stats, and spawned keys). |
 
-Open `config.jsonc` for inline comments and editor autocomplete covering all 13 map slugs, per-container multipliers, smart-rule overrides, and `Custom` mode.
+Open `config.jsonc` for inline comments and editor autocomplete covering all 13 map slugs, per-container multipliers, per-key overrides, smart-rule overrides, and `Custom` mode.
+
+### Exclude or boost specific keys
+
+Open `data/key_catalog.jsonc`, find the key by name, and copy its 24-character `"id"` field (not `"questIds"`):
+
+```jsonc
+"excludedKeys": ["5914578086f774123569ffa4"], // Dorm room 108 key
+"keyMultipliers": {
+  "5780cf7f2459777de4559322": 25.0 // Dorm room 314 marked key (25x)
+}
+```
+
+Overrides work on every preset without shifting other keys' odds or touching 100% guaranteed world spawns. Use values below `1.0` to make a key rarer, `0.0` to exclude it, or values above `1.0` to boost it; boosts cannot unlock keys in containers where your preset blocks them (for example, Colored Keycards outside Safes on `Hardcore` or `Balanced`).
+
+Because all 217 keys share the pool and rare tiers start much lower, the same multiplier affects Common keys, Marked keys, and world spawns differently (typical 1.0x map Jacket on `Balanced`, Level 22+):
+
+| Multiplier | Common key (typical Jacket) | Marked / Apex key (typical Jacket) | 0.30% world spawn (15% cap) |
+| :---: | :---: | :---: | :---: |
+| `1.0` *(default)* | ~1 in 740 (0.14%) | ~1 in 14,800 (0.007%) | 1.1% |
+| `5.0` | ~1 in 150 (0.67%) | ~1 in 2,960 (0.03%) | 4.4% |
+| `25.0` | ~1 in 30 (3.3%) | ~1 in 590 (0.17%) | 10.1% |
+| `100.0` | ~1 in 8 (11.9%) | ~1 in 150 (0.67%) | 13.4% |
+| `1000.0` *(max)* | ~3 in 5 (58%) | ~1 in 16 (6.3%) | 14.8% |
+
+Keys on their own home map drop roughly 1.6x more often (and slightly higher on Customs, Labs, and Labyrinth). Rarer keys need higher multipliers than Common keys in containers: use `2.0` to `10.0` for Common or Rare keys and loose world spawns, or `25.0` to `100.0` for a Marked key or keycard (which start 20x rarer). Avoid stacking `100+` boosts on Common keys unless you want them taking over Jackets (containers always keep at least 5% non-key loot even at `1000.0`).
 
 ### Keep your settings across updates (`config.user.jsonc`)
 
@@ -81,19 +107,26 @@ Extracting a new release zip overwrites `config.jsonc`. To keep your tweaks acro
 {
   "preset": "Hardcore",
   "banKeysFromFlea": true,
-  "mapMultipliers": { "woods": 1.5 }
+  "mapMultipliers": { "woods": 1.5 },
+  "keyMultipliers": { "5780cf7f2459777de4559322": 25.0 }
 }
 ```
 
-Comments and trailing commas work the same as in `config.jsonc`, and `configVersion` is optional (if you include it, set it to `4`). Nested objects such as `mapMultipliers`, `containerMultipliers`, and `custom` merge key by key; arrays replace the base list, and setting a Section 3 smart rule to `null` resets it to the active preset's default. If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and uses `config.jsonc`.
+Comments and trailing commas work the same as in `config.jsonc`, and `configVersion` is optional (if included, set it to `4`):
+
+- Nested objects (`mapMultipliers`, `containerMultipliers`, `keyMultipliers`, `custom`) merge key by key. Set an ID to `null` inside `keyMultipliers` to clear an entry from `config.jsonc` (for `mapMultipliers` or `containerMultipliers`, use `1.0` instead of `null`).
+- Arrays such as `excludedKeys` replace the base list wholesale (set `"excludedKeys": []` to clear base exclusions).
+- Setting a Section 3 smart rule to `null` resets it to the active preset's default.
+
+If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and uses `config.jsonc`.
 
 ## Mod compatibility
 
-- **Works out of the box:** SVM, UnbreakableKeys, Live Flea Prices, Cultist Circle mods, Item Limits Begone, Gilded Key Storage, Keymaster, WTT-CommonLib (custom maps and keys), SAIN, BigBrain, Waypoints, Questing Bots, Acid's Bot Systems, BetterKeys, UI Fixes, MoreCheckmarks, Show Me The Money, and Dynamic Maps.
-- **Quick notes:**
+- Works out of the box: SVM, UnbreakableKeys, Live Flea Prices, Cultist Circle mods, Item Limits Begone, Gilded Key Storage, Keymaster, WTT-CommonLib (custom maps and keys), SAIN, BigBrain, Waypoints, Questing Bots, Acid's Bot Systems, BetterKeys, UI Fixes, MoreCheckmarks, Show Me The Money, and Dynamic Maps.
+- Quick notes:
   - *Project FIKA:* Server host only. Combines players active in the last 20 minutes (ignoring Headless hosts and logged-out profiles), averages party level, cuts duplicates only when everyone owns a usable copy, and boosts quests needed by any active player. Returns to solo isolation after leaving co-op.
   - *Loot overhauls (LotsOfLootRedux, CustomLootPool, UltimateLootEditor):* Keys scale alongside global loot multipliers; lower `spawnWeightMultiplier` (e.g. `0.5`) or pick `Hardcore` if you want extra general loot without extra keys. On LotsOfLootRedux, keep `NormalizedStaticLootConfig` and `NormalizedLooseLootConfig` at `false` so custom rarity weights don't get flattened.
-- **Not compatible:** Other mods that directly overwrite container key tables, such as KeyHunter.
+- Not compatible: Other mods that directly overwrite container key tables, such as KeyHunter.
 
 ## FAQ
 

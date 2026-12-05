@@ -210,16 +210,44 @@ public static class ConfigLoader
         }
     }
 
-    private static void MergeJsonObject(JsonObject target, JsonObject overlay)
+    private static void MergeJsonObject(JsonObject target, JsonObject overlay, bool caseInsensitiveKeys = false)
     {
+        HashSet<string>? baseKeys = caseInsensitiveKeys && target.Count > 0
+            ? target.Select(static kv => kv.Key).ToHashSet(StringComparer.Ordinal)
+            : null;
+
         foreach (KeyValuePair<string, JsonNode?> kvp in overlay)
         {
             if (kvp.Value is JsonObject overlayChild && target[kvp.Key] is JsonObject targetChild)
             {
-                MergeJsonObject(targetChild, overlayChild);
+                bool childCaseInsensitive = kvp.Key is "mapMultipliers" or "containerMultipliers" or "keyMultipliers" or "customContainerTargets";
+                MergeJsonObject(targetChild, overlayChild, childCaseInsensitive);
             }
             else
             {
+                if (baseKeys != null)
+                {
+                    string trimmedOverlayKey = kvp.Key.Trim();
+                    List<string>? matches = null;
+                    foreach (string bk in baseKeys)
+                    {
+                        if (string.Equals(bk.Trim(), trimmedOverlayKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matches ??= [];
+                            matches.Add(bk);
+                        }
+                    }
+
+                    if (matches != null)
+                    {
+                        foreach (string match in matches)
+                        {
+                            target.Remove(match);
+                            baseKeys.Remove(match);
+                        }
+                    }
+                }
+
                 target[kvp.Key] = kvp.Value?.DeepClone();
             }
         }
@@ -258,6 +286,8 @@ public static class ConfigLoader
             fieldName: "maxCombinedKeyMultiplier",
             logger: logger);
 
+        var (excludedKeys, keyMultipliers) = ResolvePerKeyOverrides(raw.ExcludedKeys, raw.KeyMultipliers, logger);
+
         return new ResolvedSettings(
             Enabled: raw.Enabled,
             Preset: preset,
@@ -275,7 +305,9 @@ public static class ConfigLoader
             TierRatios: ResolveTierRatios(custom?.TierRatios, baseDef.TierRatios, logger),
             MapMultipliers: ResolveMapMultipliers(raw.MapMultipliers, logger),
             ContainerMultipliers: ResolveContainerMultipliers(raw.ContainerMultipliers, logger),
-            CustomContainerTargets: ResolveCustomContainerTargets(preset, custom?.CustomContainerTargets, logger));
+            CustomContainerTargets: ResolveCustomContainerTargets(preset, custom?.CustomContainerTargets, logger),
+            ExcludedKeys: excludedKeys,
+            KeyMultipliers: keyMultipliers);
     }
 
     private static ContainerDistributionSettings ResolveContainerDistribution(
@@ -495,6 +527,126 @@ public static class ConfigLoader
         }
 
         return customTargets.ToFrozenDictionary();
+    }
+
+    private static (FrozenSet<MongoId> ExcludedKeys, FrozenDictionary<MongoId, double> KeyMultipliers) ResolvePerKeyOverrides(
+        List<string?>? rawExcludedKeys,
+        Dictionary<string, double?>? rawKeyMultipliers,
+        ISptLogger<ConfigProvider>? logger)
+    {
+        var explicitExcluded = new HashSet<MongoId>();
+        if (rawExcludedKeys is { Count: > 0 })
+        {
+            bool warnedNullOrEmpty = false;
+            var warnedMalformed = new HashSet<string>(StringComparer.Ordinal);
+            var warnedDuplicates = new HashSet<MongoId>();
+
+            foreach (string? rawEntry in rawExcludedKeys)
+            {
+                if (string.IsNullOrWhiteSpace(rawEntry))
+                {
+                    if (!warnedNullOrEmpty)
+                    {
+                        warnedNullOrEmpty = true;
+                        logger?.Warning("[KeysInLoot] Ignoring null or empty entry in excludedKeys in config.jsonc.");
+                    }
+
+                    continue;
+                }
+
+                if (!TemplateTraversal.TryParseMongoId(rawEntry, out MongoId id))
+                {
+                    if (warnedMalformed.Add(rawEntry))
+                    {
+                        logger?.Warning(
+                            $"[KeysInLoot] Ignoring malformed MongoId '{rawEntry}' in excludedKeys (expected a 24-character hex template ID).");
+                    }
+
+                    continue;
+                }
+
+                if (!explicitExcluded.Add(id) && warnedDuplicates.Add(id))
+                {
+                    logger?.Warning(
+                        $"[KeysInLoot] Duplicate MongoId '{id}' in excludedKeys in config.jsonc; keeping single exclusion.");
+                }
+            }
+        }
+
+        var foldedZeroExcluded = new HashSet<MongoId>();
+        var resolvedMultipliers = new Dictionary<MongoId, double>();
+        if (rawKeyMultipliers is { Count: > 0 })
+        {
+            var seenIds = new HashSet<MongoId>();
+            var warnedMalformed = new HashSet<string>(StringComparer.Ordinal);
+            var warnedDuplicates = new HashSet<MongoId>();
+            var warnedOverlaps = new HashSet<MongoId>();
+
+            foreach (var (rawKey, rawVal) in rawKeyMultipliers)
+            {
+                if (!TemplateTraversal.TryParseMongoId(rawKey, out MongoId id))
+                {
+                    if (warnedMalformed.Add(rawKey ?? string.Empty))
+                    {
+                        logger?.Warning(
+                            $"[KeysInLoot] Ignoring malformed MongoId '{rawKey}' in keyMultipliers (expected a 24-character hex template ID).");
+                    }
+
+                    continue;
+                }
+
+                if (!seenIds.Add(id) && warnedDuplicates.Add(id))
+                {
+                    logger?.Warning(
+                        $"[KeysInLoot] Duplicate MongoId '{id}' in keyMultipliers in config.jsonc; using latest value.");
+                }
+
+                if (!rawVal.HasValue)
+                {
+                    resolvedMultipliers.Remove(id);
+                    foldedZeroExcluded.Remove(id);
+                    continue;
+                }
+
+                double sanitized = SanitizeRange(
+                    rawVal.Value,
+                    fallback: BalanceConstants.NeutralMultiplier,
+                    min: 0.0,
+                    max: BalanceConstants.MaxPerKeyMultiplier,
+                    fieldName: $"keyMultipliers.{rawKey}",
+                    logger: logger);
+
+                if (explicitExcluded.Contains(id))
+                {
+                    resolvedMultipliers.Remove(id);
+                    if (sanitized > 0.0 && warnedOverlaps.Add(id))
+                    {
+                        logger?.Warning(
+                            $"[KeysInLoot] Key '{id}' appears in both excludedKeys and keyMultipliers ({FormatConfigNumber(sanitized)}x); excludedKeys wins and the multiplier is ignored.");
+                    }
+
+                    continue;
+                }
+
+                if (sanitized <= 0.0)
+                {
+                    resolvedMultipliers.Remove(id);
+                    foldedZeroExcluded.Add(id);
+                }
+                else
+                {
+                    foldedZeroExcluded.Remove(id);
+                    resolvedMultipliers[id] = sanitized;
+                }
+            }
+        }
+
+        if (foldedZeroExcluded.Count > 0)
+        {
+            explicitExcluded.UnionWith(foldedZeroExcluded);
+        }
+
+        return (explicitExcluded.ToFrozenSet(), resolvedMultipliers.ToFrozenDictionary());
     }
 
     public static string ReadEmbeddedDefaultConfig() =>

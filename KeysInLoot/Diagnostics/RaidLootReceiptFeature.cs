@@ -443,9 +443,14 @@ public sealed class RaidLootReceiptFeature(
         string capGuard = settings.ProtectCappedWorldKeySpawns
             ? $"ON ({cappedCount.ToString(CultureInfo.InvariantCulture)} global)"
             : "OFF";
+        string overridesSegment = (settings.ExcludedKeys.Count > 0 || settings.KeyMultipliers.Count > 0)
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $" | overrides={settings.ExcludedKeys.Count} excl, {settings.KeyMultipliers.Count} mult")
+            : string.Empty;
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"  Config   : preset={settings.Preset} | spawnMult={settings.SpawnWeightMultiplier:F2}x | mapMult={mapMult:F2}x | maxStack={settings.MaxCombinedKeyMultiplier:F1}x | cap1Guard={capGuard}");
+            $"  Config   : preset={settings.Preset} | spawnMult={settings.SpawnWeightMultiplier:F2}x | mapMult={mapMult:F2}x | maxStack={settings.MaxCombinedKeyMultiplier:F1}x | cap1Guard={capGuard}{overridesSegment}");
     }
 
     private string BuildSptLootLine(string locationId, string resolvedMapId, SnapshotDiagnosticTrace? trace)
@@ -605,7 +610,7 @@ public sealed class RaidLootReceiptFeature(
             int homeCount = 0;
             foreach (KeyDescriptor k in catalogKeys)
             {
-                if (!k.IsMapEntryKey && k.HomeMaps.Contains(resolvedMapId))
+                if (!settings.IsKeyExcluded(k.Id) && !k.IsMapEntryKey && k.HomeMaps.Contains(resolvedMapId))
                 {
                     homeCount++;
                 }
@@ -631,6 +636,11 @@ public sealed class RaidLootReceiptFeature(
 
         foreach (KeyDescriptor k in catalogKeys)
         {
+            if (settings.IsKeyExcluded(k.Id))
+            {
+                continue;
+            }
+
             if (_questBoostEvaluator.Evaluate(k, jacketTarget, snapshot, settings) > BalanceConstants.NeutralMultiplier)
             {
                 activeQuestKeyIds.Add(k.Id);
@@ -877,24 +887,35 @@ public sealed class RaidLootReceiptFeature(
             string tags = string.Empty;
             if (t.Descriptor != null)
             {
-                if (_homeMapEvaluator.Evaluate(t.Descriptor, homeTarget, snapWithMap, settings) > BalanceConstants.NeutralMultiplier)
+                if (!settings.IsKeyExcluded(t.TemplateId))
                 {
-                    tags += ", Home";
+                    if (_homeMapEvaluator.Evaluate(t.Descriptor, homeTarget, snapWithMap, settings) > BalanceConstants.NeutralMultiplier)
+                    {
+                        tags += ", Home";
+                    }
+
+                    if (activeQuestKeyIds.Contains(t.TemplateId))
+                    {
+                        tags += string.Create(CultureInfo.InvariantCulture, $", QUEST-{settings.SmartRules.QuestKeyBoostMultiplier:F1}x");
+                    }
+
+                    if (_ownedDampeningEvaluator.Evaluate(t.Descriptor, homeTarget, snapWithMap, settings) < BalanceConstants.NeutralMultiplier)
+                    {
+                        tags += string.Create(CultureInfo.InvariantCulture, $", Owned-{settings.SmartRules.OwnedKeyMultiplier:F2}x");
+                    }
+
+                    if (activeFloorKeyIds.Contains(t.TemplateId))
+                    {
+                        tags += ", Floor";
+                    }
                 }
 
-                if (activeQuestKeyIds.Contains(t.TemplateId))
+                double userMult = settings.GetUserKeyMultiplier(t.TemplateId);
+                if (userMult != BalanceConstants.NeutralMultiplier)
                 {
-                    tags += string.Create(CultureInfo.InvariantCulture, $", QUEST-{settings.SmartRules.QuestKeyBoostMultiplier:F1}x");
-                }
-
-                if (_ownedDampeningEvaluator.Evaluate(t.Descriptor, homeTarget, snapWithMap, settings) < BalanceConstants.NeutralMultiplier)
-                {
-                    tags += string.Create(CultureInfo.InvariantCulture, $", Owned-{settings.SmartRules.OwnedKeyMultiplier:F2}x");
-                }
-
-                if (activeFloorKeyIds.Contains(t.TemplateId))
-                {
-                    tags += ", Floor";
+                    tags += userMult is > 0.0 and < 0.01
+                        ? string.Create(CultureInfo.InvariantCulture, $", User-{userMult:0.0###}x")
+                        : string.Create(CultureInfo.InvariantCulture, $", User-{userMult:F2}x");
                 }
             }
 
@@ -1101,30 +1122,8 @@ public sealed class RaidLootReceiptFeature(
         return locationId;
     }
 
-    private int CountLiveSingleCopyWorldCaps()
-    {
-        var capped = new HashSet<MongoId>();
-        if (locationConfig?.LootMaxSpawnLimits != null)
-        {
-            foreach (var mapLimits in locationConfig.LootMaxSpawnLimits.Values)
-            {
-                if (mapLimits == null)
-                {
-                    continue;
-                }
-
-                foreach (var (tplId, limit) in mapLimits)
-                {
-                    if (limit == BalanceConstants.SingleCopyWorldSpawnCap)
-                    {
-                        capped.Add(tplId);
-                    }
-                }
-            }
-        }
-
-        return capped.Count;
-    }
+    private int CountLiveSingleCopyWorldCaps() =>
+        ContainerLootFeature.CollectLiveSingleCopyWorldCappedKeys(locationConfig).Count;
 
     private int CountMapLimitHits(
         string locationId,

@@ -115,7 +115,7 @@
   "maxLooseKeyProbability": null,
 
   // ==========================================================================
-  // 4. PER-MAP & PER-CONTAINER MULTIPLIERS (OPTIONAL FINE-TUNING)
+  // 4. PER-MAP, PER-CONTAINER & PER-KEY OVERRIDES (OPTIONAL FINE-TUNING)
   // ==========================================================================
   // Case-insensitive map multipliers merged over built-in defaults.
   // Customs gets 1.20x (keeps Dorms Jackets slightly above vanilla at 17.5/100 on Balanced)
@@ -141,6 +141,27 @@
   //   Drawers:  "drawer", "drawers", "filingCabinet", "filingCabinetDrawer"
   //   Safes:    "safe", "safes"
   "containerMultipliers": {},
+
+  // Optional list of 24-hex key/keycard IDs to exclude from random container drops and
+  // random world spawns (works on every preset; 100% guaranteed spawns stay intact).
+  // Find vanilla IDs in data/key_catalog.jsonc (Ctrl+F by name, copy "id", not "questIds"),
+  // or check db.sp-tarkov.com / the mod's own files for third-party modded keys
+  // (for example, "5914578086f774123569ffa4" = Dorm room 108 key).
+  "excludedKeys": [],
+
+  // Optional per-key multipliers by 24-hex key ID (0.0 - 1000.0):
+  //   0.0 = exclude | below 1.0 (e.g. 0.25) = rarer | above 1.0 = boost
+  //   Set an ID to null in config.user.jsonc to clear an entry from config.jsonc.
+  // Example: { "5780cf7f2459777de4559322": 25.0 } boosts Dorm room 314 marked key by 25x.
+  // Scaling guide (rarer keys need HIGHER multipliers than Common keys in containers):
+  //   - Common / Rare keys (or loose world spawns): 2.0 - 10.0 is plenty (100+ floods Jackets).
+  //   - Apex keys (Marked keys & Colored keycards): start 20x rarer, so use 25.0 - 100.0 for containers.
+  //   Full scaling table: https://github.com/TerribleTurtle/KeysInLoot#exclude-or-boost-specific-keys
+  // Applies on top of maxCombinedKeyMultiplier across containers and random world spawns
+  // without lowering other keys' odds or inflating rare keys.
+  // Note: Boosts cannot add keys to containers where your preset does not allow them (such as
+  // Common keys in Safes or Colored Keycards outside Safes on Hardcore/Balanced) or override 1-per-raid caps.
+  "keyMultipliers": {},
 
   // ==========================================================================
   // 5. CUSTOM PRESET SETTINGS (USED ONLY WHEN "preset": "Custom")

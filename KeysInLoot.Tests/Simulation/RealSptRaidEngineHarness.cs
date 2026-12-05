@@ -431,7 +431,7 @@ public sealed class RealSptRaidEngineHarness
         var earlyPlugin = new KeysInLootEarlyPlugin(
             configProvider, keyCatalog, [economyFeature, gridFeature], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
         var latePlugin = new KeysInLootLatePlugin(
-            configProvider, keyCatalog, locationTable, [gridFeature, economyFeature], [containerLootFeature, looseLootFeature],
+            configProvider, keyCatalog, locationTable, locCfg, [gridFeature, economyFeature], [containerLootFeature, looseLootFeature],
             TestLoggerProxy.Create<KeysInLootLatePlugin>());
         var diagnosticPlugin = new KeysInLootDiagnosticPlugin(
             configProvider, receiptFeature, TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());

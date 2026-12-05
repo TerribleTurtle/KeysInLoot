@@ -165,7 +165,17 @@ public sealed record ResolvedSettings(
     TierRatiosSettings TierRatios,
     FrozenDictionary<string, double> MapMultipliers,
     FrozenDictionary<ContainerFamily, double> ContainerMultipliers,
-    FrozenDictionary<MongoId, double> CustomContainerTargets);
+    FrozenDictionary<MongoId, double> CustomContainerTargets,
+    FrozenSet<MongoId> ExcludedKeys,
+    FrozenDictionary<MongoId, double> KeyMultipliers)
+{
+    public bool IsKeyExcluded(MongoId keyId) => ExcludedKeys.Contains(keyId);
+
+    public double GetUserKeyMultiplier(MongoId keyId) =>
+        ExcludedKeys.Contains(keyId)
+            ? 0.0
+            : KeyMultipliers.GetValueOrDefault(keyId, BalanceConstants.NeutralMultiplier);
+}
 
 // =============================================================================
 // JSONC DESERIALIZATION MODELS (configVersion: 4)
@@ -250,6 +260,12 @@ public sealed class KeysInLootConfig : KeyLootOverrideOptions
 
     [JsonPropertyName("containerMultipliers")]
     public Dictionary<string, double>? ContainerMultipliers { get; set; }
+
+    [JsonPropertyName("excludedKeys")]
+    public List<string?>? ExcludedKeys { get; set; }
+
+    [JsonPropertyName("keyMultipliers")]
+    public Dictionary<string, double?>? KeyMultipliers { get; set; }
 
     [JsonPropertyName("custom")]
     public CustomPresetConfig? Custom { get; set; }

@@ -331,10 +331,13 @@ public sealed class ContainerLootFeature : ILocationFeature
         };
     }
 
-    internal HashSet<MongoId> BuildLiveSingleCopyWorldCappedKeys()
+    internal HashSet<MongoId> BuildLiveSingleCopyWorldCappedKeys() =>
+        CollectLiveSingleCopyWorldCappedKeys(_locationConfig);
+
+    internal static HashSet<MongoId> CollectLiveSingleCopyWorldCappedKeys(LocationConfig? locationConfig)
     {
         var capped = new HashSet<MongoId>();
-        var limitsRoot = _locationConfig.LootMaxSpawnLimits;
+        var limitsRoot = locationConfig?.LootMaxSpawnLimits;
         if (limitsRoot == null)
         {
             return capped;
@@ -575,9 +578,24 @@ public sealed class ContainerLootFeature : ILocationFeature
 
         for (int i = 0; i < keyCount; i++)
         {
-            double wi = ClampPoolWeight(alpha * weightResult.FinalWeights[i]);
+            double wf = weightResult.FinalWeights[i];
+            double wi = wf > 0.0 ? ClampPoolWeight(alpha * wf) : 0.0;
             finalKeyWeights[i] = wi;
             totalModKeyWeight += EmittedWeight(wi);
+        }
+
+        double maxTotalKeyWeight = ClampPoolWeight(
+            wNonKey * (BalanceConstants.MaxContainerPerSlotKeyShare / (BalanceConstants.NeutralMultiplier - BalanceConstants.MaxContainerPerSlotKeyShare)));
+        if (totalModKeyWeight > maxTotalKeyWeight && maxTotalKeyWeight > 0.0)
+        {
+            double scale = maxTotalKeyWeight / totalModKeyWeight;
+            totalModKeyWeight = 0.0;
+            for (int i = 0; i < keyCount; i++)
+            {
+                double scaled = finalKeyWeights[i] > 0.0 ? ClampPoolWeight(finalKeyWeights[i] * scale) : 0.0;
+                finalKeyWeights[i] = scaled;
+                totalModKeyWeight += EmittedWeight(scaled);
+            }
         }
 
         return (finalKeyWeights, totalModKeyWeight, weightResult.ClampHits);
@@ -603,7 +621,8 @@ public sealed class ContainerLootFeature : ILocationFeature
 
         foreach (var (_, (desc, nativeWeight)) in nativeCatalogWeights)
         {
-            if (WeightPipeline.IsGloballyCappedWorldKey(desc, settings, dynamicCappedWorldKeys))
+            if (WeightPipeline.IsGloballyCappedWorldKey(desc, settings, dynamicCappedWorldKeys)
+                || settings.IsKeyExcluded(desc.Id))
             {
                 continue;
             }
@@ -616,13 +635,18 @@ public sealed class ContainerLootFeature : ILocationFeature
                 continue;
             }
 
+            double userMult = settings.GetUserKeyMultiplier(desc.Id);
+            double effectiveShare = userMult < BalanceConstants.NeutralMultiplier
+                ? vanillaShare * userMult
+                : vanillaShare;
+
             bool allOwn = !players.IsDefaultOrEmpty
                           && players.All(p => p.EligibleOwnedKeyIds.Contains(desc.Id));
             receiptCtx?.RecordNativeQuestFloor(new NativeQuestFloorDiagnostic(
                 family,
                 desc.Name,
                 desc.Id,
-                vanillaShare * BalanceConstants.PerHundredContainersDivisor,
+                effectiveShare * BalanceConstants.PerHundredContainersDivisor,
                 IsActive: !allOwn));
 
             if (allOwn || !indexById.TryGetValue(desc.Id, out int idx))
@@ -630,7 +654,7 @@ public sealed class ContainerLootFeature : ILocationFeature
                 continue;
             }
 
-            qualifying[qCount++] = (idx, vanillaShare);
+            qualifying[qCount++] = (idx, effectiveShare);
         }
 
         if (qCount == 1)
@@ -730,7 +754,7 @@ public sealed class ContainerLootFeature : ILocationFeature
         weight > BalanceConstants.MinEmittedPoolWeightEpsilon ? weight : 0.0;
 
     private static double ClampPoolWeight(double weight) =>
-        Math.Clamp(weight, 0.0, BalanceConstants.MaxEmittedPoolWeight);
+        double.IsNaN(weight) ? 0.0 : Math.Clamp(weight, 0.0, BalanceConstants.MaxEmittedPoolWeight);
 
     private IReadOnlySet<MongoId> GetInactiveSeasonalItems()
     {

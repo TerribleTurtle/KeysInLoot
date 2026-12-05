@@ -250,6 +250,7 @@ public sealed class ContainerGridAndLifecycleTests
             disabledConfig,
             disabledCatalog,
             disabledEnv.LocationTable,
+            disabledEnv.LocationConfig,
             [disabledGrid, disabledEcon],
             [disabledLocationSpy],
             TestLoggerProxy.Create<KeysInLootLatePlugin>());
@@ -353,6 +354,7 @@ public sealed class ContainerGridAndLifecycleTests
             enabledConfig,
             catalog,
             env.LocationTable,
+            env.LocationConfig,
             [throwingPostLoad, grid, econ],
             [throwingLocation, recordingLocation, containerLoot],
             lateLogger);
@@ -489,6 +491,7 @@ public sealed class ContainerGridAndLifecycleTests
             configProvider,
             keyCatalog,
             env.LocationTable,
+            env.LocationConfig,
             [grid, econ],
             [],
             lateLogger);
@@ -532,6 +535,192 @@ public sealed class ContainerGridAndLifecycleTests
         Assert.Contains(lateRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("entry 'factory'", StringComparison.Ordinal));
         Assert.DoesNotContain(lateRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("entry 'customs'", StringComparison.Ordinal));
         Assert.DoesNotContain(lateRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("entry 'custom_late_map'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task LatePlugin_PostLoad_PerKeyOverrides_ShouldLogResolvedNames_AndWarnOnUnknownQuestIdZeroTierCap1QuestExclusionAndLooseBoostOff()
+    {
+        // Verify single public [Injectable] constructor requiring LocationConfig without default values
+        System.Reflection.ConstructorInfo lateCtor = Assert.Single(typeof(KeysInLootLatePlugin).GetConstructors());
+        Assert.Contains(lateCtor.GetParameters(), static p => p.ParameterType == typeof(SPTarkov.Server.Core.Models.Spt.Config.LocationConfig) && !p.HasDefaultValue);
+
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+
+        // 1. Clean configuration with Rare/Apex mechanical boosts (including explicit 1.0x) and non-quest exclusion:
+        //    logs resolved <Name> (<Id>) summary lines and emits ZERO warnings.
+        var cleanEnv = snapshot.CreateFreshEnvironment();
+        var probeCatalog = new KeyCatalog(
+            new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig()), AppContext.BaseDirectory),
+            cleanEnv.TemplateTable,
+            new ItemFilterService(cleanEnv.ItemConfig),
+            TestLoggerProxy.Create<KeyCatalog>());
+        probeCatalog.Hydrate();
+
+        KeyDescriptor nonQuestExcl = probeCatalog.Keys.First(static k => k.QuestIds.Count == 0 && k.Rarity == KeyRarity.Common);
+        KeyDescriptor explicitOneRare = probeCatalog.Keys.First(static k => k.QuestIds.Count == 0 && k.Rarity == KeyRarity.Rare && k.Kind == KeyKind.Key);
+        KeyDescriptor dorm314 = probeCatalog.ById[Dorm314MarkedKeyId];
+
+        var cleanConfig = new ConfigProvider(
+            ConfigLoader.Resolve(new KeysInLootConfig
+            {
+                Preset = "Balanced",
+                ExcludedKeys = [nonQuestExcl.Id.ToString()],
+                KeyMultipliers = new Dictionary<string, double?>
+                {
+                    [dorm314.Id.ToString()] = 5.0,
+                    [explicitOneRare.Id.ToString()] = 1.0
+                }
+            }),
+            AppContext.BaseDirectory);
+        var cleanCatalog = new KeyCatalog(cleanConfig, cleanEnv.TemplateTable, new ItemFilterService(cleanEnv.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
+        var (cleanLogger, cleanRecorder) = TestLoggerProxy.CreateRecording<KeysInLootLatePlugin>();
+        var cleanLate = new KeysInLootLatePlugin(
+            cleanConfig,
+            cleanCatalog,
+            cleanEnv.LocationTable,
+            cleanEnv.LocationConfig,
+            [],
+            [],
+            cleanLogger);
+
+        await cleanLate.OnLoadAsync(CancellationToken.None);
+
+        Assert.DoesNotContain(cleanRecorder.Entries, static e => e.Level is "Warning" or "Error");
+        Assert.Contains(
+            cleanRecorder.Entries,
+            e => e.Level == "Info"
+                 && e.Message.Contains(nonQuestExcl.Name, StringComparison.Ordinal)
+                 && e.Message.Contains(nonQuestExcl.Id.ToString(), StringComparison.Ordinal));
+        Assert.Contains(
+            cleanRecorder.Entries,
+            e => e.Level == "Info"
+                 && e.Message.Contains(dorm314.Name, StringComparison.Ordinal)
+                 && e.Message.Contains(explicitOneRare.Name, StringComparison.Ordinal));
+
+        // 2. Footgun warnings on Balanced (protectCappedWorldKeySpawns: true, enableLooseKeyBoost: false):
+        //    (a) copied questId + unloaded/1-RUB ID absent from KeyCatalog
+        //    (b) Apex Keycard (0.0 outside Safes on Balanced) + Common key (0.0 in Safes)
+        //    (c) boosted cap=1 world key (Relaxation / LootMaxSpawnLimits == 1)
+        //    (d) excluded quest key (Unknown key) + enableLooseKeyBoost: false
+        var warnEnv = snapshot.CreateFreshEnvironment();
+        var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+        MongoId copiedQuestId = probeCatalog.ById[dorm206Id].QuestIds.First();
+        var unloadedModKeyId = new MongoId("f99999999999999999999999");
+        KeyDescriptor apexCard = probeCatalog.Keys.First(static k => k.Kind == KeyKind.Keycard && k.Rarity == KeyRarity.Apex);
+        KeyDescriptor commonKey = probeCatalog.Keys.First(k => k.Kind == KeyKind.Key && k.Rarity == KeyRarity.Common && k.Id != unknownKeyId);
+        MongoId capOneWorldKeyId = warnEnv.LocationConfig.LootMaxSpawnLimits.Values
+            .SelectMany(static m => m)
+            .First(kv => kv.Value == BalanceConstants.SingleCopyWorldSpawnCap && probeCatalog.ById.ContainsKey(kv.Key))
+            .Key;
+        KeyDescriptor capOneDesc = probeCatalog.ById[capOneWorldKeyId];
+
+        var warnConfig = new ConfigProvider(
+            ConfigLoader.Resolve(new KeysInLootConfig
+            {
+                Preset = "Balanced",
+                ProtectCappedWorldKeySpawns = true,
+                EnableLooseKeyBoost = false,
+                ExcludedKeys =
+                [
+                    unknownKeyId.ToString(),
+                    copiedQuestId.ToString()
+                ],
+                KeyMultipliers = new Dictionary<string, double?>
+                {
+                    [unloadedModKeyId.ToString()] = 3.0,
+                    [apexCard.Id.ToString()] = 8.0,
+                    [commonKey.Id.ToString()] = 4.0,
+                    [capOneDesc.Id.ToString()] = 6.0
+                }
+            }),
+            AppContext.BaseDirectory);
+        var warnCatalog = new KeyCatalog(warnConfig, warnEnv.TemplateTable, new ItemFilterService(warnEnv.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
+        var (warnLogger, warnRecorder) = TestLoggerProxy.CreateRecording<KeysInLootLatePlugin>();
+        var warnLate = new KeysInLootLatePlugin(
+            warnConfig,
+            warnCatalog,
+            warnEnv.LocationTable,
+            warnEnv.LocationConfig,
+            [],
+            [],
+            warnLogger);
+
+        await warnLate.OnLoadAsync(CancellationToken.None);
+
+        // (a) Absent IDs warning mentions both IDs plus questIds, 1 RUB puzzle keys, and unloaded mods
+        Assert.Contains(
+            warnRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains(copiedQuestId.ToString(), StringComparison.Ordinal)
+                 && e.Message.Contains(unloadedModKeyId.ToString(), StringComparison.Ordinal)
+                 && e.Message.Contains("questIds", StringComparison.Ordinal)
+                 && e.Message.Contains("1 RUB", StringComparison.Ordinal));
+
+        // (b) Zero-tier warnings: Apex Keycard outside Safes + Common key in Safes
+        Assert.Contains(
+            warnRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains(apexCard.Name, StringComparison.Ordinal)
+                 && e.Message.Contains("Safe", StringComparison.Ordinal));
+        Assert.Contains(
+            warnRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains(commonKey.Name, StringComparison.Ordinal)
+                 && e.Message.Contains("Safe", StringComparison.Ordinal));
+
+        // (c) Boosted cap=1 world key warning
+        Assert.Contains(
+            warnRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains(capOneDesc.Name, StringComparison.Ordinal)
+                 && e.Message.Contains("protectCappedWorldKeySpawns", StringComparison.Ordinal));
+
+        // (d) Excluded quest key + enableLooseKeyBoost: false warnings
+        Assert.Contains(
+            warnRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains(probeCatalog.ById[unknownKeyId].Name, StringComparison.Ordinal)
+                 && e.Message.Contains("quest", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(
+            warnRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains("enableLooseKeyBoost", StringComparison.Ordinal));
+
+        // 3. Custom 0.0 across ALL containers (both non-Safe and Safe tier ratios == 0.0) warns accordingly
+        var allZeroEnv = snapshot.CreateFreshEnvironment();
+        var allZeroConfig = new ConfigProvider(
+            ConfigLoader.Resolve(new KeysInLootConfig
+            {
+                Preset = "Custom",
+                Custom = new CustomPresetConfig
+                {
+                    TierRatios = new TierRatiosDto
+                    {
+                        Key = new RarityWeightsDto { Apex = 0.0 },
+                        SafeKey = new RarityWeightsDto { Apex = 0.0 }
+                    }
+                },
+                KeyMultipliers = new Dictionary<string, double?> { [dorm314.Id.ToString()] = 10.0 }
+            }),
+            AppContext.BaseDirectory);
+        var allZeroCatalog = new KeyCatalog(allZeroConfig, allZeroEnv.TemplateTable, new ItemFilterService(allZeroEnv.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
+        var (allZeroLogger, allZeroRecorder) = TestLoggerProxy.CreateRecording<KeysInLootLatePlugin>();
+        var allZeroLate = new KeysInLootLatePlugin(
+            allZeroConfig,
+            allZeroCatalog,
+            allZeroEnv.LocationTable,
+            allZeroEnv.LocationConfig,
+            [],
+            [],
+            allZeroLogger);
+
+        await allZeroLate.OnLoadAsync(CancellationToken.None);
+        Assert.Contains(
+            allZeroRecorder.Entries,
+            e => e.Level == "Warning"
+                 && e.Message.Contains(dorm314.Name, StringComparison.Ordinal)
+                 && e.Message.Contains("all containers", StringComparison.OrdinalIgnoreCase));
     }
 
     private sealed class ThrowingStartupFeature(int order) : IStartupFeature

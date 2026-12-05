@@ -187,6 +187,38 @@
         "minimum": 0.0
       }
     },
+    "excludedKeys": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "default": [],
+      "uniqueItems": true,
+      "description": "Optional list of 24-character hex EFT key/keycard template MongoIds to remove from random container calibration and non-guaranteed world spawns across all presets (100% guaranteed/forced spawns stay intact).",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-fA-F]{24}$"
+      }
+    },
+    "keyMultipliers": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "default": {},
+      "description": "Optional per-key odds multipliers keyed by 24-character hex EFT key/keycard template MongoId (0.0-1000.0; 0.0 excludes like excludedKeys, 1.0 = unchanged, null in config.user.jsonc clears a base entry). Applied after preset and smart-rule caps across containers and non-guaranteed world spawns.",
+      "propertyNames": {
+        "pattern": "^[0-9a-fA-F]{24}$"
+      },
+      "additionalProperties": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "minimum": 0.0,
+        "maximum": 1000.0
+      }
+    },
     "custom": {
       "$ref": "#/$defs/customPresetSettings",
       "description": "Full manual override block used only when preset is 'Custom'. Keep top-level Section 3 smart rules set to null so they do not override matching fields here."

@@ -224,6 +224,18 @@ public static class BalanceConstants
     /// <summary>Minimum allowed value (<c>1.0</c>) when sanitizing <c>maxCombinedKeyMultiplier</c>.</summary>
     public const double MinMaxCombinedKeyMultiplier = 1.0;
 
+    /// <summary>
+    /// Maximum allowed value (<c>1000.0</c>) for individual entries in <c>keyMultipliers</c>,
+    /// preventing <c>Infinity</c>/<c>NaN</c> float overflow while supporting aggressive per-key boosts.
+    /// </summary>
+    public const double MaxPerKeyMultiplier = 1000.0;
+
+    /// <summary>
+    /// Maximum number of resolved <c>&lt;Name&gt; (&lt;Id&gt;)</c> entries echoed inline per <c>PostLoad</c>
+    /// summary/diagnostic log line before summarizing remaining entries as <c>(+N more)</c>.
+    /// </summary>
+    public const int MaxStartupOverridePreviewEntries = 10;
+
     /// <summary>Divisor (<c>100.0</c>) converting <c>targetKeysPer100Containers</c> into expected keys per container.</summary>
     public const double PerHundredContainersDivisor = 100.0;
 

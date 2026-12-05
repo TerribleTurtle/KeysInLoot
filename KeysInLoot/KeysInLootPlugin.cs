@@ -1,8 +1,12 @@
+using System.Collections.Frozen;
+using System.Globalization;
 using KeysInLoot.Core;
 using KeysInLoot.Features;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
+using SPTarkov.Server.Core.Models.Common;
+using SPTarkov.Server.Core.Models.Spt.Config;
 using SPTarkov.Server.Core.Models.Spt.Mod;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 
@@ -82,6 +86,7 @@ public sealed class KeysInLootLatePlugin(
     IConfigProvider configProvider,
     IKeyCatalog keyCatalog,
     LocationTable locationTable,
+    LocationConfig locationConfig,
     IEnumerable<IPostLoadFeature> postLoadFeatures,
     IEnumerable<ILocationFeature> locationFeatures,
     ISptLogger<KeysInLootLatePlugin> logger) : IOnLoad
@@ -162,6 +167,15 @@ public sealed class KeysInLootLatePlugin(
                 }
             }
 
+            try
+            {
+                LogPerKeyOverrideDiagnostics(settings, keyCatalog, locationConfig, logger);
+            }
+            catch (Exception ex)
+            {
+                logger.Error($"[KeysInLoot] Error validating per-key override diagnostics at PostLoad: {ex}");
+            }
+
             logger.Success(
                 $"[KeysInLoot] Ready v{BalanceConstants.ModVersion} (preset: {settings.Preset}, catalog: {keyCatalog.Keys.Count} keys/keycards across {mapCount} locations).");
         }
@@ -171,5 +185,175 @@ public sealed class KeysInLootLatePlugin(
         }
 
         return Task.CompletedTask;
+    }
+
+    private static void LogPerKeyOverrideDiagnostics(
+        ResolvedSettings settings,
+        IKeyCatalog keyCatalog,
+        LocationConfig? locationConfig,
+        ISptLogger<KeysInLootLatePlugin> logger)
+    {
+        if (settings.ExcludedKeys.Count == 0 && settings.KeyMultipliers.Count == 0)
+        {
+            return;
+        }
+
+        FrozenDictionary<MongoId, KeyDescriptor> catalogById = keyCatalog.ById;
+        IReadOnlyList<KeyDescriptor> catalogKeys = keyCatalog.Keys;
+
+        MongoId[] sortedExcluded = settings.ExcludedKeys
+            .OrderBy(static id => id.ToString(), StringComparer.Ordinal)
+            .ToArray();
+        KeyValuePair<MongoId, double>[] sortedMultipliers = settings.KeyMultipliers
+            .OrderBy(static kv => kv.Key.ToString(), StringComparer.Ordinal)
+            .ToArray();
+
+        if (sortedExcluded.Length > 0)
+        {
+            var exclLabels = new List<string>(sortedExcluded.Length);
+            foreach (MongoId id in sortedExcluded)
+            {
+                exclLabels.Add(catalogById.TryGetValue(id, out KeyDescriptor? kd)
+                    ? $"{kd.Name} ({id})"
+                    : $"unresolved ({id})");
+            }
+
+            logger.Info(
+                $"[KeysInLoot] Active excludedKeys ({sortedExcluded.Length.ToString(CultureInfo.InvariantCulture)}): {FormatBoundedList(exclLabels)}.");
+        }
+
+        if (sortedMultipliers.Length > 0)
+        {
+            var multLabels = new List<string>(sortedMultipliers.Length);
+            foreach (var (id, mult) in sortedMultipliers)
+            {
+                multLabels.Add(catalogById.TryGetValue(id, out KeyDescriptor? kd)
+                    ? string.Create(CultureInfo.InvariantCulture, $"{kd.Name} ({id}) = {mult:0.0###}x")
+                    : string.Create(CultureInfo.InvariantCulture, $"unresolved ({id}) = {mult:0.0###}x"));
+            }
+
+            logger.Info(
+                $"[KeysInLoot] Active keyMultipliers ({sortedMultipliers.Length.ToString(CultureInfo.InvariantCulture)}): {FormatBoundedList(multLabels)}.");
+        }
+
+        var absentLabels = new List<string>();
+        foreach (MongoId id in sortedExcluded
+                     .Concat(sortedMultipliers.Select(static kv => kv.Key))
+                     .OrderBy(static id => id.ToString(), StringComparer.Ordinal))
+        {
+            if (catalogById.ContainsKey(id))
+            {
+                continue;
+            }
+
+            KeyDescriptor? questOwner = catalogKeys.FirstOrDefault(k => k.QuestIds.Contains(id));
+            absentLabels.Add(questOwner != null
+                ? $"'{id}' (matches questIds on '{questOwner.Name}' -> use key id '{questOwner.Id}')"
+                : $"'{id}'");
+        }
+
+        if (absentLabels.Count > 0)
+        {
+            logger.Warning(
+                $"[KeysInLoot] Per-key override ID(s) absent from hydrated KeyCatalog ({absentLabels.Count.ToString(CultureInfo.InvariantCulture)}): {FormatBoundedList(absentLabels)}. Check that you copied each key's 24-hex template 'id' rather than 'questIds' or a non-key item; QuestItems, <= 1 RUB puzzle keys, and unloaded key mods are outside KeyCatalog.");
+        }
+
+        var zeroAllContainers = new List<string>();
+        var zeroOutsideSafes = new List<string>();
+        var zeroInSafes = new List<string>();
+        var boostedCapOne = new List<string>();
+        HashSet<MongoId>? liveCapped = settings.ProtectCappedWorldKeySpawns
+            ? ContainerLootFeature.CollectLiveSingleCopyWorldCappedKeys(locationConfig)
+            : null;
+
+        foreach (var (id, mult) in sortedMultipliers)
+        {
+            if (mult <= BalanceConstants.NeutralMultiplier || !catalogById.TryGetValue(id, out KeyDescriptor? kd))
+            {
+                continue;
+            }
+
+            string label = string.Create(CultureInfo.InvariantCulture, $"{kd.Name} ({id}) = {mult:0.0###}x");
+            double nonSafe = WeightPipeline.ResolveContainerTierRatio(kd, isSafeContainer: false, settings.TierRatios);
+            double safe = WeightPipeline.ResolveContainerTierRatio(kd, isSafeContainer: true, settings.TierRatios);
+
+            if (nonSafe <= 0.0 && safe <= 0.0)
+            {
+                zeroAllContainers.Add(label);
+            }
+            else if (nonSafe <= 0.0)
+            {
+                zeroOutsideSafes.Add(label);
+            }
+            else if (safe <= 0.0)
+            {
+                zeroInSafes.Add(label);
+            }
+
+            if (liveCapped != null && liveCapped.Contains(id))
+            {
+                boostedCapOne.Add(label);
+            }
+        }
+
+        if (zeroAllContainers.Count > 0)
+        {
+            logger.Warning(
+                $"[KeysInLoot] Boosted keyMultipliers entry/entries have 0.0 tier ratio across all containers on preset '{settings.Preset}' (only loose world spawns can benefit): {FormatBoundedList(zeroAllContainers)}.");
+        }
+
+        if (zeroOutsideSafes.Count > 0)
+        {
+            logger.Warning(
+                $"[KeysInLoot] Boosted keyMultipliers entry/entries have 0.0 container tier ratio outside Safes on preset '{settings.Preset}' (applies to Safes and loose world spawns only unless using 'Casual', 'Maniac', or custom.tierRatios): {FormatBoundedList(zeroOutsideSafes)}.");
+        }
+
+        if (zeroInSafes.Count > 0)
+        {
+            logger.Warning(
+                $"[KeysInLoot] Boosted keyMultipliers entry/entries have 0.0 Safe tier ratio on preset '{settings.Preset}' (applies to non-Safe containers and loose world spawns only): {FormatBoundedList(zeroInSafes)}.");
+        }
+
+        if (boostedCapOne.Count > 0)
+        {
+            logger.Warning(
+                $"[KeysInLoot] Boosted single-copy (LootMaxSpawnLimits == 1) world key(s) while protectCappedWorldKeySpawns is true (container injection stays blocked, and 100% guaranteed world spawns are already at 1.0): {FormatBoundedList(boostedCapOne)}.");
+        }
+
+        var excludedQuestKeys = new List<string>();
+        foreach (MongoId id in sortedExcluded)
+        {
+            if (catalogById.TryGetValue(id, out KeyDescriptor? kd) && kd.QuestIds.Count > 0)
+            {
+                excludedQuestKeys.Add(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{kd.Name} ({id}) [{kd.QuestIds.Count} quest(s)]"));
+            }
+        }
+
+        if (excludedQuestKeys.Count > 0)
+        {
+            logger.Warning(
+                $"[KeysInLoot] Excluded key(s) are required by EFT quests (random container drops, focused native quest floors, and non-guaranteed world spawns are disabled for them): {FormatBoundedList(excludedQuestKeys)}.");
+        }
+
+        if (!settings.LooseLoot.EnableLooseKeyBoost)
+        {
+            logger.Warning(
+                "[KeysInLoot] Per-key overrides (excludedKeys / keyMultipliers) are configured while enableLooseKeyBoost is false; overrides will apply to containers only and leave loose world key spawns untouched.");
+        }
+    }
+
+    private static string FormatBoundedList(List<string> items)
+    {
+        if (items.Count <= BalanceConstants.MaxStartupOverridePreviewEntries)
+        {
+            return string.Join(", ", items);
+        }
+
+        int extra = items.Count - BalanceConstants.MaxStartupOverridePreviewEntries;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{string.Join(", ", items.Take(BalanceConstants.MaxStartupOverridePreviewEntries))}, (+{extra} more)");
     }
 }

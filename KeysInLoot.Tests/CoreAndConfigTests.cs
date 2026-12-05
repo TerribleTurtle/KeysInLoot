@@ -765,6 +765,46 @@ public sealed class CoreAndConfigTests
                 """{"configVersion":4,"enabled":true,"preset":"Custom","custom":{"traderPriceMultiplier":1.0}}""",
                 false
             ),
+            (
+                "AcceptPerKeyOverridesAndNullMultiplier",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","excludedKeys":["5780cf7f2459777de4559322","593962CA86F774068014D9AF"],"keyMultipliers":{"5780cfa52459777dfb276eb1":2.5,"5c94bbff86f7747ee735c08f":0.0,"5c1d0efb86f7744baf2e7b7b":1000.0,"5780cf942459777df90dcb72":null}}""",
+                true
+            ),
+            (
+                "AcceptNullPerKeyOverrideContainers",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","excludedKeys":null,"keyMultipliers":null}""",
+                true
+            ),
+            (
+                "RejectDuplicateExcludedKeys",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","excludedKeys":["5780cf7f2459777de4559322","5780cf7f2459777de4559322"]}""",
+                false
+            ),
+            (
+                "RejectMalformedExcludedKey",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","excludedKeys":["not-a-valid-mongoid"]}""",
+                false
+            ),
+            (
+                "RejectNullElementInExcludedKeys",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","excludedKeys":[null]}""",
+                false
+            ),
+            (
+                "RejectMalformedKeyMultiplierProperty",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","keyMultipliers":{"Dorm 314":2.0}}""",
+                false
+            ),
+            (
+                "RejectNegativeKeyMultiplier",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","keyMultipliers":{"5780cf7f2459777de4559322":-0.1}}""",
+                false
+            ),
+            (
+                "RejectAboveMaxKeyMultiplier",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","keyMultipliers":{"5780cf7f2459777de4559322":1000.1}}""",
+                false
+            ),
         ];
 
         AssertSchemaCases(schemaPath, cases);
@@ -1761,6 +1801,232 @@ public sealed class CoreAndConfigTests
             Assert.Contains(
                 brokenBaseRecorder.Entries,
                 static e => e.Level == "Warning" && e.Message.Contains("config.jsonc", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ConfigLoader_PerKeyOverrides_ShouldCanonicalizeClampWarnOnceAndSupportConfigUserNullClearing()
+    {
+        Assert.Equal(1000.0, BalanceConstants.MaxPerKeyMultiplier);
+
+        var dorm314 = new MongoId("5780cf7f2459777de4559322");
+        var dorm206 = new MongoId("5780cfa52459777dfb276eb1");
+        var unknownKey = new MongoId("593962ca86f774068014d9af");
+        var labsCard = new MongoId("5c94bbff86f7747ee735c08f");
+        var redCard = new MongoId("5c1d0efb86f7744baf2e7b7b");
+        var machineryKey = new MongoId("5937ee6486f77408994ba448");
+        var dorm114 = new MongoId("5780cf942459777df90dcb72");
+
+        // 1. Identical additive resolution across all 5 presets (Hardcore, Balanced, Casual, Maniac, Custom)
+        foreach (string preset in new[] { "Hardcore", "Balanced", "Casual", "Maniac", "Custom" })
+        {
+            var (cleanLogger, cleanRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings resolved = ConfigLoader.Resolve(
+                new KeysInLootConfig
+                {
+                    Preset = preset,
+                    ExcludedKeys = ["  5780CF7F2459777DE4559322  "],
+                    KeyMultipliers = new Dictionary<string, double?>
+                    {
+                        ["5780CFA52459777DFB276EB1"] = 3.5,
+                        [unknownKey.ToString()] = 0.0,
+                        [labsCard.ToString()] = 1.0,
+                        [redCard.ToString()] = null
+                    }
+                },
+                cleanLogger);
+
+            Assert.DoesNotContain(cleanRecorder.Entries, static e => e.Level is "Warning" or "Error");
+            Assert.True(resolved.IsKeyExcluded(dorm314));
+            Assert.True(resolved.IsKeyExcluded(unknownKey)); // 0.0 folded into ExcludedKeys
+            Assert.False(resolved.IsKeyExcluded(dorm206));
+            Assert.False(resolved.IsKeyExcluded(labsCard));
+            Assert.False(resolved.IsKeyExcluded(redCard));
+
+            // Disjoint invariant & explicit 1.0 retention
+            Assert.False(resolved.ExcludedKeys.Overlaps(resolved.KeyMultipliers.Keys));
+            Assert.All(resolved.KeyMultipliers.Values, static v => Assert.True(v > 0.0 && v <= BalanceConstants.MaxPerKeyMultiplier));
+            Assert.Equal(0.0, resolved.GetUserKeyMultiplier(dorm314));
+            Assert.Equal(0.0, resolved.GetUserKeyMultiplier(unknownKey));
+            Assert.Equal(3.5, resolved.GetUserKeyMultiplier(dorm206));
+            Assert.True(resolved.KeyMultipliers.ContainsKey(labsCard));
+            Assert.Equal(1.0, resolved.GetUserKeyMultiplier(labsCard));
+            Assert.False(resolved.KeyMultipliers.ContainsKey(redCard)); // null treated as unset
+            Assert.Equal(1.0, resolved.GetUserKeyMultiplier(redCard));
+        }
+
+        // 2. Clamping [0..1000], NaN/Infinity guards, null/empty/malformed skip, case-duplicate warn-once, and overlap warn-once
+        var (warnLogger, warnRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings noisy = ConfigLoader.Resolve(
+            new KeysInLootConfig
+            {
+                Preset = "Balanced",
+                ExcludedKeys =
+                [
+                    null,
+                    "",
+                    "   ",
+                    "not-a-hex-id",
+                    "not-a-hex-id",
+                    "5780cf7f2459777de4559322",
+                    "5780CF7F2459777DE4559322",
+                    "5780cf7f2459777de4559322",
+                    unknownKey.ToString()
+                ],
+                KeyMultipliers = new Dictionary<string, double?>
+                {
+                    ["bad-mult-key"] = 2.0,
+                    ["5780cf7f2459777de4559322"] = 5.0, // overlaps excludedKeys -> warn once, excludedKeys wins
+                    [unknownKey.ToString()] = 0.0,      // overlaps excludedKeys with 0.0 -> agrees on exclusion, no overlap conflict
+                    ["5780cfa52459777dfb276eb1"] = 2.0,
+                    ["5780CFA52459777DFB276EB1"] = 4.0, // case-duplicate in keyMultipliers -> warn once, latest wins
+                    [labsCard.ToString()] = 9999.0,     // clamped to 1000.0
+                    [redCard.ToString()] = -2.5,        // clamped to 0.0 -> folded into ExcludedKeys
+                    [machineryKey.ToString()] = double.PositiveInfinity, // non-finite -> fallback 1.0
+                    [dorm114.ToString()] = double.NaN                    // non-finite -> fallback 1.0
+                }
+            },
+            warnLogger);
+
+        Assert.False(noisy.ExcludedKeys.Overlaps(noisy.KeyMultipliers.Keys));
+        Assert.True(noisy.IsKeyExcluded(dorm314));
+        Assert.Equal(0.0, noisy.GetUserKeyMultiplier(dorm314));
+        Assert.True(noisy.IsKeyExcluded(unknownKey));
+        Assert.True(noisy.IsKeyExcluded(redCard));
+        Assert.Equal(4.0, noisy.GetUserKeyMultiplier(dorm206));
+        Assert.Equal(1000.0, noisy.GetUserKeyMultiplier(labsCard));
+        Assert.Equal(1.0, noisy.GetUserKeyMultiplier(machineryKey));
+        Assert.Equal(1.0, noisy.GetUserKeyMultiplier(dorm114));
+
+        // Verify warn-once counts (no duplicate warnings on repeated nulls or repeated hex case variants)
+        Assert.Single(warnRecorder.Entries, static e => e.Level == "Warning" && e.Message.Contains("null or empty", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(warnRecorder.Entries, static e => e.Level == "Warning" && e.Message.Contains("not-a-hex-id", StringComparison.Ordinal));
+        Assert.Single(warnRecorder.Entries, static e => e.Level == "Warning" && e.Message.Contains("bad-mult-key", StringComparison.Ordinal));
+        Assert.Single(warnRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("Duplicate", StringComparison.Ordinal) && e.Message.Contains(dorm314.ToString(), StringComparison.OrdinalIgnoreCase) && e.Message.Contains("excludedKeys", StringComparison.Ordinal));
+        Assert.Single(warnRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("Duplicate", StringComparison.Ordinal) && e.Message.Contains(dorm206.ToString(), StringComparison.OrdinalIgnoreCase) && e.Message.Contains("keyMultipliers", StringComparison.Ordinal));
+        Assert.Single(warnRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains("excludedKeys", StringComparison.Ordinal) && e.Message.Contains("keyMultipliers", StringComparison.Ordinal) && e.Message.Contains(dorm314.ToString(), StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(warnRecorder.Entries, e => e.Level == "Warning" && e.Message.Contains(unknownKey.ToString(), StringComparison.OrdinalIgnoreCase));
+
+        // 3. config.user.jsonc DOM overlay stress-test: null clears base keyMultipliers entry (even across hex casing) without fallback
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_user_keyovr_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string configPath = System.IO.Path.Combine(tempDir, "config.jsonc");
+            string userConfigPath = System.IO.Path.Combine(tempDir, "config.user.jsonc");
+
+            File.WriteAllText(
+                configPath,
+                $$$"""
+                {
+                  "configVersion": 4,
+                  "enabled": true,
+                  "preset": "Balanced",
+                  "excludedKeys": [
+                    "{{{dorm314}}}",
+                    "{{{unknownKey}}}"
+                  ],
+                  "keyMultipliers": {
+                    "{{{dorm206}}}": 5.0,
+                    "{{{labsCard}}}": 2.5,
+                    "{{{redCard}}}": 10.0
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            File.WriteAllText(
+                userConfigPath,
+                $$$"""
+                {
+                  "excludedKeys": [
+                    "{{{unknownKey}}}"
+                  ],
+                  "keyMultipliers": {
+                    "{{{dorm206.ToString().ToUpperInvariant()}}}": null,
+                    "{{{labsCard}}}": 0.0,
+                    "{{{machineryKey}}}": 0.35
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            var (overlayLogger, overlayRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings merged = ConfigLoader.Load(tempDir, overlayLogger);
+
+            Assert.DoesNotContain(overlayRecorder.Entries, static e => e.Level is "Warning" or "Error");
+            Assert.False(merged.IsKeyExcluded(dorm314)); // array replaced by user overlay
+            Assert.True(merged.IsKeyExcluded(unknownKey));
+            Assert.True(merged.IsKeyExcluded(labsCard)); // 0.0 folded into ExcludedKeys
+            Assert.False(merged.KeyMultipliers.ContainsKey(dorm206)); // cleared via null in config.user.jsonc!
+            Assert.Equal(1.0, merged.GetUserKeyMultiplier(dorm206));
+            Assert.Equal(10.0, merged.GetUserKeyMultiplier(redCard)); // preserved from base config.jsonc!
+            Assert.Equal(0.35, merged.GetUserKeyMultiplier(machineryKey));
+
+            // Root-level null in config.user.jsonc clears entire excludedKeys / keyMultipliers sections cleanly
+            File.WriteAllText(
+                userConfigPath,
+                """{ "excludedKeys": null, "keyMultipliers": null }""",
+                Encoding.UTF8);
+            var (clearAllLogger, clearAllRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings clearedAll = ConfigLoader.Load(tempDir, clearAllLogger);
+            Assert.Empty(clearedAll.ExcludedKeys);
+            Assert.Empty(clearedAll.KeyMultipliers);
+            Assert.DoesNotContain(clearAllRecorder.Entries, static e => e.Level is "Warning" or "Error");
+
+            // Invalid non-number/non-null type inside keyMultipliers in config.user.jsonc falls back to base config.jsonc cleanly
+            File.WriteAllText(
+                userConfigPath,
+                $$$"""{ "keyMultipliers": { "{{{dorm206}}}": "five" } }""",
+                Encoding.UTF8);
+            var (badOverlayLogger, badOverlayRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings fallbackToBase = ConfigLoader.Load(tempDir, badOverlayLogger);
+            Assert.True(fallbackToBase.IsKeyExcluded(dorm314));
+            Assert.Equal(5.0, fallbackToBase.GetUserKeyMultiplier(dorm206));
+            Assert.Contains(badOverlayRecorder.Entries, static e => e.Level == "Warning" && e.Message.Contains("config.user.jsonc", StringComparison.Ordinal));
+
+            // Base config with duplicate hex casings & whitespace-padded IDs: user null-clear or override removes all matching siblings
+            File.WriteAllText(
+                configPath,
+                $$$"""
+                {
+                  "configVersion": 4,
+                  "enabled": true,
+                  "preset": "Balanced",
+                  "keyMultipliers": {
+                    "{{{dorm206.ToString().ToUpperInvariant()}}}": 3.0,
+                    "{{{dorm206}}}": 2.0,
+                    " {{{labsCard}}} ": 4.0
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            File.WriteAllText(
+                userConfigPath,
+                $$$"""
+                {
+                  "keyMultipliers": {
+                    "{{{dorm206.ToString().ToUpperInvariant()}}}": null,
+                    "{{{labsCard}}}": 7.5
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            var (dupBaseLogger, dupBaseRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings dedupedOverlay = ConfigLoader.Load(tempDir, dupBaseLogger);
+            Assert.False(dedupedOverlay.KeyMultipliers.ContainsKey(dorm206));
+            Assert.Equal(1.0, dedupedOverlay.GetUserKeyMultiplier(dorm206));
+            Assert.Equal(7.5, dedupedOverlay.GetUserKeyMultiplier(labsCard));
+            Assert.DoesNotContain(dupBaseRecorder.Entries, static e => e.Level is "Warning" or "Error");
         }
         finally
         {

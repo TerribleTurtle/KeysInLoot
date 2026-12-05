@@ -218,6 +218,7 @@ public sealed class EconomyFeatureTests
             configProvider,
             keyCatalog,
             env.LocationTable,
+            env.LocationConfig,
             [grid, econ],
             [],
             TestLoggerProxy.Create<KeysInLootLatePlugin>());

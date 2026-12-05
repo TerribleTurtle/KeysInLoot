@@ -159,17 +159,33 @@ public sealed class WeightPipeline
             }
         }
 
-        // Stage 3: PerKeyFilter (OwnedKeyDampening * ActiveQuestBoost), clamped to <= MaxCombinedKeyMultiplier, NO re-normalization
+        // Stage 3: PerKeyFilter (OwnedKeyDampening * ActiveQuestBoost), clamped to <= MaxCombinedKeyMultiplier,
+        // followed by per-key user overrides (excludedKeys / keyMultipliers) outside the smart-rule clamp, NO re-normalization
         int clampHits = 0;
         if (!anyFilterActive)
         {
             for (int i = 0; i < count; i++)
             {
+                if (baseRuleMult[i] <= 0.0 || w2[i] <= 0.0)
+                {
+                    w2[i] = 0.0;
+                    continue;
+                }
+
+                KeyDescriptor key = keys[i];
+                if (settings.IsKeyExcluded(key.Id))
+                {
+                    w2[i] = 0.0;
+                    continue;
+                }
+
                 if (baseRuleMult[i] > settings.MaxCombinedKeyMultiplier)
                 {
                     w2[i] *= settings.MaxCombinedKeyMultiplier / baseRuleMult[i];
                     clampHits++;
                 }
+
+                w2[i] *= settings.GetUserKeyMultiplier(key.Id);
             }
 
             return new ContainerWeightResult(m1, w2, clampHits);
@@ -186,6 +202,12 @@ public sealed class WeightPipeline
             }
 
             KeyDescriptor key = keys[i];
+            if (settings.IsKeyExcluded(key.Id))
+            {
+                w3[i] = 0.0;
+                continue;
+            }
+
             double filterMult = BalanceConstants.NeutralMultiplier;
             for (int f = 0; f < _filterFeatures.Length; f++)
             {
@@ -205,7 +227,7 @@ public sealed class WeightPipeline
                 unclipped,
                 0.0,
                 settings.MaxCombinedKeyMultiplier);
-            w3[i] = w2[i] * (stackedRuleMult / levelMult);
+            w3[i] = w2[i] * (stackedRuleMult / levelMult) * settings.GetUserKeyMultiplier(key.Id);
         }
 
         return new ContainerWeightResult(m1, w3, clampHits);
@@ -223,6 +245,12 @@ public sealed class WeightPipeline
         ResolvedSettings settings,
         out bool wasClamped)
     {
+        if (settings.IsKeyExcluded(key.Id))
+        {
+            wasClamped = false;
+            return 0.0;
+        }
+
         var target = new LootTarget(IsLooseLoot: true);
 
         double combined = BalanceConstants.NeutralMultiplier;
@@ -243,7 +271,8 @@ public sealed class WeightPipeline
         }
 
         wasClamped = combined > settings.MaxCombinedKeyMultiplier;
-        return Math.Clamp(combined, 0.0, settings.MaxCombinedKeyMultiplier);
+        double clampedSmart = Math.Clamp(combined, 0.0, settings.MaxCombinedKeyMultiplier);
+        return clampedSmart * settings.GetUserKeyMultiplier(key.Id);
     }
 
     public static bool IsGloballyCappedWorldKey(

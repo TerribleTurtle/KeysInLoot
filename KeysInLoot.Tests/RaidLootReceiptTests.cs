@@ -30,6 +30,7 @@ using SPTarkov.Server.Core.Services.Server;
 using SPTarkov.Server.Core.Utils;
 using SPTarkov.Server.Core.Utils.Cloners;
 using SPTarkov.Server.Core.Utils.Json;
+using Xunit.Abstractions;
 using PmcInfo = SPTarkov.Server.Core.Models.Eft.Common.Tables.Info;
 using ProfileInfoModel = SPTarkov.Server.Core.Models.Eft.Profile.Info;
 
@@ -39,9 +40,10 @@ namespace KeysInLoot.Tests;
 public sealed class HarmonyLootReceiptCollectionDefinition;
 
 [Collection("HarmonyLootReceipt")]
-public sealed class RaidLootReceiptTests
+public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 {
     private const string ReceiptHarmonyId = "com.musicmaniac.keysinloot.receipt";
+    private readonly ITestOutputHelper _output = output;
 
     [Fact]
     public async Task ZeroOverheadGate_WhenDisabledOrDebugLogsFalse_ShouldApplyZeroPatches_ZeroObservers_AndNeverLoad0Harmony()
@@ -427,7 +429,7 @@ public sealed class RaidLootReceiptTests
                 cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
 
             var earlyPlugin = new KeysInLootEarlyPlugin(cfgProvider, keyCatalog, [econ, grid], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
-            var latePlugin = new KeysInLootLatePlugin(cfgProvider, keyCatalog, env.LocationTable, [grid, econ], [contFeature, looseFeature], TestLoggerProxy.Create<KeysInLootLatePlugin>());
+            var latePlugin = new KeysInLootLatePlugin(cfgProvider, keyCatalog, env.LocationTable, env.LocationConfig, [grid, econ], [contFeature, looseFeature], TestLoggerProxy.Create<KeysInLootLatePlugin>());
             var diagPlugin = new KeysInLootDiagnosticPlugin(cfgProvider, receiptFeature, TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());
 
             await earlyPlugin.OnLoadAsync(CancellationToken.None);
@@ -1407,7 +1409,7 @@ public sealed class RaidLootReceiptTests
                 cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
 
             var earlyPlugin = new KeysInLootEarlyPlugin(cfgProvider, keyCatalog, [econ, grid], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
-            var latePlugin = new KeysInLootLatePlugin(cfgProvider, keyCatalog, env.LocationTable, [grid, econ], [contFeature, looseFeature], TestLoggerProxy.Create<KeysInLootLatePlugin>());
+            var latePlugin = new KeysInLootLatePlugin(cfgProvider, keyCatalog, env.LocationTable, env.LocationConfig, [grid, econ], [contFeature, looseFeature], TestLoggerProxy.Create<KeysInLootLatePlugin>());
             var diagPlugin = new KeysInLootDiagnosticPlugin(cfgProvider, receiptFeature, TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());
 
             await earlyPlugin.OnLoadAsync(CancellationToken.None);
@@ -1432,6 +1434,561 @@ public sealed class RaidLootReceiptTests
             Assert.Contains("Unknown key", receipt, StringComparison.Ordinal);
             Assert.Contains("CedarSolo", receipt, StringComparison.Ordinal);
             Assert.DoesNotContain("SECRET_MANIAC_LOGIN", receipt, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("overrides=", receipt, StringComparison.Ordinal);
+        }
+        finally
+        {
+            RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        }
+    }
+
+    [Fact]
+    public async Task ReceiptWithPerKeyOverrides_ThreePlusPlayerFikaSquadAnd16Keys_ShouldStayWithin25Lines_PreserveCopyAccounting_SuppressExcludedQuestAndFloor_AndTagUserMultipliers()
+    {
+        RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        try
+        {
+            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var env = snapshot.CreateFreshEnvironment();
+
+            var unknownKeyId = new MongoId("593962ca86f774068014d9af"); // Unknown key (Customs Dead Scav native floor)
+            var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1"); // Dorm room 206 key (Operation Aquarius - Part 1)
+            var dorm314KeyId = new MongoId("5780cf7f2459777de4559322"); // Dorm room 314 marked key (Apex)
+
+            var probeCat = new KeyCatalog(
+                new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig()), AppContext.BaseDirectory),
+                env.TemplateTable,
+                new ItemFilterService(env.ItemConfig),
+                TestLoggerProxy.Create<KeyCatalog>());
+            probeCat.Hydrate();
+
+            MongoId aquariusQuestId = probeCat.ById[dorm206KeyId].QuestIds.First();
+            var aquariusQuest = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
+            typeof(Quest).GetProperty(nameof(Quest.Id))!.SetValue(aquariusQuest, aquariusQuestId);
+            typeof(Quest).GetProperty(nameof(Quest.QuestName))!.SetValue(aquariusQuest, "Operation Aquarius - Part 1");
+            typeof(TemplateTable).GetProperty(nameof(TemplateTable.Quests))!.SetValue(
+                env.TemplateTable,
+                new Dictionary<MongoId, Quest> { [aquariusQuestId] = aquariusQuest });
+
+            KeyDescriptor ownedZeroedKey = probeCat.Keys.First(k =>
+                k.MaxUses >= 20 && !k.ExemptFromDampening && k.Kind == KeyKind.Key && k.Id != dorm206KeyId && k.Id != unknownKeyId);
+            KeyDescriptor dampenedSubOneKey = probeCat.Keys.First(k =>
+                k.Rarity == KeyRarity.SuperRare && k.Kind == KeyKind.Key && k.Id != dorm314KeyId);
+            KeyDescriptor explicitNeutralKey = probeCat.Keys.First(k =>
+                k.Rarity == KeyRarity.Apex && k.Kind == KeyKind.Key && k.Id != dorm314KeyId);
+
+            var cfgProvider = new ConfigProvider(
+                ConfigLoader.Resolve(new KeysInLootConfig
+                {
+                    Enabled = true,
+                    DebugLogs = true,
+                    Preset = "Balanced",
+                    ExcludedKeys = [dorm206KeyId.ToString(), unknownKeyId.ToString()],
+                    KeyMultipliers = new Dictionary<string, double?>
+                    {
+                        [ownedZeroedKey.Id.ToString()] = 0.0, // folds into ExcludedKeys -> 3 excl total!
+                        [dorm314KeyId.ToString()] = 12.5,
+                        [dampenedSubOneKey.Id.ToString()] = 0.25,
+                        [explicitNeutralKey.Id.ToString()] = 1.0 // 3 mult total, 1.0x not tagged on bullet
+                    }
+                }),
+                AppContext.BaseDirectory);
+
+            var itemFilter = new ItemFilterService(env.ItemConfig);
+            var keyCatalog = new KeyCatalog(cfgProvider, env.TemplateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
+            keyCatalog.Hydrate();
+
+            // Stress-test 5 active FIKA human squadmates (spanning 2 Players lines with (+1 more))
+            var p1 = new MongoId("11111111111111111111a001");
+            var p2 = new MongoId("22222222222222222222a002");
+            var p3 = new MongoId("33333333333333333333a003");
+            var p4 = new MongoId("44444444444444444444a004");
+            var p5 = new MongoId("55555555555555555555a005");
+            DateTimeOffset nowUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+            var profiles = new Dictionary<MongoId, SptProfile>
+            {
+                [p1] = CreateFullProfile(
+                    p1, "login1", "AlphaHost", "Bear", MemberCategory.Default, level: 22,
+                    items: [CreateKeyItem(ownedZeroedKey.Id, used: 0)],
+                    quests: [new QuestStatus { QId = aquariusQuestId, StartTime = 0, Status = QuestStatusEnum.Started, StatusTimers = [] }]),
+                [p2] = CreateFullProfile(
+                    p2, "login2", "BravoWing", "Usec", MemberCategory.Default, level: 24,
+                    items: [CreateKeyItem(ownedZeroedKey.Id, used: 0)], quests: []),
+                [p3] = CreateFullProfile(
+                    p3, "login3", "CharliePoint", "Usec", MemberCategory.Default, level: 20,
+                    items: [CreateKeyItem(ownedZeroedKey.Id, used: 0)], quests: []),
+                [p4] = CreateFullProfile(
+                    p4, "login4", "DeltaRear", "Bear", MemberCategory.Default, level: 26,
+                    items: [CreateKeyItem(ownedZeroedKey.Id, used: 0)], quests: []),
+                [p5] = CreateFullProfile(
+                    p5, "login5", "EchoScout", "Usec", MemberCategory.Default, level: 28,
+                    items: [CreateKeyItem(ownedZeroedKey.Id, used: 0)], quests: [])
+            };
+
+            SaveServer saveServer = CreateSaveServer(profiles);
+            ProfileActivityService activityService = CreateActivityService(new Dictionary<MongoId, DateTimeOffset>
+            {
+                [p1] = nowUtc.AddSeconds(-2),
+                [p2] = nowUtc.AddSeconds(-4),
+                [p3] = nowUtc.AddSeconds(-6),
+                [p4] = nowUtc.AddSeconds(-8),
+                [p5] = nowUtc.AddSeconds(-10)
+            });
+
+            var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+            tracker.SetClockForTest(() => nowUtc);
+            var snapshotProvider = new RaidSnapshotProvider(
+                saveServer, activityService, tracker, env.TemplateTable, TestLoggerProxy.Create<RaidSnapshotProvider>());
+            snapshotProvider.SetClockForTest(() => nowUtc);
+
+            env.LocationConfig.StaticLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["bigmap"] = 1.0 };
+            env.LocationConfig.LooseLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["bigmap"] = 1.0 };
+            env.LocationConfig.ContainerRandomisationSettings ??= new ContainerRandomisationSettings
+            {
+                Enabled = false,
+                Maps = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase),
+                ContainerTypesToNotRandomise = []
+            };
+
+            var staticContDetails = new StaticContainerDetails
+            {
+                StaticWeapons = [],
+                StaticForced =
+                [
+                    new StaticForced { ContainerId = "ovr_jacket_1", ItemTpl = dorm314KeyId }
+                ],
+                StaticContainers =
+                [
+                    new StaticContainerData
+                    {
+                        Probability = 1.0f,
+                        Template = new SpawnpointTemplate
+                        {
+                            Id = "ovr_jacket_1",
+                            IsContainer = true,
+                            IsAlwaysSpawn = true,
+                            IsGroupPosition = false,
+                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa21"), Template = BalanceConstants.StandardJacketTemplateId }]
+                        }
+                    },
+                    new StaticContainerData
+                    {
+                        Probability = 1.0f,
+                        Template = new SpawnpointTemplate
+                        {
+                            Id = "ovr_deadscav_1",
+                            IsContainer = true,
+                            IsAlwaysSpawn = true,
+                            IsGroupPosition = false,
+                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa22"), Template = BalanceConstants.StandardDeadScavTemplateId }]
+                        }
+                    }
+                ]
+            };
+            typeof(Location).GetProperty(nameof(Location.StaticContainers))!.SetValue(
+                env.LocationTable.Bigmap!,
+                new LazyLoad<StaticContainerDetails>(() => staticContDetails, false));
+
+            // Guarantee 16 distinct spawned key templates (with duplicate copies on dorm314, dampenedSubOneKey, and a low-priority Common overflow key)
+            KeyDescriptor[] extraCommonKeys = keyCatalog.Keys
+                .Where(k => k.Rarity == KeyRarity.Common && k.Id != dorm206KeyId && k.Id != unknownKeyId && k.Id != ownedZeroedKey.Id)
+                .Take(13)
+                .ToArray();
+            MongoId[] forcedLooseSequence =
+            [
+                dorm314KeyId,
+                dorm314KeyId,          // +2 loose copies (+1 forced Jacket = >=3 copies)
+                dampenedSubOneKey.Id,
+                dampenedSubOneKey.Id,  // 2 copies of User-0.25x key
+                explicitNeutralKey.Id, // 1 copy of explicit 1.0x key (must NOT emit User-1.00x)
+                .. extraCommonKeys.Select(static k => k.Id),
+                .. extraCommonKeys.Select(static k => k.Id) // 2 copies across all 13 Common templates so overflow has multi-copy templates!
+            ];
+
+            var forcedLoosePoints = forcedLooseSequence
+                .Select((tpl, idx) => new Spawnpoint
+                {
+                    LocationId = $"ovr_forced_pt_{idx}",
+                    Probability = 1.0,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = $"ovr_forced_tpl_{idx}",
+                        IsContainer = false,
+                        IsAlwaysSpawn = true,
+                        Items = [new SptLootItem { Id = new MongoId($"bbbbbbbbbbbbbbbbbbbbbc{idx:X2}"), ComposedKey = $"ovr_lk_{idx}", Template = tpl }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = $"ovr_lk_{idx}" }, RelativeProbability = 1.0 }]
+                })
+                .ToList();
+
+            LooseLoot origBigmapLoose = env.LocationTable.Bigmap!.LooseLoot!.Value!;
+            typeof(Location).GetProperty(nameof(Location.LooseLoot))!.SetValue(
+                env.LocationTable.Bigmap!,
+                new LazyLoad<LooseLoot>(() => origBigmapLoose with
+                {
+                    SpawnpointCount = new SpawnpointCount { Mean = 0.0, Std = 0.0 },
+                    SpawnpointsForced = forcedLoosePoints,
+                    Spawnpoints = []
+                }, false));
+
+            var pipeline = new WeightPipeline([
+                new LevelProgressionFeature(),
+                new HomeMapAffinityFeature(),
+                new OwnedKeyDampeningFeature(env.TemplateTable),
+                new ActiveQuestBoostFeature()
+            ]);
+            var econ = new EconomyFeature(cfgProvider, keyCatalog, env.TemplateTable, env.TraderConfig, env.RagfairConfig, TestLoggerProxy.Create<EconomyFeature>());
+            var grid = new ContainerGridFeature(cfgProvider, env.TemplateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+            var contFeature = new ContainerLootFeature(
+                cfgProvider, keyCatalog, snapshotProvider, pipeline, grid, itemFilter, env.LocationConfig,
+                ContainerLootSimulator.CreateTestSeasonalEventService(), TestLoggerProxy.Create<ContainerLootFeature>());
+            var looseFeature = new LooseLootFeature(cfgProvider, keyCatalog, snapshotProvider, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
+
+            var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
+            var receiptFeature = new RaidLootReceiptFeature(
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
+
+            var earlyPlugin = new KeysInLootEarlyPlugin(cfgProvider, keyCatalog, [econ, grid], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
+            var latePlugin = new KeysInLootLatePlugin(
+                cfgProvider, keyCatalog, env.LocationTable, env.LocationConfig, [grid, econ], [contFeature, looseFeature],
+                TestLoggerProxy.Create<KeysInLootLatePlugin>());
+            var diagPlugin = new KeysInLootDiagnosticPlugin(cfgProvider, receiptFeature, TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());
+
+            await earlyPlugin.OnLoadAsync(CancellationToken.None);
+            await latePlugin.OnLoadAsync(CancellationToken.None);
+            await diagPlugin.OnLoadAsync(CancellationToken.None);
+
+            await tracker.HandleStaticAsync("/fika/raid/create", $$$"""{"serverId":"{{{p1}}}"}""", p1, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","transitionType":0}""", p1, "{}", CancellationToken.None);
+
+            LocationLootGenerator generator = CreateInMemoryGenerator(env);
+            List<SpawnpointTemplate> raidLoot = generator.GenerateLocationLoot("bigmap");
+            Assert.NotEmpty(raidLoot);
+
+            string receipt = Assert.Single(receiptRecorder.Entries, static e => e.Level == "Info").Message;
+            string[] lines = receipt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+
+            // 1. Strictly <= 25 lines (exact 25 lines with 5 FIKA players + 16+ spawned key templates!)
+            Assert.Equal(25, lines.Length);
+
+            // 2. Inline overrides summary on Config line (zero extra preamble lines)
+            Assert.Contains("| overrides=3 excl, 3 mult", lines[1], StringComparison.Ordinal);
+
+            // 3. Excluded quest key (Dorm 206), excluded owned key (0.0), and excluded Unknown key floor suppressed in Rules
+            Assert.Contains("Quest=3.00x (0 active)", receipt, StringComparison.Ordinal);
+            Assert.DoesNotContain("Operation Aquarius", receipt, StringComparison.Ordinal);
+            Assert.DoesNotContain("Dorm room 206", receipt, StringComparison.Ordinal);
+            Assert.Contains("Owned=0.65x (0 dampened, 0 exempt)", receipt, StringComparison.Ordinal);
+            Assert.Contains("Floor=[none]", receipt, StringComparison.Ordinal);
+            Assert.DoesNotContain("Unknown key", receipt, StringComparison.Ordinal);
+
+            // 4. Bullet tags: User-12.50x and User-0.25x present; explicit 1.0x NOT tagged as User-1.00x
+            Assert.Contains(", User-12.50x]", receipt, StringComparison.Ordinal);
+            Assert.Contains(", User-0.25x]", receipt, StringComparison.Ordinal);
+            Assert.DoesNotContain("User-1.00x", receipt, StringComparison.Ordinal);
+
+            // 5. Exact 12-bullet + header-overflow copy accounting parity
+            var headerMatch = Regex.Match(
+                receipt,
+                @"^\s*Spawned Keys \((?<tot>\d+) total: (?<ctr>\d+) container, (?<loose>\d+) loose \| Common:(?<c>\d+), Rare:(?<r>\d+), SuperRare:(?<sr>\d+), Apex:(?<a>\d+), Card:(?<card>\d+) \| \+(?<remCopies>\d+) other keys across (?<remTpls>\d+) templates\):",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            Assert.True(headerMatch.Success, $"Expected header-folded overflow on 25-line FIKA receipt:\n{receipt}");
+
+            int tot = int.Parse(headerMatch.Groups["tot"].Value, CultureInfo.InvariantCulture);
+            int ctr = int.Parse(headerMatch.Groups["ctr"].Value, CultureInfo.InvariantCulture);
+            int loose = int.Parse(headerMatch.Groups["loose"].Value, CultureInfo.InvariantCulture);
+            int raritySum = int.Parse(headerMatch.Groups["c"].Value, CultureInfo.InvariantCulture)
+                            + int.Parse(headerMatch.Groups["r"].Value, CultureInfo.InvariantCulture)
+                            + int.Parse(headerMatch.Groups["sr"].Value, CultureInfo.InvariantCulture)
+                            + int.Parse(headerMatch.Groups["a"].Value, CultureInfo.InvariantCulture)
+                            + int.Parse(headerMatch.Groups["card"].Value, CultureInfo.InvariantCulture);
+            int remCopies = int.Parse(headerMatch.Groups["remCopies"].Value, CultureInfo.InvariantCulture);
+            int remTpls = int.Parse(headerMatch.Groups["remTpls"].Value, CultureInfo.InvariantCulture);
+
+            MatchCollection bulletMatches = Regex.Matches(
+                receipt,
+                @"^\s*\*\s+.+\s+x(?<copies>\d+)\s+\[",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            Assert.Equal(12, bulletMatches.Count);
+
+            int shownCopiesSum = bulletMatches.Sum(static m => int.Parse(m.Groups["copies"].Value, CultureInfo.InvariantCulture));
+            Assert.Equal(tot, ctr + loose);
+            Assert.Equal(tot, raritySum);
+            Assert.Equal(tot, shownCopiesSum + remCopies);
+            Assert.True(remTpls >= 4 && remCopies > remTpls);
+        }
+        finally
+        {
+            RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        }
+    }
+
+    [SptDataFact]
+    public async Task LiveSptPerKeyOverridesReceipt_ShouldPreserve1To1PoolAndRaidParity_ZeroGeneratorWarnings_AndBoundedOverrideReceipts()
+    {
+        RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        try
+        {
+            string sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH")!;
+            Assert.False(string.IsNullOrWhiteSpace(sptDataPath));
+            Assert.True(Directory.Exists(sptDataPath));
+
+            var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+            var machineryKeyId = new MongoId("5937ee6486f77408994ba448");
+            var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");
+            var dorm110KeyId = new MongoId("59136e1e86f774432f15d133");
+            var dorm314KeyId = new MongoId("5780cf7f2459777de4559322");
+            var backupHideoutKeyId = new MongoId("6398fd8ad3de3849057f5128");
+            var labsAccessCardId = new MongoId("5c94bbff86f7747ee735c08f");
+            var redKeycardId = new MongoId("5c1d0efb86f7744baf2e7b7b");
+            var blueKeycardId = new MongoId("5c1d0c5f86f7744bb2683cf0");
+            var corpseRoomKeyId = new MongoId("679bab714e9ca6b3d80586b4");
+            var relaxationKeyId = new MongoId("6582dbf0b8d7830efc45016f");
+            var skybridgeKeyId = new MongoId("63a39e1d234195315d4020bd");
+            var labsResidentialCardId = new MongoId("6711039f9e648049e50b3307");
+            var puzzleSecretExtractId = new MongoId("67e183377c6c2011970f3149");
+
+            // Operation Aquarius - Part 1 (Dorm 206) is active, while Dorm 206 is excluded -> must be suppressed in receipt Rules!
+            var aquariusQuestId = new MongoId("59689ee586f7740d1570bbd5");
+
+            void ConfigureOverrides(KeysInLootConfig cfg, bool debugLogs)
+            {
+                cfg.DebugLogs = debugLogs;
+                cfg.ExcludedKeys =
+                [
+                    dorm206KeyId.ToString(),
+                    relaxationKeyId.ToString(),
+                    blueKeycardId.ToString(),
+                    puzzleSecretExtractId.ToString(),
+                ];
+                cfg.KeyMultipliers = new Dictionary<string, double?>
+                {
+                    [skybridgeKeyId.ToString()] = 0.0,
+                    [labsResidentialCardId.ToString()] = 0.0,
+                    [dorm110KeyId.ToString()] = 0.10,
+                    [unknownKeyId.ToString()] = 0.25,
+                    [backupHideoutKeyId.ToString()] = 0.50,
+                    [labsAccessCardId.ToString()] = 1.0,
+                    [dorm314KeyId.ToString()] = 10.0,
+                    [machineryKeyId.ToString()] = 1000.0,
+                    [redKeycardId.ToString()] = 1000.0,
+                    [corpseRoomKeyId.ToString()] = 1000.0,
+                };
+            }
+
+            RaidSnapshot MakeSnap(string mapId) => new(
+                mapId,
+                PartyLevel: 24,
+                [new PlayerRaidState(24, FrozenSet.Create(aquariusQuestId), FrozenSet<MongoId>.Empty)]);
+
+            var harnessOff = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: cfg => ConfigureOverrides(cfg, debugLogs: false),
+                snapshotFactory: MakeSnap);
+
+            var harnessOn = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: cfg => ConfigureOverrides(cfg, debugLogs: true),
+                snapshotFactory: MakeSnap);
+
+            string[] fiveMaps = ["bigmap", "tarkovstreets", "shoreline", "laboratory", "labyrinth"];
+            MongoId[] tracked =
+            [
+                BalanceConstants.StandardJacketTemplateId,
+                BalanceConstants.LabyrinthJacketTemplateId,
+                BalanceConstants.FilingCabinetDrawerTemplateId,
+                BalanceConstants.StandardDuffleBagTemplateId,
+                BalanceConstants.StandardSafeTemplateId,
+                BalanceConstants.StandardDeadScavTemplateId,
+                BalanceConstants.LabyrinthDeadScavTemplateId,
+                BalanceConstants.ExcludedCashOnlyTellerSafeBankId,
+            ];
+
+            // 1. Exact 1:1 StaticLoot & LooseLoot pool parity (DebugLogs=false vs DebugLogs=true) across all 5 maps
+            foreach (string map in fiveMaps)
+            {
+                Location locOff = harnessOff.LocationTable.GetLocation(map)!;
+                Location locOn = harnessOn.LocationTable.GetLocation(map)!;
+
+                var staticOff = locOff.StaticLoot!.Value!;
+                var staticOn = locOn.StaticLoot!.Value!;
+                Assert.Equal(staticOff.Count, staticOn.Count);
+                foreach (var (cid, detailsOff) in staticOff)
+                {
+                    StaticLootDetails detailsOn = staticOn[cid];
+                    Assert.Equal(
+                        (detailsOff.ItemCountDistribution ?? []).Select(static c => (c.Count, c.RelativeProbability)),
+                        (detailsOn.ItemCountDistribution ?? []).Select(static c => (c.Count, c.RelativeProbability)));
+                    Assert.Equal(
+                        (detailsOff.ItemDistribution ?? []).Select(static d => (d.Tpl, d.RelativeProbability)),
+                        (detailsOn.ItemDistribution ?? []).Select(static d => (d.Tpl, d.RelativeProbability)));
+                }
+
+                var looseOff = locOff.LooseLoot!.Value!.Spawnpoints!.ToArray();
+                var looseOn = locOn.LooseLoot!.Value!.Spawnpoints!.ToArray();
+                Assert.Equal(looseOff.Length, looseOn.Length);
+                for (int i = 0; i < looseOff.Length; i++)
+                {
+                    Assert.Equal(looseOff[i].LocationId, looseOn[i].LocationId);
+                    Assert.Equal(looseOff[i].Probability, looseOn[i].Probability);
+                    Assert.Equal(
+                        (looseOff[i].ItemDistribution ?? []).Select(static d => (d.ComposedKey?.Key, d.RelativeProbability)),
+                        (looseOn[i].ItemDistribution ?? []).Select(static d => (d.ComposedKey?.Key, d.RelativeProbability)));
+                }
+            }
+
+            // 2. Receipt purity audit (0 RandomUtil calls & 0 loot mutations) + live SimulateWholeRaids 1:1 accounting parity
+            var headerRegex = new Regex(
+                @"^\s*Spawned Keys \((?<tot>\d+) total: (?<ctr>\d+) container, (?<loose>\d+) loose \| Common:(?<c>\d+), Rare:(?<r>\d+), SuperRare:(?<sr>\d+), Apex:(?<a>\d+), Card:(?<card>\d+)(?: \| \+(?<hdrRem>\d+) other keys across (?<hdrTpls>\d+) templates)?\):",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            var bulletRegex = new Regex(
+                @"^\s*\*\s+(?!\(\+)(?<name>.+?)\s+x(?<copies>\d+)\s+\[",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            var lineOverflowRegex = new Regex(
+                @"^\s*\*\s+\(\+(?<lineRem>\d+) other keys across (?<lineTpls>\d+) templates\)",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+            using var purityAudit = new ReceiptPurityAuditScope();
+            bool sawUser1000Tag = false;
+            bool sawUserZeroTag = false;
+
+            foreach (string map in fiveMaps)
+            {
+                // Single-raid purity audit on harnessOff + harnessOn
+                List<SpawnpointTemplate> lootOff = harnessOff.Generator.GenerateLocationLoot(map);
+                Assert.NotEmpty(lootOff);
+                Assert.Empty(harnessOff.ReceiptLogEntries);
+
+                harnessOn.ClearReceiptLogs();
+                ReceiptPurityAuditScope.Reset();
+                List<SpawnpointTemplate> lootOn = harnessOn.Generator.GenerateLocationLoot(map);
+                Assert.NotEmpty(lootOn);
+                Assert.Equal(0, ReceiptPurityAuditScope.RandomCallsDuringReceipt);
+                var preSnap = ReceiptPurityAuditScope.PreReceiptLootSnapshot;
+                Assert.NotNull(preSnap);
+                var postSnap = ReceiptPurityAuditScope.SnapshotLoot(lootOn);
+                Assert.Equal(preSnap!.Count, postSnap.Count);
+                for (int i = 0; i < preSnap.Count; i++)
+                {
+                    Assert.Equal(preSnap[i].Id, postSnap[i].Id);
+                    Assert.Equal(preSnap[i].IsContainer, postSnap[i].IsContainer);
+                    Assert.Equal(preSnap[i].Items, postSnap[i].Items);
+                }
+
+                // Multi-raid SimulateWholeRaids 1:1 receipt accounting parity (4 raids/map = 20 live whole raids)
+                harnessOn.ClearReceiptLogs();
+                const int raidCount = 4;
+                WholeRaidSummaryStats stats = harnessOn.SimulateWholeRaids(map, raidCount, tracked);
+                Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
+                Assert.Empty(harnessOn.ContainerLogEntries);
+                Assert.Empty(harnessOn.LooseLogEntries);
+
+                string[] receipts = harnessOn.ReceiptLogEntries
+                    .Where(static e => e.Level == "Info")
+                    .Select(static e => e.Message)
+                    .ToArray();
+                Assert.Equal(raidCount, receipts.Length);
+
+                int sumTot = 0;
+                int sumCtr = 0;
+                int sumLoose = 0;
+                int sumC = 0;
+                int sumR = 0;
+                int sumSr = 0;
+                int sumA = 0;
+                int sumCard = 0;
+
+                foreach (string receipt in receipts)
+                {
+                    string[] lines = receipt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                    Assert.InRange(lines.Length, 10, 25);
+                    Assert.Contains("| overrides=6 excl, 8 mult", lines[1], StringComparison.Ordinal);
+                    Assert.Contains("Quest=3.00x (0 active)", receipt, StringComparison.Ordinal);
+                    Assert.DoesNotContain("Dorm room 206", receipt, StringComparison.Ordinal);
+                    Assert.DoesNotContain("User-1.00x", receipt, StringComparison.Ordinal);
+
+                    if (map == "bigmap")
+                    {
+                        Assert.Contains("Floor=[DeadScav: Unknown key 1.30% ACTIVE]", receipt, StringComparison.Ordinal);
+                    }
+
+                    if (receipt.Contains(", User-1000.00x]", StringComparison.Ordinal))
+                    {
+                        sawUser1000Tag = true;
+                    }
+
+                    if (receipt.Contains(", User-0.00x]", StringComparison.Ordinal))
+                    {
+                        sawUserZeroTag = true;
+                    }
+
+                    Match hm = headerRegex.Match(receipt);
+                    Assert.True(hm.Success, $"Missing Spawned Keys header on '{map}':\n{receipt}");
+
+                    int tot = int.Parse(hm.Groups["tot"].Value, CultureInfo.InvariantCulture);
+                    int ctr = int.Parse(hm.Groups["ctr"].Value, CultureInfo.InvariantCulture);
+                    int loose = int.Parse(hm.Groups["loose"].Value, CultureInfo.InvariantCulture);
+                    int c = int.Parse(hm.Groups["c"].Value, CultureInfo.InvariantCulture);
+                    int r = int.Parse(hm.Groups["r"].Value, CultureInfo.InvariantCulture);
+                    int sr = int.Parse(hm.Groups["sr"].Value, CultureInfo.InvariantCulture);
+                    int a = int.Parse(hm.Groups["a"].Value, CultureInfo.InvariantCulture);
+                    int card = int.Parse(hm.Groups["card"].Value, CultureInfo.InvariantCulture);
+
+                    int remCopies = 0;
+                    if (hm.Groups["hdrRem"].Success)
+                    {
+                        remCopies = int.Parse(hm.Groups["hdrRem"].Value, CultureInfo.InvariantCulture);
+                    }
+                    else
+                    {
+                        Match lm = lineOverflowRegex.Match(receipt);
+                        if (lm.Success)
+                        {
+                            remCopies = int.Parse(lm.Groups["lineRem"].Value, CultureInfo.InvariantCulture);
+                        }
+                    }
+
+                    MatchCollection bullets = bulletRegex.Matches(receipt);
+                    int shownCopies = bullets.Sum(static m => int.Parse(m.Groups["copies"].Value, CultureInfo.InvariantCulture));
+
+                    Assert.Equal(tot, ctr + loose);
+                    Assert.Equal(tot, c + r + sr + a + card);
+                    Assert.Equal(tot, shownCopies + remCopies);
+
+                    sumTot += tot;
+                    sumCtr += ctr;
+                    sumLoose += loose;
+                    sumC += c;
+                    sumR += r;
+                    sumSr += sr;
+                    sumA += a;
+                    sumCard += card;
+                }
+
+                // Exact 1:1 parity between live RaidLootReceiptFeature receipts and RealSptRaidEngineHarness.SimulateWholeRaids!
+                Assert.Equal(stats.TotalKeys, sumTot);
+                Assert.Equal(stats.ContainerCopies, sumCtr);
+                Assert.Equal(stats.LooseCopies, sumLoose);
+                Assert.Equal(stats.TotalRarity, new RealRaidRarityBreakdown(sumC, sumR, sumSr, sumA, sumCard));
+
+                _output.WriteLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"[ReceiptParity] {map,-13} ({raidCount}r) | exact 1:1 tot={sumTot} (ctr={sumCtr}, loose={sumLoose}) | C={sumC} R={sumR} SR={sumSr} A={sumA} Card={sumCard}"));
+            }
+
+            Assert.True(sawUser1000Tag, "Expected at least one spawned key tagged with User-1000.00x across the 5 maps.");
+            Assert.True(sawUserZeroTag, "Expected at least one guaranteed/forced excluded key (e.g. Skybridge/Relaxation/Labs residential) tagged with User-0.00x.");
+
+            // Zero LocationLootGenerator warnings or errors across both harnesses
+            Assert.DoesNotContain(harnessOff.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
+            Assert.DoesNotContain(harnessOn.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
+            Assert.DoesNotContain(harnessOff.GeneratorLogEntries, static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(harnessOn.GeneratorLogEntries, static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {

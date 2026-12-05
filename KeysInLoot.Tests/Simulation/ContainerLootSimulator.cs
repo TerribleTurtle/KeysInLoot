@@ -185,6 +185,7 @@ public static class ContainerLootSimulator
             configProvider,
             keyCatalog,
             env.LocationTable,
+            env.LocationConfig,
             [gridFeature, economyFeature],
             [containerLootFeature, looseLootFeature],
             TestLoggerProxy.Create<KeysInLootLatePlugin>());

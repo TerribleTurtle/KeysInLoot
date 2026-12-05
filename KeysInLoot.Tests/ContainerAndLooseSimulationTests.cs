@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using KeysInLoot.Core;
 using KeysInLoot.Features;
@@ -9,6 +10,7 @@ using SPTarkov.Server.Core.Models.Eft.Common.Tables;
 using SPTarkov.Server.Core.Models.Spt.Config;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Services.Items;
+using Xunit.Abstractions;
 
 namespace KeysInLoot.Tests;
 
@@ -25,8 +27,10 @@ public sealed class SptDataFactAttribute : FactAttribute
     }
 }
 
-public sealed class ContainerAndLooseSimulationTests
+[Collection("HarmonyLootReceipt")]
+public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
 {
+    private readonly ITestOutputHelper _output = output;
     [Fact]
     public async Task M1Calibration_ShouldKeepTotalKeysPer100InvariantAcrossLevels1To60_WhileShiftingTierQuality()
     {
@@ -1961,6 +1965,1028 @@ public sealed class ContainerAndLooseSimulationTests
         var extremeDrawer = ContainerLootSimulator.ComputeAnalyticalMetrics(extremeCtx, "tarkovstreets", "Drawer", BalanceConstants.FilingCabinetDrawerTemplateId);
         double clampedPerSlotShare = extremeDrawer.TotalKeyAndKeycardWeight / extremeDrawer.TotalPoolWeight;
         Assert.Equal(0.95, clampedPerSlotShare, precision: 4);
+    }
+
+    [Fact]
+    public async Task ContainerLoot_PerKeyOverrides_ShouldApplyPostM1WithoutClutterInflation_ScaleBeyond15x_Enforce095SlotShare_AndHonorUnknownKeyFloor()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var dorm314Id = new MongoId("5780cf7f2459777de4559322");
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+
+        // 1. Baseline vs banning all 195 non-Apex keys: KeyCatalog stays 217, Stage 1/2 M1 stays invariant,
+        //    and unboosted Dorm 314 raw weight relative to non-key items does NOT inflate by 147.5x!
+        var baseCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
+        Assert.Equal(217, baseCtx.KeyCatalog.Keys.Count);
+
+        string[] nonApexIds = baseCtx.KeyCatalog.Keys
+            .Where(static k => k.Rarity != KeyRarity.Apex)
+            .Select(static k => k.Id.ToString())
+            .ToArray();
+        Assert.Equal(195, nonApexIds.Length);
+
+        var clutterBannedCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            cfg => cfg.ExcludedKeys = [.. nonApexIds]);
+
+        // Catalog stays unfiltered (217) so PartitionBaselinePool, Flea/Fence blacklists, and receipts remain intact
+        Assert.Equal(217, clutterBannedCtx.KeyCatalog.Keys.Count);
+
+        ItemDistribution[] baseWoodsJacket = baseCtx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.ToArray();
+        ItemDistribution[] bannedWoodsJacket = clutterBannedCtx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.ToArray();
+
+        Assert.DoesNotContain(
+            bannedWoodsJacket,
+            d => clutterBannedCtx.KeyCatalog.ById.TryGetValue(d.Tpl, out KeyDescriptor? kd) && kd.Rarity != KeyRarity.Apex);
+
+        float baseDorm314Weight = Assert.Single(baseWoodsJacket, d => d.Tpl == dorm314Id).RelativeProbability!.Value;
+        float bannedDorm314Weight = Assert.Single(bannedWoodsJacket, d => d.Tpl == dorm314Id).RelativeProbability!.Value;
+        Assert.Equal(baseDorm314Weight, bannedDorm314Weight, precision: 3);
+
+        var baseMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(baseCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var bannedMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(clutterBannedCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        Assert.InRange(bannedMetrics.ExpectedApexPer100 / baseMetrics.ExpectedApexPer100, 1.0, 1.25); // ~1.17x from fewer total key draws, NEVER 147x!
+
+        // Also verify !anyFilterActive branch (Maniac with Quest=OFF & Owned=OFF) honors excludedKeys & keyMultipliers with 0 ClampHits
+        var noFilterCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Maniac",
+            cfg =>
+            {
+                cfg.EnableQuestKeyBoost = false;
+                cfg.EnableOwnedKeyDampening = false;
+                cfg.ExcludedKeys = [unknownKeyId.ToString()];
+                cfg.KeyMultipliers = new Dictionary<string, double?> { [dorm314Id.ToString()] = 4.0 };
+            });
+        ItemDistribution[] noFilterWoodsJacket = noFilterCtx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.ToArray();
+        Assert.DoesNotContain(noFilterWoodsJacket, d => d.Tpl == unknownKeyId);
+
+        // 2. Per-key multiplier applies OUTSIDE MaxCombinedKeyMultiplier (15x clamps smart rules only; excluded keys record 0 ClampHits)
+        var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");
+        MongoId aquariusQuestId = baseCtx.KeyCatalog.ById[dorm206Id].QuestIds.First();
+        var questSnap = new RaidSnapshot(
+            "woods",
+            PartyLevel: 42,
+            [new PlayerRaidState(42, FrozenSet.Create(aquariusQuestId), FrozenSet<MongoId>.Empty)]);
+
+        ResolvedSettings excludedQuestSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            MaxCombinedKeyMultiplier = 2.0,
+            QuestKeyBoostMultiplier = 10.0,
+            ExcludedKeys = [dorm206Id.ToString()]
+        });
+        ContainerWeightResult excludedQuestRes = baseCtx.WeightPipeline.EvaluateContainer(
+            baseCtx.KeyCatalog.Keys,
+            ContainerFamily.Jacket,
+            questSnap,
+            excludedQuestSettings);
+        Assert.Equal(0, excludedQuestRes.ClampHits); // Excluded key must not register ClampHits!
+
+        ResolvedSettings boostedSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            MaxCombinedKeyMultiplier = 2.0,
+            QuestKeyBoostMultiplier = 10.0,
+            KeyMultipliers = new Dictionary<string, double?> { [dorm206Id.ToString()] = 50.0 }
+        });
+        ContainerWeightResult boostedRes = baseCtx.WeightPipeline.EvaluateContainer(
+            baseCtx.KeyCatalog.Keys,
+            ContainerFamily.Jacket,
+            questSnap,
+            boostedSettings);
+        Assert.Equal(1, boostedRes.ClampHits);
+        int dorm206Idx = baseCtx.KeyCatalog.Keys.ToList().FindIndex(k => k.Id == dorm206Id);
+        ContainerWeightResult neutralQuestRes = baseCtx.WeightPipeline.EvaluateContainer(
+            baseCtx.KeyCatalog.Keys,
+            ContainerFamily.Jacket,
+            new RaidSnapshot("woods", PartyLevel: 42, [new PlayerRaidState(42, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]),
+            ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Balanced" }));
+        // Smart stack (10.0) clamped to 2.0, then multiplied by 50.0 outside clamp -> exact 100.0x!
+        Assert.Equal(100.0, boostedRes.FinalWeights[dorm206Idx] / neutralQuestRes.FinalWeights[dorm206Idx], precision: 6);
+
+        // 3. Post-Stage-3 0.95 container slot-share guard: extreme 1000x boosts never wipe out all non-key barter loot
+        Dictionary<string, double?> extremeBoosts = baseCtx.KeyCatalog.Keys
+            .Where(static k => k.Rarity == KeyRarity.Common)
+            .Take(25)
+            .ToDictionary(static k => k.Id.ToString(), static _ => (double?)1000.0);
+        KeyDescriptor boostedSample = baseCtx.KeyCatalog.Keys.First(static k => k.Rarity == KeyRarity.Common);
+        KeyDescriptor unboostedSample = baseCtx.KeyCatalog.Keys.Where(static k => k.Rarity == KeyRarity.Common).Skip(30).First();
+
+        var extremeBoostCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Maniac",
+            cfg =>
+            {
+                cfg.EnableHomeMapBoost = false;
+                cfg.KeyMultipliers = extremeBoosts;
+            });
+        var guardedJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(
+            extremeBoostCtx,
+            "woods",
+            "Jacket",
+            BalanceConstants.StandardJacketTemplateId);
+        double guardedKeyShare = guardedJacket.TotalKeyAndKeycardWeight / guardedJacket.TotalPoolWeight;
+        Assert.Equal(BalanceConstants.MaxContainerPerSlotKeyShare, guardedKeyShare, precision: 4); // 95% ceiling, >= 5% barter loot kept!
+
+        ItemDistribution[] guardedItems = extremeBoostCtx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.ToArray();
+        double wBoosted = Assert.Single(guardedItems, d => d.Tpl == boostedSample.Id).RelativeProbability!.Value;
+        double wUnboosted = Assert.Single(guardedItems, d => d.Tpl == unboostedSample.Id).RelativeProbability!.Value;
+        Assert.InRange(wBoosted / wUnboosted, 999.0, 1001.0); // Proportional downscaling preserves exact 1000:1 relative odds!
+
+        // 4. Unknown key (593962ca86f774068014d9af) native quest floor on Customs Dead Scav:
+        //    excludedKeys / 0.0 skips floor completely; 0 < userMult < 1 scales effectiveShare = vanillaShare * userMult smoothly (even < 1%!).
+        var baselineZeroDeadScavCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            cfg => cfg.SpawnWeightMultiplier = 0.0,
+            mapId => new RaidSnapshot(mapId, 10, [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]));
+        ItemDistribution[] baseDsItems = baselineZeroDeadScavCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!.ToArray();
+        double baseUnknownShare = Assert.Single(baseDsItems, d => d.Tpl == unknownKeyId).RelativeProbability!.Value
+                                  / baseDsItems.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+        Assert.InRange(baseUnknownShare, 0.0518, 0.0521); // ~5.193%
+
+        foreach (Action<KeysInLootConfig> excludeUnknown in new Action<KeysInLootConfig>[]
+                 {
+                     cfg => { cfg.SpawnWeightMultiplier = 0.0; cfg.ExcludedKeys = [unknownKeyId.ToString()]; },
+                     cfg => { cfg.SpawnWeightMultiplier = 0.0; cfg.KeyMultipliers = new Dictionary<string, double?> { [unknownKeyId.ToString()] = 0.0 }; }
+                 })
+        {
+            var exclUnknownCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+                snapshot,
+                "Balanced",
+                excludeUnknown,
+                mapId => new RaidSnapshot(mapId, 10, [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]));
+            ItemDistribution[] exclDsItems = exclUnknownCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!.ToArray();
+            Assert.DoesNotContain(exclDsItems, d => d.Tpl == unknownKeyId);
+        }
+
+        foreach (double subOneMult in new[] { 0.50, 0.10 })
+        {
+            bool ownsUnknown = false;
+            var dampUnknownCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+                snapshot,
+                "Balanced",
+                cfg =>
+                {
+                    cfg.SpawnWeightMultiplier = 0.0;
+                    cfg.KeyMultipliers = new Dictionary<string, double?> { [unknownKeyId.ToString()] = subOneMult };
+                },
+                mapId => new RaidSnapshot(
+                    mapId,
+                    10,
+                    [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, ownsUnknown ? FrozenSet.Create(unknownKeyId) : FrozenSet<MongoId>.Empty)]));
+
+            ItemDistribution[] dampDsItems = dampUnknownCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!.ToArray();
+            double dampUnknownShare = Assert.Single(dampDsItems, d => d.Tpl == unknownKeyId).RelativeProbability!.Value
+                                      / dampDsItems.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+            Assert.Equal(baseUnknownShare * subOneMult, dampUnknownShare, precision: 5);
+
+            // Once owned, floor releases completely
+            ownsUnknown = true;
+            ItemDistribution[] ownedDsItems = dampUnknownCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!.ToArray();
+            Assert.DoesNotContain(ownedDsItems, d => d.Tpl == unknownKeyId);
+        }
+    }
+
+    [Fact]
+    public async Task LooseLoot_PerKeyOverrides_ShouldZeroNonGuaranteedPureAndMixed_PreserveGuaranteed_ScalePureAndMultiKeyMixed_AndRespectBoostOffGate()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var dorm314Id = new MongoId("5780cf7f2459777de4559322");
+        var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+        var gpuId = new MongoId("57347ca924597744596b4e71");
+
+        var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
+        KeyDescriptor dorm206Desc = ctx.KeyCatalog.ById[dorm206Id];
+        MongoId aquariusQuestId = dorm206Desc.QuestIds.First();
+
+        // 1. EvaluateLooseMultiplier short-circuits excluded keys with wasClamped = false and applies user mult outside MaxCombinedKeyMultiplier
+        var questSnap = new RaidSnapshot(
+            "bigmap",
+            PartyLevel: 42,
+            [new PlayerRaidState(42, FrozenSet.Create(aquariusQuestId), FrozenSet<MongoId>.Empty)]);
+
+        ResolvedSettings exclLooseSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            MaxCombinedKeyMultiplier = 2.0,
+            QuestKeyBoostMultiplier = 10.0,
+            ExcludedKeys = [dorm206Id.ToString()]
+        });
+        Assert.Equal(0.0, ctx.WeightPipeline.EvaluateLooseMultiplier(dorm206Desc, questSnap, exclLooseSettings, out bool exclWasClamped));
+        Assert.False(exclWasClamped);
+
+        ResolvedSettings boostLooseSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            MaxCombinedKeyMultiplier = 2.0,
+            QuestKeyBoostMultiplier = 10.0,
+            KeyMultipliers = new Dictionary<string, double?> { [dorm206Id.ToString()] = 25.0 }
+        });
+        Assert.Equal(50.0, ctx.WeightPipeline.EvaluateLooseMultiplier(dorm206Desc, questSnap, boostLooseSettings, out bool boostWasClamped), precision: 6);
+        Assert.True(boostWasClamped); // Smart rule 10.0 > 2.0 was clamped, then * 25.0 = 50.0
+
+        // 2. Pure, Guaranteed, Single-Key Mixed, Multi-Key Mixed, and Zero-NonKey Mixed behavior
+        var syntheticLoose = new LooseLoot
+        {
+            SpawnpointCount = new SpawnpointCount { Mean = 5.0, Std = 0.0 },
+            SpawnpointsForced =
+            [
+                new Spawnpoint
+                {
+                    LocationId = "forced_spawnpoint_excl",
+                    Probability = 1.0,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "forced_tpl",
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000001"), ComposedKey = "ck_f", Template = unknownKeyId }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_f" }, RelativeProbability = 1.0 }]
+                }
+            ],
+            Spawnpoints =
+            [
+                // (a) Non-guaranteed Pure excluded -> omitted
+                new Spawnpoint
+                {
+                    LocationId = "pure_excl",
+                    Probability = 0.05,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "pure_excl",
+                        IsAlwaysSpawn = false,
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000002"), ComposedKey = "ck_pe", Template = unknownKeyId }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_pe" }, RelativeProbability = 3.0 }]
+                },
+                // (b) Guaranteed Pure (IsAlwaysSpawn=true, Prob=0.30) excluded -> preserved with restored baseline weight
+                new Spawnpoint
+                {
+                    LocationId = "pure_always_excl",
+                    Probability = 0.30,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "pure_always_excl",
+                        IsAlwaysSpawn = true,
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000003"), ComposedKey = "ck_pa", Template = unknownKeyId }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_pa" }, RelativeProbability = 7.0 }]
+                },
+                // (c) Guaranteed Pure (IsAlwaysSpawn=false, Prob=1.0) excluded -> preserved
+                new Spawnpoint
+                {
+                    LocationId = "pure_prob1_excl",
+                    Probability = 1.0,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "pure_prob1_excl",
+                        IsAlwaysSpawn = false,
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000004"), ComposedKey = "ck_p1", Template = unknownKeyId }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_p1" }, RelativeProbability = 4.0 }]
+                },
+                // (d) Non-guaranteed Pure boosted (dorm206 at 10x, baseProb=0.01, LooseKeyMultiplier=4.0 -> m=40.0, cap=0.15)
+                new Spawnpoint
+                {
+                    LocationId = "pure_boosted",
+                    Probability = 0.01,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "pure_boosted",
+                        IsAlwaysSpawn = false,
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000005"), ComposedKey = "ck_pb", Template = dorm206Id }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_pb" }, RelativeProbability = 1.0 }]
+                },
+                // (e) Mixed with excluded key + GPU -> retained, key RelProb = 0, GPU 100% preserved
+                new Spawnpoint
+                {
+                    LocationId = "mixed_excl_gpu",
+                    Probability = 0.20,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "mixed_excl_gpu",
+                        IsAlwaysSpawn = false,
+                        Items =
+                        [
+                            new SptLootItem { Id = new MongoId("680000000000000000000006"), ComposedKey = "ck_mek", Template = unknownKeyId },
+                            new SptLootItem { Id = new MongoId("680000000000000000000007"), ComposedKey = "ck_meg", Template = gpuId }
+                        ]
+                    },
+                    ItemDistribution =
+                    [
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mek" }, RelativeProbability = 20.0 },
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_meg" }, RelativeProbability = 80.0 }
+                    ]
+                },
+                // (f) Single-key Mixed boosted (dorm206 at 10x + GPU) -> stays 1.0x (20 / 80 preserved)
+                new Spawnpoint
+                {
+                    LocationId = "mixed_single_boost",
+                    Probability = 0.20,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "mixed_single_boost",
+                        IsAlwaysSpawn = false,
+                        Items =
+                        [
+                            new SptLootItem { Id = new MongoId("680000000000000000000008"), ComposedKey = "ck_msk", Template = dorm206Id },
+                            new SptLootItem { Id = new MongoId("680000000000000000000009"), ComposedKey = "ck_msg", Template = gpuId }
+                        ]
+                    },
+                    ItemDistribution =
+                    [
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_msk" }, RelativeProbability = 20.0 },
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_msg" }, RelativeProbability = 80.0 }
+                    ]
+                },
+                // (g) Multi-key Mixed boosted (dorm206 at 10x, dorm314 at 1x, + GPU) -> total key mass stays 20.0, intra-key shifts 10:1!
+                new Spawnpoint
+                {
+                    LocationId = "mixed_multi_boost",
+                    Probability = 0.20,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "mixed_multi_boost",
+                        IsAlwaysSpawn = false,
+                        Items =
+                        [
+                            new SptLootItem { Id = new MongoId("68000000000000000000000a"), ComposedKey = "ck_mm1", Template = dorm206Id },
+                            new SptLootItem { Id = new MongoId("68000000000000000000000b"), ComposedKey = "ck_mm2", Template = dorm314Id },
+                            new SptLootItem { Id = new MongoId("68000000000000000000000c"), ComposedKey = "ck_mmg", Template = gpuId }
+                        ]
+                    },
+                    ItemDistribution =
+                    [
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mm1" }, RelativeProbability = 10.0 },
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mm2" }, RelativeProbability = 10.0 },
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mmg" }, RelativeProbability = 80.0 }
+                    ]
+                }
+            ]
+        };
+
+        var neutralSnap = new RaidSnapshot("bigmap", PartyLevel: 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]);
+        ResolvedSettings overrideSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            EnableLevelScaling = false,
+            ExcludedKeys = [unknownKeyId.ToString()],
+            KeyMultipliers = new Dictionary<string, double?> { [dorm206Id.ToString()] = 10.0 }
+        });
+
+        LooseLoot transformed = ctx.LooseLootFeature.BuildTransformedLooseLoot(syntheticLoose, neutralSnap, overrideSettings);
+        Assert.Single(transformed.SpawnpointsForced!); // SpawnpointsForced preserved untouched
+
+        Spawnpoint[] retained = transformed.Spawnpoints!.ToArray();
+        Assert.DoesNotContain(retained, static sp => sp.LocationId == "pure_excl");
+
+        Spawnpoint alwaysSpot = Assert.Single(retained, static sp => sp.LocationId == "pure_always_excl");
+        Assert.Equal(0.30, alwaysSpot.Probability!.Value, precision: 9);
+        Assert.Equal(7.0, alwaysSpot.ItemDistribution!.Single().RelativeProbability!.Value, precision: 9);
+
+        Spawnpoint prob1Spot = Assert.Single(retained, static sp => sp.LocationId == "pure_prob1_excl");
+        Assert.Equal(1.0, prob1Spot.Probability!.Value, precision: 9);
+        Assert.Equal(4.0, prob1Spot.ItemDistribution!.Single().RelativeProbability!.Value, precision: 9);
+
+        Spawnpoint boostedPure = Assert.Single(retained, static sp => sp.LocationId == "pure_boosted");
+        double expectedPureProb = LooseLootFeature.ComputeSaturatedLooseProbability(0.01, 4.0 * 10.0, 0.15);
+        Assert.Equal(expectedPureProb, boostedPure.Probability!.Value, precision: 9);
+
+        Spawnpoint mixedExcl = Assert.Single(retained, static sp => sp.LocationId == "mixed_excl_gpu");
+        Assert.Equal(0.20, mixedExcl.Probability!.Value, precision: 9);
+        LooseLootItemDistribution[] mixedExclDists = mixedExcl.ItemDistribution!.ToArray();
+        Assert.Equal(0.0, mixedExclDists[0].RelativeProbability!.Value, precision: 9);
+        Assert.Equal(80.0, mixedExclDists[1].RelativeProbability!.Value, precision: 9);
+
+        Spawnpoint mixedSingle = Assert.Single(retained, static sp => sp.LocationId == "mixed_single_boost");
+        LooseLootItemDistribution[] mixedSingleDists = mixedSingle.ItemDistribution!.ToArray();
+        Assert.Equal(20.0, mixedSingleDists[0].RelativeProbability!.Value, precision: 9);
+        Assert.Equal(80.0, mixedSingleDists[1].RelativeProbability!.Value, precision: 9);
+
+        Spawnpoint mixedMulti = Assert.Single(retained, static sp => sp.LocationId == "mixed_multi_boost");
+        LooseLootItemDistribution[] mixedMultiDists = mixedMulti.ItemDistribution!.ToArray();
+        Assert.Equal(20.0, mixedMultiDists[0].RelativeProbability!.Value + mixedMultiDists[1].RelativeProbability!.Value, precision: 9);
+        Assert.Equal(10.0, mixedMultiDists[0].RelativeProbability!.Value / mixedMultiDists[1].RelativeProbability!.Value, precision: 6);
+        Assert.Equal(80.0, mixedMultiDists[2].RelativeProbability!.Value, precision: 9);
+
+        // 3. enableLooseKeyBoost: false remains a strict zero-touch loose-loot gate even when overrides are configured
+        ResolvedSettings boostOffSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            EnableLooseKeyBoost = false,
+            ExcludedKeys = [unknownKeyId.ToString()],
+            KeyMultipliers = new Dictionary<string, double?> { [dorm206Id.ToString()] = 10.0 }
+        });
+        LooseLoot untouched = ctx.LooseLootFeature.BuildTransformedLooseLoot(syntheticLoose, neutralSnap, boostOffSettings);
+        Assert.Same(syntheticLoose, untouched);
+    }
+
+    [SptDataFact]
+    public async Task LiveSptData_PerKeyOverrideWholeRaidMatrix_ShouldEnforceRemovalSubOneBoostMaxAndSpecialKeyInvariantsAcrossFiveMaps()
+    {
+        string sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH")!;
+        Assert.False(string.IsNullOrWhiteSpace(sptDataPath));
+        Assert.True(Directory.Exists(sptDataPath));
+
+        // Special & target keys verified against live SPT 4.1.6 data
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");              // 1-use, Common, Customs Dead Scav floor + StaticForced
+        var machineryKeyId = new MongoId("5937ee6486f77408994ba448");            // 1-use, Common, Customs Dorms 205 OtherStatic + Mixed GPU >=cap (0.3607/0.3545)
+        var dorm314KeyId = new MongoId("5780cf7f2459777de4559322");              // Apex, 4 pure loose spots on Customs
+        var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");              // Common, quest key on Customs
+        var dorm110KeyId = new MongoId("59136e1e86f774432f15d133");              // Common, in Customs Mixed GPU pool
+        var backupHideoutKeyId = new MongoId("6398fd8ad3de3849057f5128");        // 1-use, Common, Streets StaticForced (SportBag)
+        var rustedBloodyKeyId = new MongoId("64d4b23dc1b37504b41ac2b6");         // 1-use, Apex, 2 pure loose spots on Streets
+        var dormOverseerKeyId = new MongoId("664d4b0103ef2c61246afb56");         // SuperRare, Shoreline pure non-always 0.0942 + 3 IsAlwaysSpawn spots
+        var labsAccessCardId = new MongoId("5c94bbff86f7747ee735c08f");          // 1-use, SuperRare keycard, IsMapEntryKey
+        var redKeycardId = new MongoId("5c1d0efb86f7744baf2e7b7b");              // Apex keycard, Shoreline & Labs pure loose + Safe-only on Balanced
+        var blueKeycardId = new MongoId("5c1d0c5f86f7744bb2683cf0");             // Apex keycard, Shoreline & Labs pure loose
+        var yellowKeycardId = new MongoId("5c1d0d6d86f7744bb2683e1f");           // Apex keycard, Shoreline & Labs pure loose
+        var corpseRoomKeyId = new MongoId("679bab714e9ca6b3d80586b4");           // 1-use, SuperRare, Labyrinth 6 IsAlwaysSpawn loose spots
+        var relaxationKeyId = new MongoId("6582dbf0b8d7830efc45016f");           // cap=1, Streets 31 IsAlwaysSpawn loose spots
+        var skybridgeKeyId = new MongoId("63a39e1d234195315d4020bd");            // cap=1, 1-use, Streets SpawnpointsForced + 19 Mixed spots
+        var labsResidentialCardId = new MongoId("6711039f9e648049e50b3307");     // cap=1, Labs 11 IsAlwaysSpawn loose spots
+        var puzzleSecretExtractId = new MongoId("67e183377c6c2011970f3149");     // 1 RUB uncataloged puzzle key (Labyrinth Jacket, non-blacklisted)
+        var puzzleValveId = new MongoId("678fa929819ddc4c350c0317");             // 1 RUB uncataloged puzzle key (Labyrinth Jacket + 5 loose spots, non-blacklisted)
+        var gpuTemplateId = new MongoId("57347ca924597744596b4e71");             // Non-key GPU in Customs Mixed pools
+
+        MongoId[] tracked =
+        [
+            BalanceConstants.StandardJacketTemplateId,
+            BalanceConstants.LabyrinthJacketTemplateId,
+            BalanceConstants.FilingCabinetDrawerTemplateId,
+            BalanceConstants.StandardDuffleBagTemplateId,
+            BalanceConstants.StandardSafeTemplateId,
+            BalanceConstants.StandardDeadScavTemplateId,
+            BalanceConstants.LabyrinthDeadScavTemplateId,
+            BalanceConstants.ExcludedCashOnlyTellerSafeBankId,
+        ];
+
+        (string Map, string Label, int Raids)[] fiveMaps =
+        [
+            ("bigmap", "Customs", 20),
+            ("tarkovstreets", "Streets", 10),
+            ("shoreline", "Shoreline", 15),
+            ("laboratory", "Labs", 15),
+            ("labyrinth", "Labyrinth", 20),
+        ];
+
+        // Player owns 1-use keys (Machinery, Rusted Bloody, Labs Access) so OwnedKeyDampeningFeature exempts them (1.0x),
+        // proving explicit user overrides still govern 1-use keys; Unknown key stays unowned so its Dead Scav floor stays active.
+        FrozenSet<MongoId> ownedOneUseKeys = FrozenSet.Create(machineryKeyId, rustedBloodyKeyId, labsAccessCardId);
+        RaidSnapshot MakePlayerSnapshot(string mapId) => new(
+            mapId,
+            PartyLevel: 22,
+            [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, ownedOneUseKeys)]);
+
+        static double GetStaticPoolWeight(RealSptRaidEngineHarness h, string map, MongoId containerId, MongoId itemTpl)
+        {
+            StaticLootDetails det = h.LocationTable.GetLocation(map)!.StaticLoot!.Value![containerId];
+            return det.ItemDistribution!
+                .Where(d => d.Tpl == itemTpl)
+                .Sum(static d => (double)(d.RelativeProbability ?? 0f));
+        }
+
+        static double GetStaticPoolShare(RealSptRaidEngineHarness h, string map, MongoId containerId, MongoId itemTpl)
+        {
+            StaticLootDetails det = h.LocationTable.GetLocation(map)!.StaticLoot!.Value![containerId];
+            double total = det.ItemDistribution!.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+            double itemW = det.ItemDistribution!.Where(d => d.Tpl == itemTpl).Sum(static d => (double)(d.RelativeProbability ?? 0f));
+            return total > 0.0 ? itemW / total : 0.0;
+        }
+
+        static double GetStaticKeySlotShare(RealSptRaidEngineHarness h, string map, MongoId containerId)
+        {
+            StaticLootDetails det = h.LocationTable.GetLocation(map)!.StaticLoot!.Value![containerId];
+            double total = det.ItemDistribution!.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+            double keyW = det.ItemDistribution!.Where(d => h.KeyCatalog.ById.ContainsKey(d.Tpl)).Sum(static d => (double)(d.RelativeProbability ?? 0f));
+            return total > 0.0 ? keyW / total : 0.0;
+        }
+
+        static int GetCopies(WholeRaidSummaryStats stats, MongoId tplId) =>
+            stats.SpawnedKeys.FirstOrDefault(k => k.TemplateId == tplId)?.TotalCopies ?? 0;
+
+        static int GetSourceCopies(WholeRaidSummaryStats stats, MongoId tplId, params string[] sources)
+        {
+            RealRaidKeySpawnStats? entry = stats.SpawnedKeys.FirstOrDefault(k => k.TemplateId == tplId);
+            if (entry == null)
+            {
+                return 0;
+            }
+
+            int sum = 0;
+            foreach (string src in sources)
+            {
+                sum += entry.Sources.GetValueOrDefault(src, 0);
+            }
+
+            return sum;
+        }
+
+        static int GetTargetContainerCopies(WholeRaidSummaryStats stats, MongoId tplId) =>
+            GetSourceCopies(stats, tplId, "Jacket", "Drawer", "Duffle", "Safe", "DeadScav");
+
+        static int GetNonSafeTargetContainerCopies(WholeRaidSummaryStats stats, MongoId tplId) =>
+            GetSourceCopies(stats, tplId, "Jacket", "Drawer", "Duffle", "DeadScav");
+
+        static void AssertZeroGeneratorWarningsOrErrors(RealSptRaidEngineHarness h, string scenario)
+        {
+            var problems = h.GeneratorLogEntries
+                .Where(static e => e.Level is "Warning" or "Error"
+                                   || e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            Assert.True(
+                problems.Length == 0,
+                $"[{scenario}] Expected 0 LocationLootGenerator warnings/errors, found {problems.Length}: "
+                + string.Join(" | ", problems.Take(5).Select(static p => $"{p.Level}: {p.Message}")));
+        }
+
+        static List<(string Id, double Prob, double GpuWeight, double GpuShare, double CatalogKeyWeight, double MachineryWeight, double Dorm110Weight)>
+            InspectCustomsMixedGpuPools(RealSptRaidEngineHarness h, MongoId gpuTpl, MongoId machTpl, MongoId dorm110Tpl)
+        {
+            var results = new List<(string, double, double, double, double, double, double)>();
+            foreach (Spawnpoint sp in h.LocationTable.Bigmap!.LooseLoot!.Value!.Spawnpoints!)
+            {
+                var rootByCk = (sp.Template?.Items ?? [])
+                    .Where(static it => string.IsNullOrEmpty(it.ParentId))
+                    .ToDictionary(
+                        static it => !string.IsNullOrEmpty(it.ComposedKey) ? it.ComposedKey : it.Id.ToString(),
+                        static it => it.Template,
+                        StringComparer.Ordinal);
+                if (!rootByCk.ContainsValue(gpuTpl) || !rootByCk.ContainsValue(machTpl))
+                {
+                    continue;
+                }
+
+                double totalW = 0.0;
+                double gpuW = 0.0;
+                double catKeyW = 0.0;
+                double machW = 0.0;
+                double d110W = 0.0;
+                foreach (LooseLootItemDistribution dist in sp.ItemDistribution ?? [])
+                {
+                    double rp = dist.RelativeProbability ?? 0.0;
+                    totalW += rp;
+                    if (dist.ComposedKey?.Key is { } ck && rootByCk.TryGetValue(ck, out MongoId tpl))
+                    {
+                        if (tpl == gpuTpl)
+                        {
+                            gpuW += rp;
+                        }
+
+                        if (h.KeyCatalog.ById.ContainsKey(tpl))
+                        {
+                            catKeyW += rp;
+                        }
+
+                        if (tpl == machTpl)
+                        {
+                            machW += rp;
+                        }
+
+                        if (tpl == dorm110Tpl)
+                        {
+                            d110W += rp;
+                        }
+                    }
+                }
+
+                results.Add((sp.Template?.Id ?? string.Empty, sp.Probability ?? 0.0, gpuW, totalW > 0.0 ? gpuW / totalW : 0.0, catKeyW, machW, d110W));
+            }
+
+            return results;
+        }
+
+        static double? FindLooseSpotProbability(RealSptRaidEngineHarness h, string map, string templateIdPrefix)
+        {
+            Spawnpoint? sp = h.LocationTable.GetLocation(map)!.LooseLoot!.Value!.Spawnpoints!
+                .FirstOrDefault(s => s.Template?.Id?.StartsWith(templateIdPrefix, StringComparison.Ordinal) == true
+                                     && s.Template?.IsAlwaysSpawn != true);
+            return sp?.Probability;
+        }
+
+        void LogScenarioMapRates(string scenario, string mapLabel, WholeRaidSummaryStats s)
+        {
+            double jacketPer100 = s.FamilyStats["Jacket"].RandomPer100;
+            double drawerPer100 = s.FamilyStats["FilingCabinetDrawer"].RandomPer100;
+            double safePer100 = s.FamilyStats["Safe"].RandomPer100;
+            double scavPer100 = s.FamilyStats["DeadScav"].RandomPer100;
+            _output.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"[Matrix] {scenario,-18} | {mapLabel,-9} ({s.RaidsSimulated,2}r) | tot={s.AvgTotalKeysPerRaid:F2}/r (ctr={s.AvgContainerKeysPerRaid:F2}, loose={s.AvgLooseKeysPerRaid:F2}) | Jkt={jacketPer100:F1} Drw={drawerPer100:F1} Saf={safePer100:F1} Scv={scavPer100:F1}/100 | cap1Ctr={s.CappedWorldKeyContainerDrops}"));
+        }
+
+        // ---------------------------------------------------------------------
+        // 1. BASELINE (Balanced, no overrides) across all 5 maps
+        // ---------------------------------------------------------------------
+        var baselineByMap = new Dictionary<string, WholeRaidSummaryStats>(StringComparer.Ordinal);
+        double baseUnknownDeadScavShare;
+        double baseCustomsMachineryJacketW;
+        double baseCustomsDorm206JacketW;
+        double baseCustomsDorm110JacketW;
+        double baseCustomsLabsAccessJacketW;
+        double baseCustomsRedSafeW;
+        double baseLabJacketSecretPuzzleW;
+        double baseLabJacketValvePuzzleW;
+        double baseOverseerProb;
+        List<(string Id, double Prob, double GpuWeight, double GpuShare, double CatalogKeyWeight, double MachineryWeight, double Dorm110Weight)> baseMixedGpuPools;
+
+        {
+            var baseline = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                snapshotFactory: MakePlayerSnapshot);
+
+            Assert.Equal(217, baseline.KeyCatalog.Keys.Count);
+            Assert.False(baseline.KeyCatalog.ById.ContainsKey(puzzleSecretExtractId));
+            Assert.False(baseline.KeyCatalog.ById.ContainsKey(puzzleValveId));
+
+            foreach (var (map, label, raids) in fiveMaps)
+            {
+                WholeRaidSummaryStats stats = baseline.SimulateWholeRaids(map, raids, tracked);
+                baselineByMap[map] = stats;
+                Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
+                LogScenarioMapRates("Baseline-Balanced", label, stats);
+            }
+            AssertZeroGeneratorWarningsOrErrors(baseline, "Baseline-Balanced");
+
+            baseUnknownDeadScavShare = GetStaticPoolShare(baseline, "bigmap", BalanceConstants.StandardDeadScavTemplateId, unknownKeyId);
+            Assert.InRange(baseUnknownDeadScavShare, 0.0518, 0.0550); // >= 5.193% native quest floor while unowned
+            baseCustomsMachineryJacketW = GetStaticPoolWeight(baseline, "bigmap", BalanceConstants.StandardJacketTemplateId, machineryKeyId);
+            baseCustomsDorm206JacketW = GetStaticPoolWeight(baseline, "bigmap", BalanceConstants.StandardJacketTemplateId, dorm206KeyId);
+            baseCustomsDorm110JacketW = GetStaticPoolWeight(baseline, "bigmap", BalanceConstants.StandardJacketTemplateId, dorm110KeyId);
+            baseCustomsLabsAccessJacketW = GetStaticPoolWeight(baseline, "bigmap", BalanceConstants.StandardJacketTemplateId, labsAccessCardId);
+            baseCustomsRedSafeW = GetStaticPoolWeight(baseline, "bigmap", BalanceConstants.StandardSafeTemplateId, redKeycardId);
+            baseLabJacketSecretPuzzleW = GetStaticPoolWeight(baseline, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, puzzleSecretExtractId);
+            baseLabJacketValvePuzzleW = GetStaticPoolWeight(baseline, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, puzzleValveId);
+            Assert.True(baseLabJacketSecretPuzzleW > 0.0 && baseLabJacketValvePuzzleW > 0.0);
+            Assert.Equal(0.0, GetStaticPoolWeight(baseline, "bigmap", BalanceConstants.StandardJacketTemplateId, redKeycardId));
+            Assert.True(baseCustomsRedSafeW > 0.0);
+
+            double? maybeBaseOverseer = FindLooseSpotProbability(baseline, "shoreline", "ashor_champ_key");
+            Assert.NotNull(maybeBaseOverseer);
+            baseOverseerProb = maybeBaseOverseer!.Value;
+            Assert.True(baseOverseerProb > 0.12); // Baseline (cap=0.15) boosted 0.0942 -> ~0.132
+
+            baseMixedGpuPools = InspectCustomsMixedGpuPools(baseline, gpuTemplateId, machineryKeyId, dorm110KeyId);
+            Assert.Equal(2, baseMixedGpuPools.Count);
+            Assert.All(baseMixedGpuPools, static p => Assert.True(p.Prob >= 0.35 && p.GpuWeight > 0.0 && p.MachineryWeight > 0.0));
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. REMOVE (excludedKeys + 0.0 canonicalization) across all 5 maps
+        // ---------------------------------------------------------------------
+        {
+            var removeHarness = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: cfg =>
+                {
+                    cfg.ExcludedKeys =
+                    [
+                        unknownKeyId.ToString(),
+                        relaxationKeyId.ToString(),
+                        backupHideoutKeyId.ToString(),
+                        dorm314KeyId.ToString(),
+                        blueKeycardId.ToString(),
+                        corpseRoomKeyId.ToString(),
+                        puzzleSecretExtractId.ToString(),
+                    ];
+                    cfg.KeyMultipliers = new Dictionary<string, double?>
+                    {
+                        [machineryKeyId.ToString()] = 0.0,
+                        [skybridgeKeyId.ToString()] = 0.0,
+                        [labsResidentialCardId.ToString()] = 0.0,
+                        [rustedBloodyKeyId.ToString()] = 0.0,
+                        [redKeycardId.ToString()] = 0.0,
+                        [puzzleValveId.ToString()] = 0.0,
+                    };
+                },
+                snapshotFactory: MakePlayerSnapshot);
+
+            Assert.Equal(0.0, GetStaticPoolWeight(removeHarness, "bigmap", BalanceConstants.StandardDeadScavTemplateId, unknownKeyId));
+            Assert.Equal(0.0, GetStaticPoolWeight(removeHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, machineryKeyId));
+            Assert.Equal(0.0, GetStaticPoolWeight(removeHarness, "bigmap", BalanceConstants.StandardSafeTemplateId, redKeycardId));
+            Assert.Equal(0.0, GetStaticPoolWeight(removeHarness, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, corpseRoomKeyId));
+            Assert.Equal(baseLabJacketSecretPuzzleW, GetStaticPoolWeight(removeHarness, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, puzzleSecretExtractId), precision: 6);
+            Assert.Equal(baseLabJacketValvePuzzleW, GetStaticPoolWeight(removeHarness, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, puzzleValveId), precision: 6);
+
+            var removeMixedGpuPools = InspectCustomsMixedGpuPools(removeHarness, gpuTemplateId, machineryKeyId, dorm110KeyId);
+            Assert.Equal(baseMixedGpuPools.Count, removeMixedGpuPools.Count);
+            for (int i = 0; i < baseMixedGpuPools.Count; i++)
+            {
+                Assert.Equal(baseMixedGpuPools[i].Prob, removeMixedGpuPools[i].Prob, precision: 9);
+                Assert.Equal(baseMixedGpuPools[i].GpuWeight, removeMixedGpuPools[i].GpuWeight, precision: 9);
+                Assert.True(removeMixedGpuPools[i].GpuShare >= baseMixedGpuPools[i].GpuShare - 1e-9);
+                Assert.Equal(0.0, removeMixedGpuPools[i].MachineryWeight, precision: 9);
+            }
+
+            foreach (var (map, label, raids) in fiveMaps)
+            {
+                WholeRaidSummaryStats stats = removeHarness.SimulateWholeRaids(map, raids, tracked);
+                Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
+
+                // Excluded non-forced keys produce 0 container & 0 loose drops across every map
+                Assert.Equal(0, GetCopies(stats, dorm314KeyId));
+                Assert.Equal(0, GetCopies(stats, rustedBloodyKeyId));
+                Assert.Equal(0, GetCopies(stats, redKeycardId));
+                Assert.Equal(0, GetCopies(stats, blueKeycardId));
+                Assert.Equal(0, GetTargetContainerCopies(stats, machineryKeyId));
+                Assert.Equal(0, GetSourceCopies(stats, machineryKeyId, "Loose-Rolled"));
+                Assert.Equal(0, GetTargetContainerCopies(stats, corpseRoomKeyId));
+
+                if (map == "bigmap")
+                {
+                    // Unknown key: 0 random Dead Scav/target container drops; StaticForced Dead Scav still yields 1/raid!
+                    int forcedDeadScav = stats.ContainerStats[BalanceConstants.StandardDeadScavTemplateId].ForcedKeysSpawned;
+                    Assert.Equal(raids, forcedDeadScav);
+                    Assert.Equal(raids, GetCopies(stats, unknownKeyId));
+                    Assert.Equal(raids, GetSourceCopies(stats, unknownKeyId, "DeadScav"));
+                    // Machinery key: Dorms 205 OtherStatic quest jacket still spawns untouched while calibrated containers & Mixed GPU stay 0!
+                    Assert.True(GetSourceCopies(stats, machineryKeyId, "Static") > 0);
+                }
+                else if (map == "tarkovstreets")
+                {
+                    // Backup hideout key StaticForced SportBag + Skybridge SpawnpointsForced + Relaxation IsAlwaysSpawn survive!
+                    int forcedDuffle = stats.ContainerStats[BalanceConstants.StandardDuffleBagTemplateId].ForcedKeysSpawned;
+                    Assert.Equal(raids, forcedDuffle);
+                    Assert.Equal(raids, GetCopies(stats, backupHideoutKeyId));
+                    Assert.Equal(raids, GetSourceCopies(stats, skybridgeKeyId, "Loose-Forced"));
+                    Assert.Equal(0, GetSourceCopies(stats, skybridgeKeyId, "Loose-Rolled"));
+                    int relaxLoose = GetSourceCopies(stats, relaxationKeyId, "Loose-Forced");
+                    Assert.InRange(relaxLoose, 1, raids);
+                }
+                else if (map == "laboratory")
+                {
+                    int resLoose = GetSourceCopies(stats, labsResidentialCardId, "Loose-Forced");
+                    Assert.InRange(resLoose, 1, raids);
+                }
+                else if (map == "labyrinth")
+                {
+                    // Corpse room key (IsAlwaysSpawn) & 1 RUB non-blacklisted puzzle key (valve) survive untouched on Labyrinth!
+                    Assert.True(GetSourceCopies(stats, corpseRoomKeyId, "Loose-Forced") > 0);
+                    Assert.True(GetCopies(stats, puzzleValveId) > 0);
+                }
+
+                LogScenarioMapRates("Remove-Excl+0.0", label, stats);
+            }
+            AssertZeroGeneratorWarningsOrErrors(removeHarness, "Remove-Excl+0.0");
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. SUB-1 (0.10, 0.25, 0.50 + Unknown key 0.25 floor + Shoreline >=cap dampen)
+        // ---------------------------------------------------------------------
+        double subOneOverseerProb;
+        {
+            var subOneHarness = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: cfg =>
+                {
+                    cfg.MaxLooseKeyProbability = 0.08; // Puts Shoreline Dorm overseer 0.0942 >= cap
+                    cfg.KeyMultipliers = new Dictionary<string, double?>
+                    {
+                        [machineryKeyId.ToString()] = 0.10,          // 1-use owned -> 0.10x (not blocked by 1-use exemption)
+                        [labsAccessCardId.ToString()] = 0.10,        // 1-use owned -> 0.10x
+                        [dormOverseerKeyId.ToString()] = 0.10,       // Shoreline >=cap spot: 4.0 * 0.10 = 0.40x -> dampens 0.0942 -> 0.0377!
+                        [unknownKeyId.ToString()] = 0.25,            // Customs Dead Scav floor scales to 0.25 * vanillaShare (~1.30%)
+                        [dorm206KeyId.ToString()] = 0.25,            // 0.25x
+                        [dorm110KeyId.ToString()] = 0.50,            // 0.50x
+                        [backupHideoutKeyId.ToString()] = 0.50,      // 1-use -> 0.50x
+                        [puzzleValveId.ToString()] = 0.10,           // 1 RUB puzzle key -> untouched
+                    };
+                },
+                snapshotFactory: MakePlayerSnapshot);
+
+            // Exact live pool ratio verification for 0.10, 0.25, 0.50 + Unknown key floor scaling + >=cap dampening
+            Assert.Equal(baseCustomsMachineryJacketW * 0.10, GetStaticPoolWeight(subOneHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, machineryKeyId), precision: 3);
+            Assert.Equal(baseCustomsLabsAccessJacketW * 0.10, GetStaticPoolWeight(subOneHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, labsAccessCardId), precision: 3);
+            Assert.Equal(baseCustomsDorm206JacketW * 0.25, GetStaticPoolWeight(subOneHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, dorm206KeyId), precision: 3);
+            Assert.Equal(baseCustomsDorm110JacketW * 0.50, GetStaticPoolWeight(subOneHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, dorm110KeyId), precision: 3);
+            Assert.Equal(baseLabJacketValvePuzzleW, GetStaticPoolWeight(subOneHarness, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, puzzleValveId), precision: 6);
+
+            double subOneUnknownShare = GetStaticPoolShare(subOneHarness, "bigmap", BalanceConstants.StandardDeadScavTemplateId, unknownKeyId);
+            Assert.InRange(subOneUnknownShare, baseUnknownDeadScavShare * 0.23, baseUnknownDeadScavShare * 0.27);
+
+            double? maybeSubOneOverseer = FindLooseSpotProbability(subOneHarness, "shoreline", "ashor_champ_key");
+            Assert.NotNull(maybeSubOneOverseer);
+            subOneOverseerProb = maybeSubOneOverseer!.Value;
+            Assert.InRange(subOneOverseerProb, 0.037, 0.039); // SubOne (cap=0.08, 4.0*0.10=0.40x) dampened 0.0942 -> ~0.0377
+
+            var subOneMixedGpuPools = InspectCustomsMixedGpuPools(subOneHarness, gpuTemplateId, machineryKeyId, dorm110KeyId);
+            for (int i = 0; i < baseMixedGpuPools.Count; i++)
+            {
+                Assert.Equal(baseMixedGpuPools[i].Prob, subOneMixedGpuPools[i].Prob, precision: 9);
+                Assert.True(subOneMixedGpuPools[i].GpuShare >= baseMixedGpuPools[i].GpuShare - 1e-9);
+                Assert.Equal(baseMixedGpuPools[i].MachineryWeight * 0.10, subOneMixedGpuPools[i].MachineryWeight, precision: 6);
+            }
+
+            foreach (var (map, label, raids) in fiveMaps)
+            {
+                WholeRaidSummaryStats stats = subOneHarness.SimulateWholeRaids(map, raids, tracked);
+                Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
+                if (map == "bigmap")
+                {
+                    Assert.Equal(raids, stats.ContainerStats[BalanceConstants.StandardDeadScavTemplateId].ForcedKeysSpawned);
+                }
+
+                LogScenarioMapRates("SubOne-0.1/0.25/0.5", label, stats);
+            }
+            AssertZeroGeneratorWarningsOrErrors(subOneHarness, "SubOne-0.1/0.25/0.5");
+        }
+
+        // ---------------------------------------------------------------------
+        // 4. 10x BOOST (Balanced, maxLooseKeyProbability=0.08 to verify >=cap untouched)
+        // ---------------------------------------------------------------------
+        {
+            var boost10xHarness = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: cfg =>
+                {
+                    cfg.MaxLooseKeyProbability = 0.08;
+                    cfg.KeyMultipliers = new Dictionary<string, double?>
+                    {
+                        [machineryKeyId.ToString()] = 10.0,
+                        [dorm314KeyId.ToString()] = 10.0,
+                        [redKeycardId.ToString()] = 10.0,
+                        [rustedBloodyKeyId.ToString()] = 10.0,
+                        [dormOverseerKeyId.ToString()] = 10.0,
+                        [corpseRoomKeyId.ToString()] = 10.0,
+                        [relaxationKeyId.ToString()] = 10.0,
+                        [skybridgeKeyId.ToString()] = 10.0,
+                        [labsResidentialCardId.ToString()] = 10.0,
+                        [puzzleSecretExtractId.ToString()] = 10.0,
+                    };
+                },
+                snapshotFactory: MakePlayerSnapshot);
+
+            Assert.Equal(baseCustomsMachineryJacketW * 10.0, GetStaticPoolWeight(boost10xHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, machineryKeyId), precision: 2);
+            Assert.Equal(baseCustomsRedSafeW * 10.0, GetStaticPoolWeight(boost10xHarness, "bigmap", BalanceConstants.StandardSafeTemplateId, redKeycardId), precision: 2);
+            Assert.Equal(0.0, GetStaticPoolWeight(boost10xHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, redKeycardId)); // Balanced non-Safe = 0!
+            Assert.Equal(baseLabJacketSecretPuzzleW, GetStaticPoolWeight(boost10xHarness, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, puzzleSecretExtractId), precision: 6);
+
+            // Shoreline >=cap pure spot (vanilla 0.0942 >= cap 0.08) stays strictly untouched even at 10x,
+            // and subOne (0.40x effective) equals exact 0.40x of that untouched vanilla probability!
+            double? boost10xOverseerProb = FindLooseSpotProbability(boost10xHarness, "shoreline", "ashor_champ_key");
+            Assert.NotNull(boost10xOverseerProb);
+            Assert.InRange(boost10xOverseerProb!.Value, 0.094, 0.095);
+            Assert.True(boost10xOverseerProb.Value < baseOverseerProb);
+            Assert.Equal(boost10xOverseerProb.Value * (4.0 * 0.10), subOneOverseerProb, precision: 6);
+
+            // Customs Mixed GPU pool preserves 100% GPU share & outer Probability while shifting Machinery intra-key share ~10x vs Dorm 110
+            var boost10xMixedGpu = InspectCustomsMixedGpuPools(boost10xHarness, gpuTemplateId, machineryKeyId, dorm110KeyId);
+            for (int i = 0; i < baseMixedGpuPools.Count; i++)
+            {
+                Assert.Equal(baseMixedGpuPools[i].Prob, boost10xMixedGpu[i].Prob, precision: 9);
+                Assert.Equal(baseMixedGpuPools[i].GpuShare, boost10xMixedGpu[i].GpuShare, precision: 9);
+                Assert.True(boost10xMixedGpu[i].CatalogKeyWeight <= baseMixedGpuPools[i].CatalogKeyWeight + 1e-6);
+                if (baseMixedGpuPools[i].Dorm110Weight > 0.0)
+                {
+                    double baseRatio = baseMixedGpuPools[i].MachineryWeight / baseMixedGpuPools[i].Dorm110Weight;
+                    double modRatio = boost10xMixedGpu[i].MachineryWeight / boost10xMixedGpu[i].Dorm110Weight;
+                    Assert.Equal(baseRatio * 10.0, modRatio, precision: 4);
+                }
+            }
+
+            foreach (var (map, label, raids) in fiveMaps)
+            {
+                WholeRaidSummaryStats stats = boost10xHarness.SimulateWholeRaids(map, raids, tracked);
+                Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
+                Assert.Equal(0, GetNonSafeTargetContainerCopies(stats, redKeycardId));
+                LogScenarioMapRates("Boost-10x-Balanced", label, stats);
+            }
+            AssertZeroGeneratorWarningsOrErrors(boost10xHarness, "Boost-10x-Balanced");
+        }
+
+        // ---------------------------------------------------------------------
+        // 5. MAX 1000x (Balanced) across all 5 maps
+        // ---------------------------------------------------------------------
+        {
+            var max1000xBalanced = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: cfg =>
+                {
+                    cfg.KeyMultipliers = new Dictionary<string, double?>
+                    {
+                        [machineryKeyId.ToString()] = 1000.0,
+                        [redKeycardId.ToString()] = 1000.0,
+                        [rustedBloodyKeyId.ToString()] = 1000.0,
+                        [corpseRoomKeyId.ToString()] = 1000.0,
+                        [relaxationKeyId.ToString()] = 1000.0,
+                        [skybridgeKeyId.ToString()] = 1000.0,
+                        [labsResidentialCardId.ToString()] = 1000.0,
+                        [puzzleValveId.ToString()] = 1000.0,
+                    };
+                },
+                snapshotFactory: MakePlayerSnapshot);
+
+            Assert.Equal(0.0, GetStaticPoolWeight(max1000xBalanced, "bigmap", BalanceConstants.StandardJacketTemplateId, redKeycardId));
+            Assert.Equal(baseLabJacketValvePuzzleW, GetStaticPoolWeight(max1000xBalanced, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, puzzleValveId), precision: 6);
+            Assert.InRange(GetStaticKeySlotShare(max1000xBalanced, "bigmap", BalanceConstants.StandardJacketTemplateId), 0.70, BalanceConstants.MaxContainerPerSlotKeyShare + 1e-6);
+            Assert.InRange(GetStaticKeySlotShare(max1000xBalanced, "bigmap", BalanceConstants.StandardSafeTemplateId), 0.05, BalanceConstants.MaxContainerPerSlotKeyShare + 1e-6);
+
+            var maxMixedGpu = InspectCustomsMixedGpuPools(max1000xBalanced, gpuTemplateId, machineryKeyId, dorm110KeyId);
+            for (int i = 0; i < baseMixedGpuPools.Count; i++)
+            {
+                Assert.Equal(baseMixedGpuPools[i].Prob, maxMixedGpu[i].Prob, precision: 9);
+                Assert.Equal(baseMixedGpuPools[i].GpuShare, maxMixedGpu[i].GpuShare, precision: 9);
+                Assert.True(maxMixedGpu[i].CatalogKeyWeight <= baseMixedGpuPools[i].CatalogKeyWeight + 1e-6);
+            }
+
+            int balanced1000xSafeRedTotal = 0;
+            int balanced1000xLooseRedTotal = 0;
+            int balanced1000xMachineryTotal = 0;
+            foreach (var (map, label, raids) in fiveMaps)
+            {
+                WholeRaidSummaryStats stats = max1000xBalanced.SimulateWholeRaids(map, raids, tracked);
+                Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
+
+                // Balanced strictly keeps Apex Keycards at 0 in non-Safe containers even at 1000x!
+                Assert.Equal(0, GetNonSafeTargetContainerCopies(stats, redKeycardId));
+                balanced1000xSafeRedTotal += GetSourceCopies(stats, redKeycardId, "Safe");
+                balanced1000xLooseRedTotal += GetSourceCopies(stats, redKeycardId, "Loose-Rolled");
+                balanced1000xMachineryTotal += GetTargetContainerCopies(stats, machineryKeyId);
+
+                if (map == "tarkovstreets")
+                {
+                    Assert.True(GetTargetContainerCopies(stats, rustedBloodyKeyId) > GetTargetContainerCopies(baselineByMap[map], rustedBloodyKeyId));
+                }
+                else if (map == "labyrinth")
+                {
+                    Assert.True(GetTargetContainerCopies(stats, corpseRoomKeyId) > GetTargetContainerCopies(baselineByMap[map], corpseRoomKeyId));
+                    Assert.True(GetCopies(stats, puzzleValveId) > 0);
+                }
+
+                LogScenarioMapRates("Max-1000x-Balanced", label, stats);
+            }
+            Assert.True(balanced1000xSafeRedTotal > 0, "Expected 1000x Red keycard to spawn in Balanced Safes.");
+            Assert.True(balanced1000xLooseRedTotal > 0, "Expected 1000x Red keycard to spawn on Shoreline/Labs pure loose spots.");
+            Assert.True(
+                balanced1000xMachineryTotal > fiveMaps.Sum(m => GetTargetContainerCopies(baselineByMap[m.Map], machineryKeyId)) * 5,
+                "Expected 1000x 1-use Machinery key to surge dramatically across target containers.");
+            _output.WriteLine($"[Matrix] Balanced-1000x Special | Red Safe={balanced1000xSafeRedTotal}, Red NonSafe=0, Red Loose={balanced1000xLooseRedTotal}, Machinery TargetCtr={balanced1000xMachineryTotal}");
+            AssertZeroGeneratorWarningsOrErrors(max1000xBalanced, "Max-1000x-Balanced");
+        }
+
+        // ---------------------------------------------------------------------
+        // 6. CASUAL APEX KEYCARD CONTRAST (1000x spawns in BOTH Safe & non-Safe; excl/0.0 = 0)
+        // ---------------------------------------------------------------------
+        {
+            var casualApexHarness = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Casual",
+                configure: cfg =>
+                {
+                    cfg.ExcludedKeys = [blueKeycardId.ToString()];
+                    cfg.KeyMultipliers = new Dictionary<string, double?>
+                    {
+                        [redKeycardId.ToString()] = 1000.0,
+                        [yellowKeycardId.ToString()] = 0.0,
+                    };
+                },
+                snapshotFactory: MakePlayerSnapshot);
+
+            Assert.True(GetStaticPoolWeight(casualApexHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, redKeycardId) > 0.0);
+            Assert.InRange(GetStaticKeySlotShare(casualApexHarness, "bigmap", BalanceConstants.StandardJacketTemplateId), 0.20, BalanceConstants.MaxContainerPerSlotKeyShare + 1e-6);
+
+            int casualNonSafeRedTotal = 0;
+            int casualSafeRedTotal = 0;
+            foreach (var (map, label, raids) in new (string Map, string Label, int Raids)[]
+                     {
+                         ("bigmap", "Customs", 15),
+                         ("shoreline", "Shoreline", 10),
+                         ("laboratory", "Labs", 10),
+                     })
+            {
+                WholeRaidSummaryStats stats = casualApexHarness.SimulateWholeRaids(map, raids, tracked);
+                Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(0, GetCopies(stats, blueKeycardId));
+                Assert.Equal(0, GetCopies(stats, yellowKeycardId));
+                casualNonSafeRedTotal += GetNonSafeTargetContainerCopies(stats, redKeycardId);
+                casualSafeRedTotal += GetSourceCopies(stats, redKeycardId, "Safe");
+                LogScenarioMapRates("Max-1000x-Casual", label, stats);
+            }
+            Assert.True(casualNonSafeRedTotal > 20, $"Expected 1000x Red keycard to spawn heavily in non-Safe Casual containers, got {casualNonSafeRedTotal}.");
+            Assert.True(casualSafeRedTotal > 0, $"Expected 1000x Red keycard to spawn in Casual Safes, got {casualSafeRedTotal}.");
+            _output.WriteLine($"[Matrix] Casual-1000x Special   | Red Safe={casualSafeRedTotal}, Red NonSafe={casualNonSafeRedTotal}, Blue(excl)=0, Yellow(0.0)=0");
+            AssertZeroGeneratorWarningsOrErrors(casualApexHarness, "Max-1000x-Casual");
+        }
     }
 
     private sealed class CountingEnumerable<T>(IReadOnlyList<T> items) : IEnumerable<T>

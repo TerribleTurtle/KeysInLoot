@@ -16,7 +16,7 @@ internal static class TemplateTraversal
             string trimmed = rawId.Trim();
             if (MongoId.IsValidMongoId(trimmed))
             {
-                id = new MongoId(trimmed);
+                id = new MongoId(trimmed.ToLowerInvariant());
                 return true;
             }
         }
