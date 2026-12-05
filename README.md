@@ -39,7 +39,7 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
 
 ## Pick a preset
 
-`Balanced` is active by default and fits most playthroughs out of the box. Change `"preset"` in `config.jsonc` and restart the server to switch.
+`Balanced` is active by default and fits most playthroughs out of the box. Change `"preset"` in `config.jsonc` (or `config.user.jsonc`) and restart the server to switch.
 
 | Preset | Jackets | Drawers / Duffles / Safes / Scavs | Full rare odds by | Owned duplicates |
 | :--- | :---: | :---: | :---: | :---: |
@@ -60,7 +60,7 @@ How the presets differ:
 
 ## Common tweaks (`config.jsonc`)
 
-Everyday settings sit at the top of `config.jsonc` and work on every preset:
+Everyday settings sit at the top of `config.jsonc` and work on every preset (put your edits in `config.user.jsonc` if you want them to survive mod updates):
 
 | Setting | Default | What it does |
 | :--- | :---: | :--- |
@@ -101,7 +101,7 @@ Keys on their own home map drop roughly 1.6x more often (and slightly higher on 
 
 ### Keep your settings across updates (`config.user.jsonc`)
 
-Extracting a new release zip overwrites `config.jsonc`. To keep your tweaks across updates, create an optional `config.user.jsonc` next to `config.jsonc` with only the settings you want to change:
+Extracting a new release zip overwrites `config.jsonc`. To keep your tweaks across updates, create a new file at `SPT_Runtime/user/mods/KeysInLoot/config.user.jsonc` (on Windows, make sure Notepad doesn't save it as `config.user.jsonc.txt`) with only the settings you want to change:
 
 ```jsonc
 {
@@ -112,13 +112,15 @@ Extracting a new release zip overwrites `config.jsonc`. To keep your tweaks acro
 }
 ```
 
-Comments and trailing commas work the same as in `config.jsonc`, and `configVersion` is optional (if included, set it to `4`):
+Restart the server and look for `[KeysInLoot] Applied user overrides from config.user.jsonc.` in the console. Anything listed here overrides `config.jsonc`; anything you omit inherits `config.jsonc` (and deleting `config.jsonc` regenerates a clean default file on startup).
 
-- Nested objects (`mapMultipliers`, `containerMultipliers`, `keyMultipliers`, `custom`) merge key by key. Set an ID to `null` inside `keyMultipliers` to clear an entry from `config.jsonc` (for `mapMultipliers` or `containerMultipliers`, use `1.0` instead of `null`).
-- Arrays such as `excludedKeys` replace the base list wholesale (set `"excludedKeys": []` to clear base exclusions).
-- Setting a Section 3 smart rule to `null` resets it to the active preset's default.
+How overrides merge (comments and trailing commas work; `configVersion` is optional and must be `4` if included; omit `"$schema"` so editors don't flag omitted base fields):
 
-If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and uses `config.jsonc`.
+- Nested objects (`mapMultipliers`, `containerMultipliers`, `keyMultipliers`, `custom`) merge key by key, so adding `"woods": 1.5` keeps Customs, Labs, and Labyrinth at their defaults. Set a key ID to `null` in `keyMultipliers` to clear a base entry; use `1.0` instead of `null` in `mapMultipliers` or `containerMultipliers`.
+- Arrays like `excludedKeys` replace the base list wholesale (use `"excludedKeys": []` to clear base exclusions).
+- Setting a smart-rule option (like `enableLevelScaling` or `ownedKeyMultiplier`) to `null` resets it to your active preset's default.
+
+If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and falls back to `config.jsonc`.
 
 ## Mod compatibility
 

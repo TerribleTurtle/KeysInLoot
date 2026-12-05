@@ -7,6 +7,8 @@
   // ==========================================================================
   // Editing notes:
   //   - Lines starting with // are comments and are ignored by the server.
+  //   - To keep your edits across mod updates, put only your changed settings in a
+  //     separate config.user.jsonc file next to this file (see README.md).
   //   - Only Section 3 options (Smart Dynamic Rules) use null to inherit your active
   //     preset's built-in default. Section 1 and Section 2 toggles/numbers must not be null.
   //   - Save the file and restart the SPT server for changes to take effect.
