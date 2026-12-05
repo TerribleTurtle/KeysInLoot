@@ -1,6 +1,17 @@
 # Building, Testing & Releasing
 
-Developer workflow for building, testing, and packaging Keys In Loot. For gameplay docs and math details, see [README.md](README.md) and [docs/how-it-works.md](docs/how-it-works.md).
+Contributions, bug fixes, and pull requests are welcome. This guide covers the branch workflow, build and test commands, and release process for Keys In Loot. For gameplay docs and math details, see [README.md](README.md) and [docs/how-it-works.md](docs/how-it-works.md).
+
+## Pull requests
+
+Direct pushes to `main` are blocked. Open a pull request from a branch off up-to-date `main`:
+
+1. Create a short-lived branch using `feat/*`, `fix/*`, `docs/*`, `chore/*`, or `release/*`.
+2. Run the build and test commands below locally before pushing.
+3. Open a pull request against `main` using the PR template (`Summary`, `Why`, and `Testing`).
+4. Wait for the required `Build, Test & Verify Package (.NET 10)` check to pass, then squash-merge to keep `main` history linear.
+
+For larger balance or architecture changes, open an issue first so we can align on the approach before you write code.
 
 ## Prerequisites
 
@@ -41,7 +52,7 @@ Verify schemas, version parity, Release tests, compiled DLL PE metadata (`Assemb
 
 To bump the version and publish a new GitHub Release:
 
-1. Run `.\release.ps1 -BumpVersion <X.Y.Z>` (bare SemVer, for example `2.0.1`). This updates `KeysInLoot/KeysInLoot.csproj`, `KeysInLoot/Core/BalanceConstants.cs`, `README.md`, and `.github/ISSUE_TEMPLATE/bug_report.yml`, and prepends a new `## [<X.Y.Z>]` section at the top of `CHANGELOG.md` above previous releases.
+1. From a `release/<X.Y.Z>` branch off `main`, run `.\release.ps1 -BumpVersion <X.Y.Z>` (bare SemVer, for example `2.0.1`). This updates `KeysInLoot/KeysInLoot.csproj`, `KeysInLoot/Core/BalanceConstants.cs`, `README.md`, and `.github/ISSUE_TEMPLATE/bug_report.yml`, and prepends a new `## [<X.Y.Z>]` section at the top of `CHANGELOG.md` above previous releases.
 2. Replace the scaffolded `<!-- TODO ... -->` marker under `## [<X.Y.Z>]` in `CHANGELOG.md` with release notes strictly for that version.
 3. Run `.\release.ps1 -PackageOnly` to confirm schemas, version sync, tests, DLL metadata, and `KeysInLoot-<X.Y.Z>.zip` locally.
-4. Commit and push to `main`, then publish via `.\release.ps1`, pushing tag `<X.Y.Z>` (`git tag <X.Y.Z> && git push origin <X.Y.Z>`), or triggering the **CI & Release** GitHub Actions workflow (`workflow_dispatch`). CI builds and verifies the archive once, publishes only the isolated `## [<X.Y.Z>]` notes, and appends the VirusTotal scan link automatically.
+4. Commit on a release branch, squash-merge via PR to `main`, and fast-forward local `main` (`git checkout main && git pull --ff-only`), then publish by triggering the **CI & Release** GitHub Actions workflow (`workflow_dispatch` on `main`), running `.\release.ps1`, or pushing tag `<X.Y.Z>` from `main` (`git tag <X.Y.Z> && git push origin <X.Y.Z>`). CI builds and verifies the archive once, publishes only the isolated `## [<X.Y.Z>]` notes, and appends the VirusTotal scan link automatically.

@@ -142,7 +142,7 @@ if (-not [string]::IsNullOrWhiteSpace($BumpVersion)) {
     Write-Host "Next steps:"
     Write-Host "  1. Fill in accurate release notes under '## [$newVersion]' in CHANGELOG.md (remove the TODO marker)."
     Write-Host "  2. Run '.\release.ps1 -PackageOnly' to validate schemas, version sync, tests, DLL metadata, and zip."
-    Write-Host "  3. Commit and push to main, then publish via '.\release.ps1', 'git tag $newVersion && git push origin $newVersion', or CI workflow_dispatch."
+    Write-Host "  3. Commit on a release branch, squash-merge via PR to main, run 'git checkout main && git pull --ff-only', then publish via CI workflow_dispatch (on main), '.\release.ps1', or 'git tag $newVersion && git push origin $newVersion'."
     exit 0
 }
 
@@ -354,14 +354,27 @@ if (-not $PackageOnly) {
         if ($tagFetchExit -eq 0) {
             $originTagCommit = (& git @("-C", $repoRoot, "rev-parse", "FETCH_HEAD^{commit}")).Trim()
             if ($LASTEXITCODE -eq 0 -and $originTagCommit -eq $localHead) {
-                Write-Host "Verified local HEAD ($localHead) matches pushed remote tag 'refs/tags/$releaseTag'."
+                $prevAncEap = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try {
+                    & git @("-C", $repoRoot, "merge-base", "--is-ancestor", $localHead, $originMain) *> $null
+                    $isOnMainExit = $LASTEXITCODE
+                } finally {
+                    $ErrorActionPreference = $prevAncEap
+                }
+
+                if ($isOnMainExit -ne 0) {
+                    throw "Refusing to publish GitHub Release: pushed tag 'refs/tags/$releaseTag' ($localHead) is not an ancestor of origin/main ($originMain). Merge your PR to main first, then tag a commit on main."
+                }
+
+                Write-Host "Verified local HEAD ($localHead) matches pushed remote tag 'refs/tags/$releaseTag' on origin/main."
                 $headMatchesRemote = $true
             }
         }
     }
 
     if (-not $headMatchesRemote) {
-        throw "Refusing to publish GitHub Release: local HEAD ($localHead) does not match origin/main ($originMain) or pushed remote tag 'refs/tags/$releaseTag'. Push main or the release tag first."
+        throw "Refusing to publish GitHub Release: local HEAD ($localHead) does not match origin/main ($originMain) or a pushed tag 'refs/tags/$releaseTag' on origin/main. Merge your PR to main and run 'git checkout main && git pull --ff-only' first."
     }
 }
 
