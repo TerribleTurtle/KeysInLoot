@@ -1701,6 +1701,197 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         }
     }
 
+    [Fact]
+    public async Task WishlistKeyBoost_And_RaidSnapshotProvider_ShouldFilterCatalogWishlist_PauseWhenOwnedOrWorn_EnforceTargetEligible8KeyTaper_AndProtectFikaSquads()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var env = snapshot.CreateFreshEnvironment();
+        var cfgProvider = new ConfigProvider(
+            ConfigLoader.Resolve(new KeysInLootConfig
+            {
+                Preset = "Balanced",
+                EnableWishlistKeyBoost = true,
+                WishlistKeyBoostMultiplier = 2.5
+            }),
+            AppContext.BaseDirectory);
+        var itemFilter = new ItemFilterService(env.ItemConfig);
+        var keyCatalog = new KeyCatalog(cfgProvider, env.TemplateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
+        keyCatalog.Hydrate();
+
+        var dorm314Id = new MongoId("5780cf7f2459777de4559322");       // Apex Marked key (10 uses)
+        var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");       // Common key (25 uses)
+        var redCardId = new MongoId("5c1d0efb86f7744baf2e7b7b");       // Apex Keycard (Safe-only on Balanced)
+        var relaxationId = new MongoId("6582dbf0b8d7830efc45016f");    // cap=1 world key
+        var skybridgeId = new MongoId("63a39e1d234195315d4020bd");     // cap=1 world key
+        var gpuBarterId = new MongoId("57347ca924597744596b4e71");     // Non-key Hideout barter item
+        var puzzleKeyId = new MongoId("67e183377c6c2011970f3149");     // 1 RUB uncataloged puzzle key
+
+        // 1. RaidSnapshotProvider intersects PmcData.WishList with IKeyCatalog.ById (ignoring barter & 1 RUB puzzle items)
+        //    while keeping the internal 5-arg test ctor non-throwing.
+        var soloId = new MongoId("11111111111111111111beef");
+        DateTimeOffset nowUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        int dorm206MaxUses = keyCatalog.ById[dorm206Id].MaxUses;
+        Assert.True(dorm206MaxUses > BalanceConstants.WornKeySpareUsesFloor + 1);
+        SptProfile soloProfile = CreateProfile(
+            soloId,
+            "solo_wish",
+            MemberCategory.Default,
+            level: 22,
+            items: [CreateKeyItem(dorm206Id, used: dorm206MaxUses - BalanceConstants.WornKeySpareUsesFloor)], // exact 2 uses remaining -> worn, wakes up!
+            quests: []);
+        soloProfile.CharacterData!.PmcData!.WishList = new Dictionary<MongoId, int>
+        {
+            [dorm314Id] = 0,
+            [dorm206Id] = 1,
+            [redCardId] = 0,
+            [gpuBarterId] = 2,
+            [puzzleKeyId] = 0
+        };
+
+        var saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile> { [soloId] = soloProfile });
+        var activityService = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset> { [soloId] = nowUtc });
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => nowUtc);
+        await tracker.HandleStaticAsync(BalanceConstants.LocalRaidStartRoute, """{"location":"bigmap"}""", soloId, "{}", CancellationToken.None);
+
+        var legacy5ArgProvider = new RaidSnapshotProvider(
+            saveServer, activityService, tracker, env.TemplateTable, TestLoggerProxy.Create<RaidSnapshotProvider>());
+        legacy5ArgProvider.SetClockForTest(() => nowUtc);
+        Assert.Empty(legacy5ArgProvider.Capture("bigmap").ActivePlayers[0].WishlistedKeyIds);
+
+        var provider = new RaidSnapshotProvider(
+            saveServer, activityService, tracker, env.TemplateTable, keyCatalog, TestLoggerProxy.Create<RaidSnapshotProvider>());
+        provider.SetClockForTest(() => nowUtc);
+        RaidSnapshot captured = provider.Capture("bigmap");
+        PlayerRaidState pState = Assert.Single(captured.ActivePlayers);
+        Assert.Equal(3, pState.WishlistedKeyIds.Count);
+        Assert.Contains(dorm314Id, (IEnumerable<MongoId>)pState.WishlistedKeyIds);
+        Assert.Contains(dorm206Id, (IEnumerable<MongoId>)pState.WishlistedKeyIds);
+        Assert.Contains(redCardId, (IEnumerable<MongoId>)pState.WishlistedKeyIds);
+        Assert.DoesNotContain(gpuBarterId, (IEnumerable<MongoId>)pState.WishlistedKeyIds);
+        Assert.DoesNotContain(puzzleKeyId, (IEnumerable<MongoId>)pState.WishlistedKeyIds);
+
+        // 2. Off by default -> 1.0x; enabled -> 2.5x while unowned or worn (<= 2 uses), pauses (1.0x) once owned,
+        //    and in FIKA does NOT boost when the only player who wishlisted it already owns it.
+        var feature = new WishlistKeyBoostFeature(keyCatalog);
+        HashSet<MongoId> liveCapped = ContainerLootFeature.CollectLiveSingleCopyWorldCappedKeys(env.LocationConfig);
+        var jacketTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket, liveCapped);
+        var safeTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Safe, liveCapped);
+        var looseTarget = new LootTarget(IsLooseLoot: true);
+
+        ResolvedSettings defaultOff = ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Balanced" });
+        ResolvedSettings wishOn = cfgProvider.Settings;
+
+        Assert.Equal(1.0, feature.Evaluate(keyCatalog.ById[dorm314Id], jacketTarget, captured, defaultOff));
+        Assert.Equal(2.5, feature.Evaluate(keyCatalog.ById[dorm314Id], jacketTarget, captured, wishOn), precision: 6);
+        Assert.Equal(2.5, feature.Evaluate(keyCatalog.ById[dorm206Id], jacketTarget, captured, wishOn), precision: 6); // 2/25 worn wakes up!
+        Assert.Equal(1.0, feature.Evaluate(keyCatalog.ById[redCardId], jacketTarget, captured, wishOn), precision: 6); // 0.0 outside Safe on Balanced
+        Assert.Equal(2.5, feature.Evaluate(keyCatalog.ById[redCardId], safeTarget, captured, wishOn), precision: 6);   // Eligible in Safe!
+
+        // FIKA ownership: P1 wishlisted & owns Dorm 314; P2 lacks Dorm 314 & did NOT wishlist it -> paused (1.0x).
+        var fikaOnlyOwnerStarred = new RaidSnapshot(
+            "bigmap",
+            22,
+            [
+                new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet.Create(dorm314Id), FrozenSet.Create(dorm314Id)),
+                new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)
+            ]);
+        Assert.Equal(1.0, feature.Evaluate(keyCatalog.ById[dorm314Id], jacketTarget, fikaOnlyOwnerStarred, wishOn));
+
+        // FIKA ownership: P2 ALSO wishlisted Dorm 314 and lacks it -> boosted (2.5x)!
+        var fikaTeammateNeeds = new RaidSnapshot(
+            "bigmap",
+            22,
+            [
+                new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet.Create(dorm314Id), FrozenSet.Create(dorm314Id)),
+                new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, FrozenSet.Create(dorm314Id))
+            ]);
+        Assert.Equal(2.5, feature.Evaluate(keyCatalog.ById[dorm314Id], jacketTarget, fikaTeammateNeeds, wishOn), precision: 6);
+
+        // 3. Target-dependent 8-key taper & WeightPipeline.EvaluateContainer CappedWorldKeyIds propagation:
+        //    Player stars 8 Rare non-capped keys + 6 Colored Keycards (0.0 in Balanced Jacket) + Relaxation + Skybridge (capped=1) = 16 keys!
+        KeyDescriptor[] eightRareKeys = keyCatalog.Keys
+            .Where(k => k.Rarity == KeyRarity.Rare && k.Kind == KeyKind.Key && !liveCapped.Contains(k.Id))
+            .Take(8)
+            .ToArray();
+        KeyDescriptor[] sixColoredCards = keyCatalog.Keys
+            .Where(k => k.Rarity == KeyRarity.Apex && k.Kind == KeyKind.Keycard && !liveCapped.Contains(k.Id))
+            .Take(6)
+            .ToArray();
+        Assert.Equal(8, eightRareKeys.Length);
+        Assert.Equal(6, sixColoredCards.Length);
+
+        FrozenSet<MongoId> mixedSixteenWish = eightRareKeys.Select(static k => k.Id)
+            .Concat(sixColoredCards.Select(static k => k.Id))
+            .Append(relaxationId)
+            .Append(skybridgeId)
+            .ToFrozenSet();
+        Assert.Equal(16, mixedSixteenWish.Count);
+
+        var sixteenSnap = new RaidSnapshot(
+            "tarkovstreets",
+            22,
+            [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, mixedSixteenWish)]);
+
+        // On Balanced Jacket: K_p == 8 (Colored cards & Relaxation/Skybridge have w == 0) -> ALL 8 Rare keys get full 2.50x!
+        foreach (KeyDescriptor rk in eightRareKeys)
+        {
+            Assert.Equal(2.5, feature.Evaluate(rk, jacketTarget, sixteenSnap, wishOn), precision: 6);
+        }
+
+        // Verify WeightPipeline.EvaluateContainer propagates cappedWorldKeyIds into LootTarget (not dropping 8 Rare keys below 2.5x):
+        var pipeline = new WeightPipeline([
+            new LevelProgressionFeature(),
+            new HomeMapAffinityFeature(),
+            new OwnedKeyDampeningFeature(env.TemplateTable),
+            new ActiveQuestBoostFeature(),
+            feature
+        ]);
+        var emptyWishSnap = new RaidSnapshot(
+            "tarkovstreets",
+            22,
+            [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]);
+        ContainerWeightResult baseJacket = pipeline.EvaluateContainer(keyCatalog.Keys, ContainerFamily.Jacket, emptyWishSnap, wishOn, liveCapped);
+        ContainerWeightResult wishJacket = pipeline.EvaluateContainer(keyCatalog.Keys, ContainerFamily.Jacket, sixteenSnap, wishOn, liveCapped);
+        int rareIdx0 = keyCatalog.Keys.ToList().FindIndex(k => k.Id == eightRareKeys[0].Id);
+        Assert.Equal(2.5, wishJacket.FinalWeights[rareIdx0] / baseJacket.FinalWeights[rareIdx0], precision: 6);
+
+        // On Loose: all 16 keys are eligible (K_p == 16) -> each gets 1 + 1.5 * (8 / 16) = 1.75x!
+        Assert.Equal(1.75, feature.Evaluate(eightRareKeys[0], looseTarget, sixteenSnap, wishOn), precision: 6);
+        Assert.Equal(1.75, feature.Evaluate(keyCatalog.ById[relaxationId], looseTarget, sixteenSnap, wishOn), precision: 6);
+
+        // 4. Bulk 200-key solo taper & FIKA 2-key vs 200-key anti-griefing budget cap (sum_k bonus <= 8 * (mult - 1) = 12.0):
+        KeyDescriptor[] twoHundredKeys = keyCatalog.Keys
+            .Where(k => !liveCapped.Contains(k.Id) && !(k.Rarity == KeyRarity.Apex && k.Kind == KeyKind.Keycard))
+            .Take(200)
+            .ToArray();
+        Assert.Equal(200, twoHundredKeys.Length);
+
+        var soloSpamSnap = new RaidSnapshot(
+            "bigmap",
+            22,
+            [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, twoHundredKeys.Select(static k => k.Id).ToFrozenSet())]);
+        double soloSpamMult = feature.Evaluate(twoHundredKeys[0], jacketTarget, soloSpamSnap, wishOn);
+        Assert.Equal(1.06, soloSpamMult, precision: 6); // 1.0 + 1.5 * (8 / 200) = 1.06
+
+        FrozenSet<MongoId> p1Focused = FrozenSet.Create(twoHundredKeys[0].Id, twoHundredKeys[1].Id);
+        FrozenSet<MongoId> p2Spam = twoHundredKeys.Select(static k => k.Id).ToFrozenSet(); // 200 keys overlapping both [0] and [1] -> S = 1.5 + 1.5 + 198 * 0.06 = 14.88 > 12.0
+        var fikaAntiGriefSnap = new RaidSnapshot(
+            "bigmap",
+            22,
+            [
+                new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, p1Focused),
+                new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, p2Spam)
+            ]);
+        double p1ProtectedMult = feature.Evaluate(twoHundredKeys[0], jacketTarget, fikaAntiGriefSnap, wishOn);
+        double expectedScale = 12.0 / (3.0 + 198.0 * 0.06); // 12.0 / 14.88
+        Assert.Equal(1.0 + 1.5 * expectedScale, p1ProtectedMult, precision: 6);
+        Assert.True(p1ProtectedMult > 2.20); // Protected above 2.20x instead of diluted to 1.06x!
+
+        double totalSquadBonus = keyCatalog.Keys.Sum(k => feature.Evaluate(k, jacketTarget, fikaAntiGriefSnap, wishOn) - 1.0);
+        Assert.Equal(12.0, totalSquadBonus, precision: 6);
+    }
+
     private static TemplateTable CreateKeyTemplateTable(params (MongoId Id, MongoId ParentId, int? MaxUses)[] keyDefs)
     {
         var items = new Dictionary<MongoId, TemplateItem>

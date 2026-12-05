@@ -48,7 +48,8 @@ public enum WeightPhase
 
 public readonly record struct LootTarget(
     bool IsLooseLoot,
-    ContainerFamily ContainerFamily = ContainerFamily.Custom);
+    ContainerFamily ContainerFamily = ContainerFamily.Custom,
+    IReadOnlySet<MongoId>? CappedWorldKeyIds = null);
 
 public sealed record ItemCountWeight(
     [property: JsonPropertyName("count")] int Count,
@@ -167,7 +168,9 @@ public sealed record ResolvedSettings(
     FrozenDictionary<ContainerFamily, double> ContainerMultipliers,
     FrozenDictionary<MongoId, double> CustomContainerTargets,
     FrozenSet<MongoId> ExcludedKeys,
-    FrozenDictionary<MongoId, double> KeyMultipliers)
+    FrozenDictionary<MongoId, double> KeyMultipliers,
+    bool EnableWishlistKeyBoost = false,
+    double WishlistKeyBoostMultiplier = BalanceConstants.DefaultWishlistKeyBoostMultiplier)
 {
     public bool IsKeyExcluded(MongoId keyId) => ExcludedKeys.Contains(keyId);
 
@@ -254,6 +257,12 @@ public sealed class KeysInLootConfig : KeyLootOverrideOptions
 
     [JsonPropertyName("debugLogs")]
     public bool DebugLogs { get; set; }
+
+    [JsonPropertyName("enableWishlistKeyBoost")]
+    public bool EnableWishlistKeyBoost { get; set; }
+
+    [JsonPropertyName("wishlistKeyBoostMultiplier")]
+    public double WishlistKeyBoostMultiplier { get; set; } = BalanceConstants.DefaultWishlistKeyBoostMultiplier;
 
     [JsonPropertyName("mapMultipliers")]
     public Dictionary<string, double>? MapMultipliers { get; set; }

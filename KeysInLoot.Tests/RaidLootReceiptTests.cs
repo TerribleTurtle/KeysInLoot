@@ -1736,7 +1736,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
             var unknownKeyId = new MongoId("593962ca86f774068014d9af");
             var machineryKeyId = new MongoId("5937ee6486f77408994ba448");
-            var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");
+            var dorm206KeyId = new MongoId("5938603e86f77435642354f4");
             var dorm110KeyId = new MongoId("59136e1e86f774432f15d133");
             var dorm314KeyId = new MongoId("5780cf7f2459777de4559322");
             var backupHideoutKeyId = new MongoId("6398fd8ad3de3849057f5128");
@@ -1750,7 +1750,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             var puzzleSecretExtractId = new MongoId("67e183377c6c2011970f3149");
 
             // Operation Aquarius - Part 1 (Dorm 206) is active, while Dorm 206 is excluded -> must be suppressed in receipt Rules!
-            var aquariusQuestId = new MongoId("59689ee586f7740d1570bbd5");
+            var aquariusQuestId = new MongoId("59689fbd86f7740d137ebfc4");
 
             void ConfigureOverrides(KeysInLootConfig cfg, bool debugLogs)
             {
@@ -1989,6 +1989,312 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             Assert.DoesNotContain(harnessOn.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
             Assert.DoesNotContain(harnessOff.GeneratorLogEntries, static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(harnessOn.GeneratorLogEntries, static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        }
+    }
+
+    [Fact]
+    public async Task ReceiptClampAndWishlistTags_ShouldClampShownCountUnderHighPreamble_PreventUnder12Oob_AndEmitTargetAwareWishTags()
+    {
+        RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        try
+        {
+            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var env = snapshot.CreateFreshEnvironment();
+
+            var cfgProvider = new ConfigProvider(
+                ConfigLoader.Resolve(new KeysInLootConfig
+                {
+                    Enabled = true,
+                    DebugLogs = true,
+                    Preset = "Balanced",
+                    EnableWishlistKeyBoost = true,
+                    WishlistKeyBoostMultiplier = 2.5
+                }),
+                AppContext.BaseDirectory);
+            var itemFilter = new ItemFilterService(env.ItemConfig);
+            var keyCatalog = new KeyCatalog(cfgProvider, env.TemplateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
+            keyCatalog.Hydrate();
+
+            var activityService = new ProfileActivityService(new TimeUtil());
+            var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
+            var receiptFeature = new RaidLootReceiptFeature(
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
+
+            // 1. Direct stress-test of AppendSpawnedKeyLines when preamble already occupies 15 lines:
+            //    - With 16 spawned templates: shownCount clamps to 25 - 15 - 1 = 9, folding 7 remaining templates into header
+            //      with exact total == shown + remaining copy accounting and total lines == 25.
+            //    - With 5 spawned templates (< 12): shownCount clamps to 5 without throwing ArgumentOutOfRangeException.
+            var tallies16 = new Dictionary<MongoId, RaidLootReceiptFeature.SpawnedKeyTally>();
+            foreach (KeyDescriptor kd in keyCatalog.Keys.Take(16))
+            {
+                var tally = new RaidLootReceiptFeature.SpawnedKeyTally(kd.Id, kd.Name, kd);
+                tally.Add("Jacket", isLoose: false);
+                tally.Add("Jacket", isLoose: false); // 2 copies each = 32 total copies
+                tallies16[kd.Id] = tally;
+            }
+
+            var preamble15 = Enumerable.Range(1, 15).Select(static i => $"  Line {i}").ToList();
+            receiptFeature.AppendSpawnedKeyLines(
+                preamble15,
+                tallies16,
+                "bigmap",
+                cfgProvider.Settings,
+                RaidSnapshot.Empty("bigmap"),
+                activeQuestKeyIds: [],
+                activeFloorKeyIds: []);
+            Assert.Equal(25, preamble15.Count); // 15 preamble + 1 header + 9 bullets == 25!
+            Assert.Contains("+14 other keys across 7 templates", preamble15[15], StringComparison.Ordinal); // 9 * 2 = 18 shown + 14 remaining = 32!
+
+            var tallies5 = tallies16.Take(5).ToDictionary(static kv => kv.Key, static kv => kv.Value);
+            var preamble15Short = Enumerable.Range(1, 15).Select(static i => $"  Line {i}").ToList();
+            receiptFeature.AppendSpawnedKeyLines(
+                preamble15Short,
+                tallies5,
+                "bigmap",
+                cfgProvider.Settings,
+                RaidSnapshot.Empty("bigmap"),
+                activeQuestKeyIds: [],
+                activeFloorKeyIds: []);
+            Assert.Equal(21, preamble15Short.Count); // 15 + 1 header + 5 bullets == 21, zero OOB!
+
+            // 2. End-to-end target-aware WISH tags in live receipt:
+            //    - Red Keycard spawned in Safe on Balanced -> tagged ", WISH-2.5x"
+            //    - Red Keycard forced in Jacket on Balanced -> NOT tagged WISH (0.0 outside Safes on Balanced)
+            //    - Relaxation room key (cap=1) spawned on Loose -> tagged ", WISH-2.5x"
+            var redCardId = new MongoId("5c1d0efb86f7744baf2e7b7b");
+            var violetCardId = new MongoId("5c1e495a86f7743109743dfb");
+            var relaxationId = new MongoId("6582dbf0b8d7830efc45016f");
+            var soloId = new MongoId("11111111111111111111cafe");
+            DateTimeOffset nowUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+            SptProfile soloProf = CreateFullProfile(
+                soloId, "wish_login", "WishHunter", "Usec", MemberCategory.Default, level: 22, items: [], quests: []);
+            soloProf.CharacterData!.PmcData!.WishList = new Dictionary<MongoId, int>
+            {
+                [redCardId] = 0,
+                [violetCardId] = 0,
+                [relaxationId] = 0
+            };
+
+            SaveServer saveServer = CreateSaveServer(new Dictionary<MongoId, SptProfile> { [soloId] = soloProf });
+            ProfileActivityService activeSvc = CreateActivityService(new Dictionary<MongoId, DateTimeOffset> { [soloId] = nowUtc });
+            var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+            tracker.SetClockForTest(() => nowUtc);
+            var snapProvider = new RaidSnapshotProvider(
+                saveServer, activeSvc, tracker, env.TemplateTable, keyCatalog, TestLoggerProxy.Create<RaidSnapshotProvider>());
+            snapProvider.SetClockForTest(() => nowUtc);
+
+            env.LocationConfig.StaticLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["tarkovstreets"] = 1.0 };
+            env.LocationConfig.LooseLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["tarkovstreets"] = 1.0 };
+            env.LocationConfig.ContainerRandomisationSettings ??= new ContainerRandomisationSettings
+            {
+                Enabled = false,
+                Maps = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase),
+                ContainerTypesToNotRandomise = []
+            };
+
+            var staticCont = new StaticContainerDetails
+            {
+                StaticWeapons = [],
+                StaticForced =
+                [
+                    new StaticForced { ContainerId = "safe_red_1", ItemTpl = redCardId },
+                    new StaticForced { ContainerId = "jacket_violet_1", ItemTpl = violetCardId }
+                ],
+                StaticContainers =
+                [
+                    new StaticContainerData
+                    {
+                        Probability = 1.0f,
+                        Template = new SpawnpointTemplate
+                        {
+                            Id = "safe_red_1",
+                            IsContainer = true,
+                            IsAlwaysSpawn = true,
+                            IsGroupPosition = false,
+                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa31"), Template = BalanceConstants.StandardSafeTemplateId }]
+                        }
+                    },
+                    new StaticContainerData
+                    {
+                        Probability = 1.0f,
+                        Template = new SpawnpointTemplate
+                        {
+                            Id = "jacket_violet_1",
+                            IsContainer = true,
+                            IsAlwaysSpawn = true,
+                            IsGroupPosition = false,
+                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa32"), Template = BalanceConstants.StandardJacketTemplateId }]
+                        }
+                    }
+                ]
+            };
+            typeof(Location).GetProperty(nameof(Location.StaticContainers))!.SetValue(
+                env.LocationTable.TarkovStreets!,
+                new LazyLoad<StaticContainerDetails>(() => staticCont, false));
+
+            LooseLoot origStreetsLoose = env.LocationTable.TarkovStreets!.LooseLoot!.Value!;
+            typeof(Location).GetProperty(nameof(Location.LooseLoot))!.SetValue(
+                env.LocationTable.TarkovStreets!,
+                new LazyLoad<LooseLoot>(() => origStreetsLoose with
+                {
+                    SpawnpointCount = new SpawnpointCount { Mean = 0.0, Std = 0.0 },
+                    Spawnpoints = [],
+                    SpawnpointsForced =
+                    [
+                        new Spawnpoint
+                        {
+                            LocationId = "relax_pt_1",
+                            Probability = 1.0,
+                            Template = new SpawnpointTemplate
+                            {
+                                Id = "relax_tpl_1",
+                                IsContainer = false,
+                                IsAlwaysSpawn = true,
+                                Items = [new SptLootItem { Id = new MongoId("bbbbbbbbbbbbbbbbbbbbbd01"), ComposedKey = "rk_1", Template = relaxationId }]
+                            },
+                            ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "rk_1" }, RelativeProbability = 1.0 }]
+                        }
+                    ]
+                }, false));
+
+            var pipeline = new WeightPipeline([
+                new LevelProgressionFeature(),
+                new HomeMapAffinityFeature(),
+                new OwnedKeyDampeningFeature(env.TemplateTable),
+                new ActiveQuestBoostFeature(),
+                new WishlistKeyBoostFeature(keyCatalog)
+            ]);
+            var grid = new ContainerGridFeature(cfgProvider, env.TemplateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+            var contFeature = new ContainerLootFeature(
+                cfgProvider, keyCatalog, snapProvider, pipeline, grid, itemFilter, env.LocationConfig,
+                ContainerLootSimulator.CreateTestSeasonalEventService(), TestLoggerProxy.Create<ContainerLootFeature>());
+            var looseFeature = new LooseLootFeature(cfgProvider, keyCatalog, snapProvider, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
+            var liveReceiptFeature = new RaidLootReceiptFeature(
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activeSvc, receiptLogger);
+
+            contFeature.Register("tarkovstreets", env.LocationTable.TarkovStreets!, "tarkovstreets");
+            looseFeature.Register("tarkovstreets", env.LocationTable.TarkovStreets!, "tarkovstreets");
+            liveReceiptFeature.Initialize();
+
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"tarkovstreets"}""", soloId, "{}", CancellationToken.None);
+            LocationLootGenerator gen = CreateInMemoryGenerator(env);
+            _ = gen.GenerateLocationLoot("tarkovstreets");
+
+            string receipt = Assert.Single(receiptRecorder.Entries, static e => e.Level == "Info").Message;
+            string[] lines = receipt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            Assert.InRange(lines.Length, 10, 25);
+            Assert.Contains("WISH=2.50x (3 active", receipt, StringComparison.Ordinal);
+
+            string redLine = Assert.Single(lines, static l => l.TrimStart().StartsWith("* ", StringComparison.Ordinal) && l.Contains("TerraGroup Labs keycard (Red)", StringComparison.Ordinal));
+            Assert.Contains("Safe", redLine, StringComparison.Ordinal);
+            Assert.Contains(", WISH-2.5x", redLine, StringComparison.Ordinal);
+
+            string violetLine = Assert.Single(lines, static l => l.TrimStart().StartsWith("* ", StringComparison.Ordinal) && l.Contains("TerraGroup Labs keycard (Violet)", StringComparison.Ordinal));
+            Assert.Contains("Jacket", violetLine, StringComparison.Ordinal);
+            Assert.DoesNotContain("WISH", violetLine, StringComparison.Ordinal); // 0.0 in Balanced Jacket!
+
+            string relaxLine = Assert.Single(lines, static l => l.TrimStart().StartsWith("* ", StringComparison.Ordinal) && l.Contains("Relaxation room key", StringComparison.Ordinal));
+            Assert.Contains("Loose-Forced", relaxLine, StringComparison.Ordinal);
+            Assert.Contains(", WISH-2.5x", relaxLine, StringComparison.Ordinal);
+
+            // 3. Verify 16-key loose wishlist tapers inline receipt tag to WISH-1.75x and marks Rules as tapered
+            receiptRecorder.Entries.Clear();
+            foreach (KeyDescriptor extra in keyCatalog.Keys.Where(k => k.Id != redCardId && k.Id != violetCardId && k.Id != relaxationId).Take(13))
+            {
+                soloProf.CharacterData.PmcData.WishList[extra.Id] = 0;
+            }
+            Assert.Equal(16, soloProf.CharacterData.PmcData.WishList.Count);
+
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"tarkovstreets"}""", soloId, "{}", CancellationToken.None);
+            _ = gen.GenerateLocationLoot("tarkovstreets");
+            string taperedReceipt = Assert.Single(receiptRecorder.Entries, static e => e.Level == "Info").Message;
+            Assert.Contains("WISH=2.50x (16 active, tapered:", taperedReceipt, StringComparison.Ordinal);
+            string taperedRelaxLine = Assert.Single(
+                taperedReceipt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'),
+                static l => l.TrimStart().StartsWith("* ", StringComparison.Ordinal) && l.Contains("Relaxation room key", StringComparison.Ordinal));
+            Assert.Contains(", WISH-1.75x", taperedRelaxLine, StringComparison.Ordinal);
+        }
+        finally
+        {
+            RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        }
+    }
+
+    [SptDataFact]
+    public async Task LiveSptWishlistReceiptAndHarness_ShouldBoostFocusedWishlist_TaperBulkWishlist_AndPreserve1To1ReceiptParity()
+    {
+        RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        try
+        {
+            string sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH")!;
+            var dorm314Id = new MongoId("5780cf7f2459777de4559322");
+            var relaxationId = new MongoId("6582dbf0b8d7830efc45016f");
+
+            var baseHarness = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: static cfg => cfg.EnableWishlistKeyBoost = false,
+                snapshotFactory: mapId => new RaidSnapshot(
+                    mapId,
+                    24,
+                    [new PlayerRaidState(24, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, FrozenSet.Create(dorm314Id, relaxationId))]));
+
+            var focusedHarness = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: static cfg =>
+                {
+                    cfg.EnableWishlistKeyBoost = true;
+                    cfg.WishlistKeyBoostMultiplier = 2.5;
+                    cfg.DebugLogs = true;
+                },
+                snapshotFactory: mapId => new RaidSnapshot(
+                    mapId,
+                    24,
+                    [new PlayerRaidState(24, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, FrozenSet.Create(dorm314Id, relaxationId))]));
+
+            FrozenSet<MongoId> allCatalogIds = baseHarness.KeyCatalog.Keys.Select(static k => k.Id).ToFrozenSet();
+            var bulkHarness = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: static cfg =>
+                {
+                    cfg.EnableWishlistKeyBoost = true;
+                    cfg.WishlistKeyBoostMultiplier = 2.5;
+                },
+                snapshotFactory: mapId => new RaidSnapshot(
+                    mapId,
+                    24,
+                    [new PlayerRaidState(24, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, allCatalogIds)]));
+
+            double baseWeight = baseHarness.LocationTable.GetLocation("bigmap")!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId]
+                .ItemDistribution!.Single(d => d.Tpl == dorm314Id).RelativeProbability!.Value;
+            double focusedWeight = focusedHarness.LocationTable.GetLocation("bigmap")!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId]
+                .ItemDistribution!.Single(d => d.Tpl == dorm314Id).RelativeProbability!.Value;
+            double bulkWeight = bulkHarness.LocationTable.GetLocation("bigmap")!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId]
+                .ItemDistribution!.Single(d => d.Tpl == dorm314Id).RelativeProbability!.Value;
+
+            Assert.Equal(2.5, focusedWeight / baseWeight, precision: 5);
+            Assert.InRange(bulkWeight / baseWeight, 1.04, 1.07);
+
+            WholeRaidSummaryStats streetsStats = focusedHarness.SimulateWholeRaids(
+                "tarkovstreets",
+                raidCount: 2,
+                trackedContainerIds: [BalanceConstants.StandardJacketTemplateId, BalanceConstants.StandardSafeTemplateId]);
+            Assert.Equal(0, streetsStats.CappedWorldKeyContainerDrops);
+            Assert.Equal(2, focusedHarness.ReceiptLogEntries.Count(static e => e.Level == "Info"));
+            foreach (var (_, msg) in focusedHarness.ReceiptLogEntries.Where(static e => e.Level == "Info"))
+            {
+                string[] receiptLines = msg.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                Assert.InRange(receiptLines.Length, 10, 25);
+                Assert.Contains("WISH=2.50x (2 active:", msg, StringComparison.Ordinal);
+                Assert.Contains(", WISH-2.5x", msg, StringComparison.Ordinal); // Guaranteed Relaxation key on Streets!
+            }
         }
         finally
         {

@@ -2989,6 +2989,81 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public async Task WishlistKeyFocus_SimulatorAndLoosePools_ShouldBoostFocusedWishlist_AndPrevent200KeyBulkStarInflation()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var probeCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
+        FrozenSet<MongoId> all217Ids = probeCtx.KeyCatalog.Keys.Select(static k => k.Id).ToFrozenSet();
+        var dorm314Id = new MongoId("5780cf7f2459777de4559322");
+
+        ModSimulationContext baselineCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            presetName: "Balanced",
+            configure: static cfg => cfg.EnableWishlistKeyBoost = false,
+            snapshotFactory: mapId => new RaidSnapshot(mapId, 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, all217Ids)]));
+
+        ModSimulationContext focusedCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            presetName: "Balanced",
+            configure: static cfg =>
+            {
+                cfg.EnableWishlistKeyBoost = true;
+                cfg.WishlistKeyBoostMultiplier = 2.5;
+            },
+            snapshotFactory: mapId => new RaidSnapshot(mapId, 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, FrozenSet.Create(dorm314Id))]));
+
+        ModSimulationContext bulkStarCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            presetName: "Balanced",
+            configure: static cfg =>
+            {
+                cfg.EnableWishlistKeyBoost = true;
+                cfg.WishlistKeyBoostMultiplier = 2.5;
+            },
+            snapshotFactory: mapId => new RaidSnapshot(mapId, 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, all217Ids)]));
+
+        AnalyticalContainerMetrics baseJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(baselineCtx, "bigmap", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        AnalyticalContainerMetrics focusedJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(focusedCtx, "bigmap", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        AnalyticalContainerMetrics bulkJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(bulkStarCtx, "bigmap", "Jacket", BalanceConstants.StandardJacketTemplateId);
+
+        // Bulk-starring all 217 keys tapers container volume to within ~6% of baseline (instead of +120%+ inflation!)
+        Assert.InRange(bulkJacket.ExpectedKeysPer100Containers, baseJacket.ExpectedKeysPer100Containers, baseJacket.ExpectedKeysPer100Containers * 1.08);
+        Assert.True(focusedJacket.ExpectedApexPer100 > baseJacket.ExpectedApexPer100 * 1.05);
+
+        // Pick a single-key non-guaranteed (< cap) pure loose key on Customs so avgMod == 2.5x exactly on focused vs ~1.06x on 217-key bulk star
+        Spawnpoint singlePureSpot = snapshot.CreateFreshEnvironment().LocationTable.Bigmap!.LooseLoot!.Value!.Spawnpoints!
+            .First(sp => sp.Template?.IsAlwaysSpawn != true
+                         && (sp.Probability ?? 0.0) is > 0.0005 and < 0.01
+                         && (sp.ItemDistribution?.Count() ?? 0) == 1
+                         && (sp.Template?.Items ?? []).Count(static it => string.IsNullOrEmpty(it.ParentId)) == 1
+                         && probeCtx.KeyCatalog.ById.ContainsKey(sp.Template!.Items!.First(static it => string.IsNullOrEmpty(it.ParentId)).Template));
+        MongoId singleLooseKeyId = singlePureSpot.Template!.Items!.First(static it => string.IsNullOrEmpty(it.ParentId)).Template;
+        string singleSpotLocationId = singlePureSpot.LocationId!;
+        double expectedSingleFocusedProb = LooseLootFeature.ComputeSaturatedLooseProbability(singlePureSpot.Probability!.Value, 4.0 * 2.5, 0.15);
+
+        ModSimulationContext singleFocusedCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            presetName: "Balanced",
+            configure: static cfg =>
+            {
+                cfg.EnableWishlistKeyBoost = true;
+                cfg.WishlistKeyBoostMultiplier = 2.5;
+            },
+            snapshotFactory: mapId => new RaidSnapshot(mapId, 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty, FrozenSet.Create(singleLooseKeyId))]));
+
+        double baseSingleProb = baselineCtx.Environment.LocationTable.Bigmap!.LooseLoot!.Value!.Spawnpoints!
+            .Single(sp => sp.LocationId == singleSpotLocationId).Probability!.Value;
+        double focusedSingleProb = singleFocusedCtx.Environment.LocationTable.Bigmap!.LooseLoot!.Value!.Spawnpoints!
+            .Single(sp => sp.LocationId == singleSpotLocationId).Probability!.Value;
+        double bulkSingleProb = bulkStarCtx.Environment.LocationTable.Bigmap!.LooseLoot!.Value!.Spawnpoints!
+            .Single(sp => sp.LocationId == singleSpotLocationId).Probability!.Value;
+
+        Assert.Equal(expectedSingleFocusedProb, focusedSingleProb, precision: 6);
+        Assert.True(focusedSingleProb > baseSingleProb * 2.0);
+        Assert.InRange(bulkSingleProb, baseSingleProb, baseSingleProb * 1.08);
+    }
+
     private sealed class CountingEnumerable<T>(IReadOnlyList<T> items) : IEnumerable<T>
     {
         private int _enumerationCount;

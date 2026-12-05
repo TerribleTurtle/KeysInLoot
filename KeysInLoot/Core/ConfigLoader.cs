@@ -285,6 +285,12 @@ public static class ConfigLoader
             min: BalanceConstants.MinMaxCombinedKeyMultiplier,
             fieldName: "maxCombinedKeyMultiplier",
             logger: logger);
+        double wishlistMult = SanitizeFinite(
+            raw.WishlistKeyBoostMultiplier,
+            BalanceConstants.DefaultWishlistKeyBoostMultiplier,
+            min: BalanceConstants.MinWishlistKeyBoostMultiplier,
+            fieldName: "wishlistKeyBoostMultiplier",
+            logger: logger);
 
         var (excludedKeys, keyMultipliers) = ResolvePerKeyOverrides(raw.ExcludedKeys, raw.KeyMultipliers, logger);
 
@@ -307,7 +313,9 @@ public static class ConfigLoader
             ContainerMultipliers: ResolveContainerMultipliers(raw.ContainerMultipliers, logger),
             CustomContainerTargets: ResolveCustomContainerTargets(preset, custom?.CustomContainerTargets, logger),
             ExcludedKeys: excludedKeys,
-            KeyMultipliers: keyMultipliers);
+            KeyMultipliers: keyMultipliers,
+            EnableWishlistKeyBoost: raw.EnableWishlistKeyBoost,
+            WishlistKeyBoostMultiplier: wishlistMult);
     }
 
     private static ContainerDistributionSettings ResolveContainerDistribution(

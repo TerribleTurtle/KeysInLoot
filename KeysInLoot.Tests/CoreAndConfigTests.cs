@@ -321,6 +321,7 @@ public sealed class CoreAndConfigTests
             typeof(HomeMapAffinityFeature),
             typeof(OwnedKeyDampeningFeature),
             typeof(ActiveQuestBoostFeature),
+            typeof(WishlistKeyBoostFeature),
             typeof(RaidLootReceiptFeature),
         ];
 
@@ -410,7 +411,8 @@ public sealed class CoreAndConfigTests
         Assert.Same(provider.GetRequiredService<LooseLootFeature>(), locationFeatures.OfType<LooseLootFeature>().Single());
 
         var weightFeatures = provider.GetRequiredService<IEnumerable<IKeyWeightFeature>>().ToArray();
-        Assert.Equal(4, weightFeatures.Length);
+        Assert.Equal(5, weightFeatures.Length);
+        Assert.Contains(weightFeatures, static f => f is WishlistKeyBoostFeature);
 
         var staticRouters = provider.GetServices<StaticRouter>().ToArray();
         Assert.NotEmpty(staticRouters);
@@ -803,6 +805,21 @@ public sealed class CoreAndConfigTests
             (
                 "RejectAboveMaxKeyMultiplier",
                 """{"configVersion":4,"enabled":true,"preset":"Balanced","keyMultipliers":{"5780cf7f2459777de4559322":1000.1}}""",
+                false
+            ),
+            (
+                "AcceptWishlistKeyFocusOptions",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","enableWishlistKeyBoost":true,"wishlistKeyBoostMultiplier":2.5}""",
+                true
+            ),
+            (
+                "RejectBelowMinWishlistMultiplier",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","enableWishlistKeyBoost":true,"wishlistKeyBoostMultiplier":0.9}""",
+                false
+            ),
+            (
+                "RejectNullWishlistToggle",
+                """{"configVersion":4,"enabled":true,"preset":"Balanced","enableWishlistKeyBoost":null}""",
                 false
             ),
         ];
@@ -2027,6 +2044,69 @@ public sealed class CoreAndConfigTests
             Assert.Equal(1.0, dedupedOverlay.GetUserKeyMultiplier(dorm206));
             Assert.Equal(7.5, dedupedOverlay.GetUserKeyMultiplier(labsCard));
             Assert.DoesNotContain(dupBaseRecorder.Entries, static e => e.Level is "Warning" or "Error");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ConfigLoader_WishlistKeyFocus_ShouldDefaultOffAcrossAllPresets_ClampBounds_AndMergeUserOverrides()
+    {
+        Assert.Equal(8, BalanceConstants.MaxEffectiveWishlistKeys);
+        Assert.Equal(2.5, BalanceConstants.DefaultWishlistKeyBoostMultiplier);
+
+        foreach (string preset in new[] { "Hardcore", "Balanced", "Casual", "Maniac", "Custom" })
+        {
+            var (cleanLogger, cleanRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings defaults = ConfigLoader.Resolve(new KeysInLootConfig { Preset = preset }, cleanLogger);
+            Assert.False(defaults.EnableWishlistKeyBoost);
+            Assert.Equal(2.5, defaults.WishlistKeyBoostMultiplier);
+            Assert.DoesNotContain(cleanRecorder.Entries, static e => e.Level is "Warning" or "Error");
+        }
+
+        var (warnLogger, warnRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings clampedLow = ConfigLoader.Resolve(
+            new KeysInLootConfig
+            {
+                Preset = "Balanced",
+                EnableWishlistKeyBoost = true,
+                WishlistKeyBoostMultiplier = 0.4
+            },
+            warnLogger);
+        Assert.True(clampedLow.EnableWishlistKeyBoost);
+        Assert.Equal(1.0, clampedLow.WishlistKeyBoostMultiplier);
+        Assert.Single(warnRecorder.Entries, static e => e.Level == "Warning" && e.Message.Contains("wishlistKeyBoostMultiplier", StringComparison.Ordinal));
+
+        var (nanLogger, nanRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+        ResolvedSettings sanitizedNan = ConfigLoader.Resolve(
+            new KeysInLootConfig
+            {
+                Preset = "Balanced",
+                EnableWishlistKeyBoost = true,
+                WishlistKeyBoostMultiplier = double.NaN
+            },
+            nanLogger);
+        Assert.Equal(2.5, sanitizedNan.WishlistKeyBoostMultiplier);
+        Assert.Single(nanRecorder.Entries, static e => e.Level == "Warning" && e.Message.Contains("wishlistKeyBoostMultiplier", StringComparison.Ordinal));
+
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_wish_cfg_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(
+                System.IO.Path.Combine(tempDir, "config.user.jsonc"),
+                """{ "enableWishlistKeyBoost": true, "wishlistKeyBoostMultiplier": 3.25 }""",
+                Encoding.UTF8);
+            var (overlayLogger, overlayRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings loaded = ConfigLoader.Load(tempDir, overlayLogger);
+            Assert.True(loaded.EnableWishlistKeyBoost);
+            Assert.Equal(3.25, loaded.WishlistKeyBoostMultiplier);
+            Assert.DoesNotContain(overlayRecorder.Entries, static e => e.Level is "Warning" or "Error");
         }
         finally
         {

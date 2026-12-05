@@ -8,7 +8,8 @@
   // Editing notes:
   //   - Lines starting with // are comments and are ignored by the server.
   //   - To keep your edits across mod updates, put only your changed settings in a
-  //     separate config.user.jsonc file next to this file (see README.md).
+  //     separate config.user.jsonc file next to this file (see README.md), e.g.:
+  //       { "enableWishlistKeyBoost": true }
   //   - Only Section 3 options (Smart Dynamic Rules) use null to inherit your active
   //     preset's built-in default. Section 1 and Section 2 toggles/numbers must not be null.
   //   - Save the file and restart the SPT server for changes to take effect.
@@ -50,7 +51,7 @@
   // [+40% on Balanced Jackets], 0.5 = roughly half). Must be a number >= 0.0 (not null).
   "spawnWeightMultiplier": 1.0,
 
-  // Max combined multiplier for a single key (Level * AntiDupe * ActiveQuest <= 15.0x)
+  // Max combined multiplier for a single key (Level * AntiDupe * ActiveQuest * Wishlist <= 15.0x)
   // so one key cannot dominate a container or world spawn. Must be >= 1.0 (not null).
   "maxCombinedKeyMultiplier": 15.0,
 
@@ -72,6 +73,20 @@
   // raid (session mode, active rules, container & loose stats, and spawned keys).
   // Only attaches loot logging when true. Must be true or false (not null).
   "debugLogs": false,
+
+  // --- Optional Key-Hunting Helpers (Off by Default) ---
+  // Boosts keys & keycards you star on your in-game EFT Wishlist while unowned (pauses once you
+  // own a usable copy and wakes back up at <= 2 uses left; honors Marked keys & Keycards too).
+  // Notes:
+  //   - EFT shares one wishlist across manual Flea/Handbook stars and Hideout auto-wishlist items
+  //     (non-key barter items are ignored automatically, and starring > 8 unowned keys tapers the
+  //     per-key bonus smoothly so bulk-starring keys never inflates total container or world drops).
+  //   - Respects preset container rules (e.g. Colored Keycards stay Safe/world-only on Hardcore &
+  //     Balanced, and 1-per-raid world keys stay out of containers) plus mixed-valuable world caps
+  //     (Marked keys on mixed spots shift key-vs-key share without replacing GPUs or LedXs).
+  // Both settings must not be null (wishlistKeyBoostMultiplier must be >= 1.0).
+  "enableWishlistKeyBoost": false,
+  "wishlistKeyBoostMultiplier": 2.5,
 
   // ==========================================================================
   // 3. SMART DYNAMIC RULES (null = USE PRESET DEFAULT, OR SET true/false/NUMBER)

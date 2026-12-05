@@ -23,7 +23,17 @@ namespace KeysInLoot.Core;
 public readonly record struct PlayerRaidState(
     int Level,
     FrozenSet<MongoId> StartedQuestIds,
-    FrozenSet<MongoId> EligibleOwnedKeyIds);
+    FrozenSet<MongoId> EligibleOwnedKeyIds,
+    FrozenSet<MongoId> WishlistedKeyIds)
+{
+    public PlayerRaidState(
+        int Level,
+        FrozenSet<MongoId> StartedQuestIds,
+        FrozenSet<MongoId> EligibleOwnedKeyIds)
+        : this(Level, StartedQuestIds, EligibleOwnedKeyIds, FrozenSet<MongoId>.Empty)
+    {
+    }
+}
 
 /// <summary>
 /// Immutable, catalog-independent snapshot of the human player(s) participating in the current raid.
@@ -674,12 +684,13 @@ public sealed record CandidateProfileSnapshot(
     IReadOnlyList<(MongoId TemplateId, int? NumberOfUsages)> InventoryItems,
     FrozenSet<MongoId> StartedQuestIds,
     string? Nickname = null,
-    string? Side = null);
+    string? Side = null,
+    FrozenSet<MongoId>? WishlistedKeyIds = null);
 
 /// <summary>
 /// Captures an immutable <see cref="RaidSnapshot"/> from <see cref="SaveServer"/>,
-/// <see cref="ProfileActivityService"/>, <see cref="SessionRouteTracker"/>, and live
-/// <see cref="TemplateTable"/> durability metadata without depending on <see cref="IKeyCatalog"/>.
+/// <see cref="ProfileActivityService"/>, <see cref="SessionRouteTracker"/>, live
+/// <see cref="TemplateTable"/> durability metadata, and <see cref="IKeyCatalog"/> wishlist filtering.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
@@ -691,6 +702,7 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
     private readonly ProfileActivityService _profileActivityService;
     private readonly SessionRouteTracker _routeTracker;
     private readonly TemplateTable _templateTable;
+    private readonly IKeyCatalog? _keyCatalog;
     private readonly ISptLogger<RaidSnapshotProvider> _logger;
     private readonly Lock _keyCacheLock = new();
     private CachedKeyTemplates? _cachedKeyTemplates;
@@ -708,13 +720,25 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         ProfileActivityService profileActivityService,
         SessionRouteTracker routeTracker,
         TemplateTable templateTable,
+        IKeyCatalog keyCatalog,
         ISptLogger<RaidSnapshotProvider> logger)
     {
         _saveServer = saveServer;
         _profileActivityService = profileActivityService;
         _routeTracker = routeTracker;
         _templateTable = templateTable;
+        _keyCatalog = keyCatalog;
         _logger = logger;
+    }
+
+    internal RaidSnapshotProvider(
+        SaveServer saveServer,
+        ProfileActivityService profileActivityService,
+        SessionRouteTracker routeTracker,
+        TemplateTable templateTable,
+        ISptLogger<RaidSnapshotProvider> logger)
+        : this(saveServer, profileActivityService, routeTracker, templateTable, keyCatalog: null!, logger)
+    {
     }
 
     internal void SetClockForTest(Func<DateTimeOffset> utcNow) => Volatile.Write(ref _utcNow, utcNow);
@@ -786,6 +810,7 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
 
             MongoId[] keyTemplateIds = GetOrBuildKeyTemplateIds(_templateTable.Items);
             Dictionary<MongoId, int?> keyMaxUsesByTpl = BuildKeyMaxUsesLookup(_templateTable.Items, keyTemplateIds);
+            FrozenDictionary<MongoId, KeyDescriptor> catalogById = _keyCatalog?.ById ?? FrozenDictionary<MongoId, KeyDescriptor>.Empty;
             var candidates = new List<CandidateProfileSnapshot>(targetSessions.Count);
             int headlessExcluded = 0;
             int loggedOutExcluded = 0;
@@ -800,6 +825,7 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                     activityMap,
                     nowUtc,
                     keyMaxUsesByTpl,
+                    catalogById,
                     mapId,
                     ref headlessExcluded,
                     ref loggedOutExcluded,
@@ -900,6 +926,7 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         ConcurrentDictionary<MongoId, ProfileActivityData>? activityMap,
         DateTimeOffset nowUtc,
         Dictionary<MongoId, int?> keyMaxUsesByTpl,
+        FrozenDictionary<MongoId, KeyDescriptor> catalogById,
         string mapId,
         ref int headlessExcluded,
         ref int loggedOutExcluded,
@@ -963,6 +990,19 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                 }
             }
 
+            HashSet<MongoId>? wishlistedKeys = null;
+            if (pmc.WishList is { Count: > 0 } && catalogById.Count > 0)
+            {
+                foreach (MongoId wishTpl in pmc.WishList.Keys)
+                {
+                    if (catalogById.ContainsKey(wishTpl))
+                    {
+                        wishlistedKeys ??= [];
+                        wishlistedKeys.Add(wishTpl);
+                    }
+                }
+            }
+
             return new CandidateProfileSnapshot(
                 SessionId: sessionId,
                 Username: username,
@@ -975,7 +1015,8 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                 InventoryItems: invItems,
                 StartedQuestIds: startedQuests.ToFrozenSet(),
                 Nickname: pmcInfo.Nickname,
-                Side: pmcInfo.Side);
+                Side: pmcInfo.Side,
+                WishlistedKeyIds: wishlistedKeys != null ? wishlistedKeys.ToFrozenSet() : FrozenSet<MongoId>.Empty);
         }
         catch (Exception ex)
         {
@@ -1191,7 +1232,8 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         return new PlayerRaidState(
             Level: Math.Max(BalanceConstants.MinPlayerLevel, candidate.Level),
             StartedQuestIds: candidate.StartedQuestIds,
-            EligibleOwnedKeyIds: owned.ToFrozenSet());
+            EligibleOwnedKeyIds: owned.ToFrozenSet(),
+            WishlistedKeyIds: candidate.WishlistedKeyIds ?? FrozenSet<MongoId>.Empty);
     }
 
     private static void RecordDiagnosticTrace(

@@ -51,6 +51,7 @@ public sealed class RaidLootReceiptFeature(
     private readonly ActiveQuestBoostFeature _questBoostEvaluator = new();
     private readonly HomeMapAffinityFeature _homeMapEvaluator = new();
     private readonly OwnedKeyDampeningFeature _ownedDampeningEvaluator = new(templateTable);
+    private readonly WishlistKeyBoostFeature _wishlistBoostEvaluator = new(keyCatalog);
 
     public bool IsInitialized { get; private set; }
 
@@ -428,11 +429,12 @@ public sealed class RaidLootReceiptFeature(
             BuildSessionLine(snapshot, ctx)
         };
 
+        HashSet<MongoId> dynamicCappedKeys = ContainerLootFeature.CollectLiveSingleCopyWorldCappedKeys(locationConfig);
         AppendPlayerLines(lines, snapshot, ctx.SnapshotTrace);
-        AppendRuleLines(lines, resolvedMapId, settings, snapshot, catalogKeys, ctx, out HashSet<MongoId> activeQuestKeyIds, out HashSet<MongoId> activeFloorKeyIds);
+        AppendRuleLines(lines, resolvedMapId, settings, snapshot, catalogKeys, dynamicCappedKeys, ctx, out HashSet<MongoId> activeQuestKeyIds, out HashSet<MongoId> activeFloorKeyIds);
         AppendContainerLines(lines, familyTotals, otherStatic, totalContainersSpawned, totalRndContainerKeys, totalFrcContainerKeys, nestedContainerKeys, ctx, settings);
         lines.Add(BuildLooseLine(locationId, resolvedMapId, loosePointsSpawned, looseGuarKeys, looseRolledKeys, spawnedKeysByTpl, ctx.LooseTelemetry));
-        AppendSpawnedKeyLines(lines, spawnedKeysByTpl, resolvedMapId, settings, snapshot, activeQuestKeyIds, activeFloorKeyIds);
+        AppendSpawnedKeyLines(lines, spawnedKeysByTpl, resolvedMapId, settings, snapshot, activeQuestKeyIds, activeFloorKeyIds, dynamicCappedKeys);
 
         return string.Join('\n', lines);
     }
@@ -580,6 +582,7 @@ public sealed class RaidLootReceiptFeature(
         ResolvedSettings settings,
         RaidSnapshot snapshot,
         IReadOnlyList<KeyDescriptor> catalogKeys,
+        IReadOnlySet<MongoId> dynamicCappedKeys,
         RaidReceiptContext ctx,
         out HashSet<MongoId> activeQuestKeyIds,
         out HashSet<MongoId> activeFloorKeyIds)
@@ -629,8 +632,14 @@ public sealed class RaidLootReceiptFeature(
             CultureInfo.InvariantCulture,
             $"  Rules    : {levelDesc} | {homeDesc} | ClampHits={ctx.MaxCombinedClampHits}"));
 
-        var jacketTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
+        var jacketTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket, dynamicCappedKeys);
+        var safeTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Safe, dynamicCappedKeys);
+        var looseTarget = new LootTarget(IsLooseLoot: true);
+        var snapWithMap = snapshot with { MapId = resolvedMapId };
         var questLabels = new List<string>();
+        var wishLabels = new List<string>();
+        int activeWishCount = 0;
+        bool anyWishTapered = false;
         int dampenedCount = 0;
         int exemptOwnedCount = 0;
 
@@ -641,13 +650,38 @@ public sealed class RaidLootReceiptFeature(
                 continue;
             }
 
-            if (_questBoostEvaluator.Evaluate(k, jacketTarget, snapshot, settings) > BalanceConstants.NeutralMultiplier)
+            if (_questBoostEvaluator.Evaluate(k, jacketTarget, snapWithMap, settings) > BalanceConstants.NeutralMultiplier)
             {
                 activeQuestKeyIds.Add(k.Id);
                 if (questLabels.Count < 2)
                 {
-                    string qName = ResolveNeededQuestLabel(k, snapshot);
+                    string qName = ResolveNeededQuestLabel(k, snapWithMap);
                     questLabels.Add(string.IsNullOrEmpty(qName) ? k.Name : $"{k.Name} [{qName}]");
+                }
+            }
+
+            if (settings.EnableWishlistKeyBoost && settings.WishlistKeyBoostMultiplier > BalanceConstants.NeutralMultiplier)
+            {
+                double maxWishMult = Math.Max(
+                    _wishlistBoostEvaluator.Evaluate(k, jacketTarget, snapWithMap, settings),
+                    _wishlistBoostEvaluator.Evaluate(k, safeTarget, snapWithMap, settings));
+                if (settings.LooseLoot.EnableLooseKeyBoost)
+                {
+                    maxWishMult = Math.Max(maxWishMult, _wishlistBoostEvaluator.Evaluate(k, looseTarget, snapWithMap, settings));
+                }
+
+                if (maxWishMult > BalanceConstants.NeutralMultiplier)
+                {
+                    activeWishCount++;
+                    if (maxWishMult + 1e-9 < settings.WishlistKeyBoostMultiplier)
+                    {
+                        anyWishTapered = true;
+                    }
+
+                    if (wishLabels.Count < 2)
+                    {
+                        wishLabels.Add(k.Name);
+                    }
                 }
             }
 
@@ -711,7 +745,27 @@ public sealed class RaidLootReceiptFeature(
             floorDesc = string.Join(", ", distinctFloors);
         }
 
-        lines.Add($"             {questDesc} | {ownedDesc} | Floor=[{floorDesc}]");
+        string wishDesc;
+        if (!settings.EnableWishlistKeyBoost)
+        {
+            wishDesc = "WISH=OFF";
+        }
+        else if (activeWishCount == 0)
+        {
+            wishDesc = string.Create(CultureInfo.InvariantCulture, $"WISH={settings.WishlistKeyBoostMultiplier:F2}x (0 active)");
+        }
+        else
+        {
+            string taperNote = anyWishTapered ? ", tapered" : string.Empty;
+            string extraWish = activeWishCount > wishLabels.Count
+                ? string.Create(CultureInfo.InvariantCulture, $", +{activeWishCount - wishLabels.Count} more")
+                : string.Empty;
+            wishDesc = string.Create(
+                CultureInfo.InvariantCulture,
+                $"WISH={settings.WishlistKeyBoostMultiplier:F2}x ({activeWishCount} active{taperNote}: {string.Join(", ", wishLabels)}{extraWish})");
+        }
+
+        lines.Add($"             {questDesc} | {ownedDesc} | Floor=[{floorDesc}] | {wishDesc}");
     }
 
     private static void AppendContainerLines(
@@ -796,15 +850,43 @@ public sealed class RaidLootReceiptFeature(
             $"  Loose    : {loosePointsSpawned} pts | {t.PureKeySpots} pure ({t.GuaranteedSpots} guar, {t.UntouchedAtOrAboveCapSpots} >=cap, {scaledSegment}, {t.PureOmittedZeroProbSpots} omit), {mixedSegment} | {totalLooseKeys} keys ({looseGuarKeys} guar/frc, {looseRolledKeys} rolled) | {capHits} cap hits");
     }
 
-    private void AppendSpawnedKeyLines(
+    internal void AppendSpawnedKeyLines(
         List<string> lines,
         Dictionary<MongoId, SpawnedKeyTally> spawnedKeysByTpl,
         string resolvedMapId,
         ResolvedSettings settings,
         RaidSnapshot snapshot,
         HashSet<MongoId> activeQuestKeyIds,
-        HashSet<MongoId> activeFloorKeyIds)
+        HashSet<MongoId> activeFloorKeyIds,
+        IReadOnlySet<MongoId>? dynamicCappedKeys = null)
     {
+        IReadOnlySet<MongoId> cappedKeys = dynamicCappedKeys
+                                           ?? ContainerLootFeature.CollectLiveSingleCopyWorldCappedKeys(locationConfig);
+        var nonSafeTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket, cappedKeys);
+        var safeTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Safe, cappedKeys);
+        var looseTarget = new LootTarget(IsLooseLoot: true);
+        var snapWithMap = snapshot with { MapId = resolvedMapId };
+
+        Dictionary<MongoId, double>? wishMultBySpawnedTpl = null;
+        if (settings.EnableWishlistKeyBoost && settings.WishlistKeyBoostMultiplier > BalanceConstants.NeutralMultiplier)
+        {
+            foreach (SpawnedKeyTally tally in spawnedKeysByTpl.Values)
+            {
+                double wishMult = EvaluateSpawnedKeyWishlistMultiplier(
+                    tally,
+                    nonSafeTarget,
+                    safeTarget,
+                    looseTarget,
+                    snapWithMap,
+                    settings);
+                if (wishMult > BalanceConstants.NeutralMultiplier)
+                {
+                    wishMultBySpawnedTpl ??= [];
+                    wishMultBySpawnedTpl[tally.TemplateId] = wishMult;
+                }
+            }
+        }
+
         int totalKeys = 0;
         int containerCopies = 0;
         int looseCopies = 0;
@@ -845,13 +927,15 @@ public sealed class RaidLootReceiptFeature(
         }
 
         List<SpawnedKeyTally> ordered = spawnedKeysByTpl.Values
-            .OrderByDescending(t => ComputeKeyDisplayPriority(t, activeQuestKeyIds, activeFloorKeyIds))
+            .OrderByDescending(t => ComputeKeyDisplayPriority(t, activeQuestKeyIds, activeFloorKeyIds, wishMultBySpawnedTpl))
             .ThenByDescending(static t => t.TotalCount)
             .ThenBy(static t => t.Name, StringComparer.Ordinal)
             .ThenBy(static t => t.TemplateId.ToString(), StringComparer.Ordinal)
             .ToList();
 
-        int shownCount = Math.Min(MaxDetailedSpawnedKeys, ordered.Count);
+        int shownCount = Math.Min(
+            ordered.Count,
+            Math.Min(MaxDetailedSpawnedKeys, Math.Max(0, MaxReceiptLines - lines.Count - 1)));
         int remainingTemplates = ordered.Count - shownCount;
         int remainingCopies = 0;
         for (int i = shownCount; i < ordered.Count; i++)
@@ -871,9 +955,6 @@ public sealed class RaidLootReceiptFeature(
             CultureInfo.InvariantCulture,
             $"  Spawned Keys ({totalKeys} total: {containerCopies} container, {looseCopies} loose | Common:{commonCopies}, Rare:{rareCopies}, SuperRare:{superRareCopies}, Apex:{apexCopies}, Card:{cardCopies}{headerOverflow}):"));
 
-        var homeTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
-        var snapWithMap = snapshot with { MapId = resolvedMapId };
-
         for (int i = 0; i < shownCount && lines.Count < MaxReceiptLines; i++)
         {
             SpawnedKeyTally t = ordered[i];
@@ -889,7 +970,7 @@ public sealed class RaidLootReceiptFeature(
             {
                 if (!settings.IsKeyExcluded(t.TemplateId))
                 {
-                    if (_homeMapEvaluator.Evaluate(t.Descriptor, homeTarget, snapWithMap, settings) > BalanceConstants.NeutralMultiplier)
+                    if (_homeMapEvaluator.Evaluate(t.Descriptor, nonSafeTarget, snapWithMap, settings) > BalanceConstants.NeutralMultiplier)
                     {
                         tags += ", Home";
                     }
@@ -899,7 +980,14 @@ public sealed class RaidLootReceiptFeature(
                         tags += string.Create(CultureInfo.InvariantCulture, $", QUEST-{settings.SmartRules.QuestKeyBoostMultiplier:F1}x");
                     }
 
-                    if (_ownedDampeningEvaluator.Evaluate(t.Descriptor, homeTarget, snapWithMap, settings) < BalanceConstants.NeutralMultiplier)
+                    if (wishMultBySpawnedTpl != null
+                        && wishMultBySpawnedTpl.TryGetValue(t.TemplateId, out double wishMult)
+                        && wishMult > BalanceConstants.NeutralMultiplier)
+                    {
+                        tags += string.Create(CultureInfo.InvariantCulture, $", WISH-{wishMult:0.0##}x");
+                    }
+
+                    if (_ownedDampeningEvaluator.Evaluate(t.Descriptor, nonSafeTarget, snapWithMap, settings) < BalanceConstants.NeutralMultiplier)
                     {
                         tags += string.Create(CultureInfo.InvariantCulture, $", Owned-{settings.SmartRules.OwnedKeyMultiplier:F2}x");
                     }
@@ -932,10 +1020,45 @@ public sealed class RaidLootReceiptFeature(
         }
     }
 
+    private double EvaluateSpawnedKeyWishlistMultiplier(
+        SpawnedKeyTally tally,
+        LootTarget nonSafeTarget,
+        LootTarget safeTarget,
+        LootTarget looseTarget,
+        RaidSnapshot snapshot,
+        ResolvedSettings settings)
+    {
+        if (tally.Descriptor == null || settings.IsKeyExcluded(tally.TemplateId))
+        {
+            return BalanceConstants.NeutralMultiplier;
+        }
+
+        double best = BalanceConstants.NeutralMultiplier;
+        foreach (string sourceLabel in tally.Sources.Keys)
+        {
+            double candidate = sourceLabel switch
+            {
+                "Safe" => _wishlistBoostEvaluator.Evaluate(tally.Descriptor, safeTarget, snapshot, settings),
+                "Jacket" or "Drawer" or "Duffle" or "DeadScav" or "Custom" =>
+                    _wishlistBoostEvaluator.Evaluate(tally.Descriptor, nonSafeTarget, snapshot, settings),
+                _ when sourceLabel.StartsWith("Loose", StringComparison.Ordinal) && settings.LooseLoot.EnableLooseKeyBoost =>
+                    _wishlistBoostEvaluator.Evaluate(tally.Descriptor, looseTarget, snapshot, settings),
+                _ => BalanceConstants.NeutralMultiplier
+            };
+            if (candidate > best)
+            {
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
+
     private static int ComputeKeyDisplayPriority(
         SpawnedKeyTally tally,
         HashSet<MongoId> activeQuestKeyIds,
-        HashSet<MongoId> activeFloorKeyIds)
+        HashSet<MongoId> activeFloorKeyIds,
+        Dictionary<MongoId, double>? wishMultBySpawnedTpl)
     {
         KeyDescriptor? d = tally.Descriptor;
         if (d?.Rarity == KeyRarity.Apex)
@@ -951,6 +1074,11 @@ public sealed class RaidLootReceiptFeature(
         if (activeQuestKeyIds.Contains(tally.TemplateId))
         {
             return 400;
+        }
+
+        if (wishMultBySpawnedTpl != null && wishMultBySpawnedTpl.ContainsKey(tally.TemplateId))
+        {
+            return 375;
         }
 
         if (activeFloorKeyIds.Contains(tally.TemplateId))
@@ -1267,7 +1395,7 @@ public sealed class RaidLootReceiptFeature(
         _ => "Custom"
     };
 
-    private sealed class SpawnedKeyTally(MongoId templateId, string name, KeyDescriptor? descriptor)
+    internal sealed class SpawnedKeyTally(MongoId templateId, string name, KeyDescriptor? descriptor)
     {
         public MongoId TemplateId { get; } = templateId;
         public string Name { get; } = name;

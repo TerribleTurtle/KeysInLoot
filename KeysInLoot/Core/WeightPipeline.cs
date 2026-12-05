@@ -14,7 +14,7 @@ public readonly record struct ContainerWeightResult(
 /// <list type="number">
 ///   <item><description><see cref="WeightPhase.BaseScale"/> — computes post-level baseline <c>w1_i</c> and <c>M1 = sum(w1_i)</c>.</description></item>
 ///   <item><description><see cref="WeightPhase.MassPreservingSkew"/> — applies regional skew and re-normalizes back to <c>M1</c>.</description></item>
-///   <item><description><see cref="WeightPhase.PerKeyFilter"/> — applies owned dampening &amp; quest boost (clamped to <c>MaxCombinedKeyMultiplier</c>) without re-normalizing.</description></item>
+///   <item><description><see cref="WeightPhase.PerKeyFilter"/> — applies owned dampening, quest boost &amp; wishlist boost (clamped to <c>MaxCombinedKeyMultiplier</c>) without re-normalizing.</description></item>
 /// </list>
 /// </summary>
 [Injectable(InjectionType.Singleton)]
@@ -44,7 +44,10 @@ public sealed class WeightPipeline
         var w1 = new double[count];
         double m1 = 0.0;
 
-        var target = new LootTarget(IsLooseLoot: false, ContainerFamily: containerFamily);
+        var target = new LootTarget(
+            IsLooseLoot: false,
+            ContainerFamily: containerFamily,
+            CappedWorldKeyIds: cappedWorldKeyIds);
         bool isSafe = containerFamily == ContainerFamily.Safe;
 
         // Pre-filter active features once per container evaluation
@@ -159,7 +162,7 @@ public sealed class WeightPipeline
             }
         }
 
-        // Stage 3: PerKeyFilter (OwnedKeyDampening * ActiveQuestBoost), clamped to <= MaxCombinedKeyMultiplier,
+        // Stage 3: PerKeyFilter (OwnedKeyDampening * ActiveQuestBoost * WishlistKeyBoost), clamped to <= MaxCombinedKeyMultiplier,
         // followed by per-key user overrides (excludedKeys / keyMultipliers) outside the smart-rule clamp, NO re-normalization
         int clampHits = 0;
         if (!anyFilterActive)

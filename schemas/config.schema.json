@@ -45,7 +45,7 @@
       "type": "number",
       "minimum": 1.0,
       "default": 15.0,
-      "description": "Safety ceiling on stacked per-key smart rules (level scaling * owned-key reduction * active quest boost)."
+      "description": "Safety ceiling on stacked per-key smart rules (level scaling * owned-key reduction * active quest boost * wishlist boost)."
     },
     "banKeysFromFlea": {
       "type": "boolean",
@@ -161,6 +161,17 @@
       "type": "boolean",
       "default": false,
       "description": "Logs startup container grid details plus a compact (<= 25-line) pre-raid loot receipt per raid (session mode, active smart rules, container and loose stats, and spawned keys). Only attaches loot logging when enabled."
+    },
+    "enableWishlistKeyBoost": {
+      "type": "boolean",
+      "default": false,
+      "description": "Opt-in helper (off by default across all presets) that boosts cataloged keys and keycards starred on your in-game EFT Wishlist while unowned (pausing once owned and waking back up at <= 2 uses left, with an automatic > 8-key anti-inflation taper)."
+    },
+    "wishlistKeyBoostMultiplier": {
+      "type": "number",
+      "minimum": 1.0,
+      "default": 2.5,
+      "description": "Multiplier (>= 1.0) applied to unowned cataloged keys and keycards on your in-game EFT Wishlist when enableWishlistKeyBoost is true (tapers smoothly per target when > 8 eligible unowned keys are starred)."
     },
     "mapMultipliers": {
       "type": [

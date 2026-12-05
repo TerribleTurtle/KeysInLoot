@@ -139,7 +139,8 @@ public static class ContainerLootSimulator
             new LevelProgressionFeature(),
             new HomeMapAffinityFeature(),
             new OwnedKeyDampeningFeature(env.TemplateTable),
-            new ActiveQuestBoostFeature()
+            new ActiveQuestBoostFeature(),
+            new WishlistKeyBoostFeature(keyCatalog)
         ];
         var weightPipeline = new WeightPipeline(weightFeatures);
 
