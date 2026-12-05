@@ -3,7 +3,7 @@
   <PropertyGroup>
     <RootNamespace>KeysInLoot</RootNamespace>
     <OutputType>Library</OutputType>
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <Authors>MusicManiac, Solethia, TerribleTurtle</Authors>
     <OutputPath>..\dist\SPT_Runtime\user\mods\KeysInLoot\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>

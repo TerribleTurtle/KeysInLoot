@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.2.0]
+
+> **SPT `4.1.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**
+> Extract `KeysInLoot-2.2.0.zip` into your SPT root folder (next to `EscapeFromTarkov.exe`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
+
+Adds two opt-in key-hunting helpers (Active Quest Bad-Luck Protection and in-game Wishlist Key Focus) while keeping all existing presets and drop rates unchanged unless you enable them.
+
+### What's New
+- Active Quest Bad-Luck Protection (`enableBadLuckProtection` and `badLuck*`, off by default): After 3 dry raids, adds `+0.5x` per raid up to `5.0x` on active quest keys (raising the combined cap to at least `30x`); covers 67 quest keys including *Chekannaya 15* and 1-use progression keys, while Colored/Storage Keycards and all 7 Marked keys stay off unless `badLuckIncludeJackpotKeys` is `true`. Counts Survived, Transit, 3+ minute Killed/MIA, and Player Scav raids toward PMC quests, and skips Left, Runner, quick deaths, FIKA spectators, and Headless hosts. Saves in `state/bad_luck_state.json` (nothing written while off) and resets when you extract a Found-in-Raid copy, ship one via BTR/Transit, die with a new copy in your secure container on a non-FiR quest, own enough copies, finish the quest, or hand it in mid-quest.
+- In-game Wishlist Key Focus (`enableWishlistKeyBoost`, `wishlistKeyBoostMultiplier`, off by default): Boosts unowned cataloged keys and keycards starred on your EFT Wishlist (default `2.5x`, including Marked keys). Pauses once you own a usable copy, wakes back up at 2 or fewer uses left, ignores non-key Flea/Hideout wishlist items, and tapers past 8 unowned keys so large wishlists don't flood containers or drown out FIKA teammates.
+- Debug receipts & FIKA improvements: Keeps `debugLogs` raid receipts within 25 lines with inline `WISH` and `BLP` tags, excludes host and guest FIKA spectators from loot snapshots and streak tracking, and preserves raid-start tracking when a player leaves a FIKA lobby early.
+
+### Upgrading from 2.1.0
+- Mid-wipe safe with no config break: `configVersion` stays `4`, existing `config.user.jsonc` files keep working as-is, and both new helpers default to `false` so existing presets behave the same out of the box.
+- Quick opt-in via `config.user.jsonc`: Add `{ "enableBadLuckProtection": true }`, `{ "enableWishlistKeyBoost": true }`, or both to `SPT_Runtime/user/mods/KeysInLoot/config.user.jsonc` and restart the server. If you edited `config.jsonc` directly in 2.1.0, move your tweaks into `config.user.jsonc` before extracting `KeysInLoot-2.2.0.zip`.
+- Using PityLoot: PityLoot works alongside Keys In Loot. If you use PityLoot, leave `enableBadLuckProtection` set to `false` (default) or turn off key scaling in PityLoot so both mods don't double-stack dry-streak bonuses on the same keys.
+
+See the [README](https://github.com/TerribleTurtle/KeysInLoot#readme) for setup examples and helper details, or [How It Works](https://github.com/TerribleTurtle/KeysInLoot/blob/main/docs/how-it-works.md) for the full preset and calibration reference.
+
 ## [2.1.0]
 
 > **SPT `4.1.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**
