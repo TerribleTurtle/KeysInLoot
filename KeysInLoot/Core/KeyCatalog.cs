@@ -88,6 +88,7 @@ public sealed class KeyCatalog : IKeyCatalog
         }
 
         var items = _templateTable.Items;
+        Dictionary<MongoId, HashSet<MongoId>> discoveredQuestsByKey = QuestKeyHelper.DiscoverQuestIdsByKey(_templateTable.Quests);
         var descriptors = new List<KeyDescriptor>(curatedById.Count + BalanceConstants.UncuratedModdedKeyCapacitySlack);
 
         foreach (var (id, tpl) in items)
@@ -119,10 +120,12 @@ public sealed class KeyCatalog : IKeyCatalog
             }
 
             int liveMaxUses = tpl.Properties?.MaximumNumberOfUsage ?? BalanceConstants.DefaultFallbackMaxUses;
+            discoveredQuestsByKey.TryGetValue(id, out HashSet<MongoId>? discoveredQuests);
 
             if (curatedById.TryGetValue(id, out var curated))
             {
-                descriptors.Add(curated with { MaxUses = liveMaxUses });
+                FrozenSet<MongoId> mergedQuests = MergeQuestIds(curated.QuestIds, discoveredQuests);
+                descriptors.Add(curated with { MaxUses = liveMaxUses, QuestIds = mergedQuests });
             }
             else
             {
@@ -140,7 +143,7 @@ public sealed class KeyCatalog : IKeyCatalog
                     IsMapEntryKey: false,
                     ExemptFromDampening: false,
                     HomeMaps: FrozenSet<string>.Empty,
-                    QuestIds: FrozenSet<MongoId>.Empty));
+                    QuestIds: discoveredQuests is { Count: > 0 } ? discoveredQuests.ToFrozenSet() : FrozenSet<MongoId>.Empty));
             }
         }
 
@@ -148,6 +151,40 @@ public sealed class KeyCatalog : IKeyCatalog
         var nextSnapshot = new CatalogSnapshot(descriptors, descriptors.ToFrozenDictionary(static k => k.Id));
         Volatile.Write(ref _snapshot, nextSnapshot);
         _isHydrated = true;
+    }
+
+    private static FrozenSet<MongoId> MergeQuestIds(
+        FrozenSet<MongoId> curatedQuests,
+        HashSet<MongoId>? discoveredQuests)
+    {
+        if (discoveredQuests is not { Count: > 0 })
+        {
+            return curatedQuests;
+        }
+
+        if (curatedQuests.Count == 0)
+        {
+            return discoveredQuests.ToFrozenSet();
+        }
+
+        bool anyNew = false;
+        foreach (MongoId qid in discoveredQuests)
+        {
+            if (!curatedQuests.Contains(qid))
+            {
+                anyNew = true;
+                break;
+            }
+        }
+
+        if (!anyNew)
+        {
+            return curatedQuests;
+        }
+
+        var merged = new HashSet<MongoId>(curatedQuests);
+        merged.UnionWith(discoveredQuests);
+        return merged.ToFrozenSet();
     }
 
     private static KeyRarity ParseVanillaRarityPvE(string? rawRarity) =>

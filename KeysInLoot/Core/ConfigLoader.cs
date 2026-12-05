@@ -291,6 +291,26 @@ public static class ConfigLoader
             min: BalanceConstants.MinWishlistKeyBoostMultiplier,
             fieldName: "wishlistKeyBoostMultiplier",
             logger: logger);
+        int badLuckGraceRaids = raw.BadLuckGraceRaids < BalanceConstants.MinBadLuckGraceRaids
+            ? ClampInt(
+                raw.BadLuckGraceRaids,
+                BalanceConstants.MinBadLuckGraceRaids,
+                int.MaxValue,
+                "badLuckGraceRaids",
+                logger)
+            : raw.BadLuckGraceRaids;
+        double badLuckStep = SanitizeFinite(
+            raw.BadLuckStepPerRaid,
+            BalanceConstants.DefaultBadLuckStepPerRaid,
+            min: BalanceConstants.MinBadLuckStepPerRaid,
+            fieldName: "badLuckStepPerRaid",
+            logger: logger);
+        double badLuckMaxMult = SanitizeFinite(
+            raw.BadLuckMaxMultiplier,
+            BalanceConstants.DefaultBadLuckMaxMultiplier,
+            min: BalanceConstants.MinBadLuckMaxMultiplier,
+            fieldName: "badLuckMaxMultiplier",
+            logger: logger);
 
         var (excludedKeys, keyMultipliers) = ResolvePerKeyOverrides(raw.ExcludedKeys, raw.KeyMultipliers, logger);
 
@@ -315,7 +335,13 @@ public static class ConfigLoader
             ExcludedKeys: excludedKeys,
             KeyMultipliers: keyMultipliers,
             EnableWishlistKeyBoost: raw.EnableWishlistKeyBoost,
-            WishlistKeyBoostMultiplier: wishlistMult);
+            WishlistKeyBoostMultiplier: wishlistMult,
+            EnableBadLuckProtection: raw.EnableBadLuckProtection,
+            BadLuckGraceRaids: badLuckGraceRaids,
+            BadLuckStepPerRaid: badLuckStep,
+            BadLuckMaxMultiplier: badLuckMaxMult,
+            BadLuckIncludeScavRaids: raw.BadLuckIncludeScavRaids,
+            BadLuckIncludeJackpotKeys: raw.BadLuckIncludeJackpotKeys);
     }
 
     private static ContainerDistributionSettings ResolveContainerDistribution(

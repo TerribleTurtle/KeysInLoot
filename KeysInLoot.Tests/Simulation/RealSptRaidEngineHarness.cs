@@ -402,7 +402,8 @@ public sealed class RealSptRaidEngineHarness
             new HomeMapAffinityFeature(),
             new OwnedKeyDampeningFeature(templateTable),
             new ActiveQuestBoostFeature(),
-            new WishlistKeyBoostFeature(keyCatalog)
+            new WishlistKeyBoostFeature(keyCatalog),
+            new QuestBadLuckFeature()
         ]);
 
         var ragfairBlacklist = (RagfairBlacklist)RuntimeHelpers.GetUninitializedObject(typeof(RagfairBlacklist));

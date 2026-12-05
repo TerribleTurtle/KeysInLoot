@@ -34,7 +34,7 @@ public sealed class ActiveQuestBoostFeature : IKeyWeightFeature
             if (!playerOwns)
             {
                 allOwn = false;
-                if (!anyPlayerNeedsForActiveQuest && key.QuestIds.Overlaps(player.StartedQuestIds))
+                if (!anyPlayerNeedsForActiveQuest && QuestKeyHelper.HasUnresolvedActiveQuestForKey(player, key))
                 {
                     anyPlayerNeedsForActiveQuest = true;
                 }

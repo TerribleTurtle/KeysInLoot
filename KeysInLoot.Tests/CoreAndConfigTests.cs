@@ -309,6 +309,7 @@ public sealed class CoreAndConfigTests
         Type[] singletonServiceTypes =
         [
             typeof(ConfigProvider),
+            typeof(BadLuckStateStore),
             typeof(KeyCatalog),
             typeof(SessionRouteTracker),
             typeof(RaidSnapshotProvider),
@@ -322,6 +323,7 @@ public sealed class CoreAndConfigTests
             typeof(OwnedKeyDampeningFeature),
             typeof(ActiveQuestBoostFeature),
             typeof(WishlistKeyBoostFeature),
+            typeof(QuestBadLuckFeature),
             typeof(RaidLootReceiptFeature),
         ];
 
@@ -391,6 +393,7 @@ public sealed class CoreAndConfigTests
 
         // Verify interface/base registrations resolve to the exact same singleton instances as concrete injections
         Assert.Same(provider.GetRequiredService<ConfigProvider>(), provider.GetRequiredService<IConfigProvider>());
+        Assert.Same(provider.GetRequiredService<BadLuckStateStore>(), provider.GetRequiredService<IBadLuckStateStore>());
         Assert.Same(provider.GetRequiredService<KeyCatalog>(), provider.GetRequiredService<IKeyCatalog>());
         Assert.Same(provider.GetRequiredService<RaidSnapshotProvider>(), provider.GetRequiredService<IRaidSnapshotProvider>());
         Assert.Same(provider.GetRequiredService<ContainerGridFeature>(), provider.GetRequiredService<IContainerGridProvider>());
@@ -411,8 +414,9 @@ public sealed class CoreAndConfigTests
         Assert.Same(provider.GetRequiredService<LooseLootFeature>(), locationFeatures.OfType<LooseLootFeature>().Single());
 
         var weightFeatures = provider.GetRequiredService<IEnumerable<IKeyWeightFeature>>().ToArray();
-        Assert.Equal(5, weightFeatures.Length);
+        Assert.Equal(6, weightFeatures.Length);
         Assert.Contains(weightFeatures, static f => f is WishlistKeyBoostFeature);
+        Assert.Contains(weightFeatures, static f => f is QuestBadLuckFeature);
 
         var staticRouters = provider.GetServices<StaticRouter>().ToArray();
         Assert.NotEmpty(staticRouters);
@@ -461,6 +465,7 @@ public sealed class CoreAndConfigTests
         }
 
         services.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
+        services.AddSingleton(TestLoggerProxy.Create<BadLuckStateStore>());
         services.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
         services.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
         services.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());

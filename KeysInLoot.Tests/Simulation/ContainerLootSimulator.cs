@@ -140,7 +140,8 @@ public static class ContainerLootSimulator
             new HomeMapAffinityFeature(),
             new OwnedKeyDampeningFeature(env.TemplateTable),
             new ActiveQuestBoostFeature(),
-            new WishlistKeyBoostFeature(keyCatalog)
+            new WishlistKeyBoostFeature(keyCatalog),
+            new QuestBadLuckFeature()
         ];
         var weightPipeline = new WeightPipeline(weightFeatures);
 

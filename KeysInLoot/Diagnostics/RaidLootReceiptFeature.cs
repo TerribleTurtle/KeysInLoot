@@ -52,6 +52,7 @@ public sealed class RaidLootReceiptFeature(
     private readonly HomeMapAffinityFeature _homeMapEvaluator = new();
     private readonly OwnedKeyDampeningFeature _ownedDampeningEvaluator = new(templateTable);
     private readonly WishlistKeyBoostFeature _wishlistBoostEvaluator = new(keyCatalog);
+    private readonly QuestBadLuckFeature _badLuckEvaluator = new();
 
     public bool IsInitialized { get; private set; }
 
@@ -638,7 +639,9 @@ public sealed class RaidLootReceiptFeature(
         var snapWithMap = snapshot with { MapId = resolvedMapId };
         var questLabels = new List<string>();
         var wishLabels = new List<string>();
+        var blpLabels = new List<string>();
         int activeWishCount = 0;
+        int activeBlpCount = 0;
         bool anyWishTapered = false;
         int dampenedCount = 0;
         int exemptOwnedCount = 0;
@@ -657,6 +660,19 @@ public sealed class RaidLootReceiptFeature(
                 {
                     string qName = ResolveNeededQuestLabel(k, snapWithMap);
                     questLabels.Add(string.IsNullOrEmpty(qName) ? k.Name : $"{k.Name} [{qName}]");
+                }
+            }
+
+            if (settings.EnableBadLuckProtection)
+            {
+                double blpMult = _badLuckEvaluator.EvaluateDetailed(k, jacketTarget, snapWithMap, settings, out int dryRaids);
+                if (blpMult > BalanceConstants.NeutralMultiplier)
+                {
+                    activeBlpCount++;
+                    if (blpLabels.Count < 2)
+                    {
+                        blpLabels.Add(string.Create(CultureInfo.InvariantCulture, $"{k.Name} ({dryRaids}d/{blpMult:0.0##}x)"));
+                    }
                 }
             }
 
@@ -765,7 +781,28 @@ public sealed class RaidLootReceiptFeature(
                 $"WISH={settings.WishlistKeyBoostMultiplier:F2}x ({activeWishCount} active{taperNote}: {string.Join(", ", wishLabels)}{extraWish})");
         }
 
-        lines.Add($"             {questDesc} | {ownedDesc} | Floor=[{floorDesc}] | {wishDesc}");
+        string blpDesc;
+        if (!settings.EnableBadLuckProtection)
+        {
+            blpDesc = "BLP=OFF";
+        }
+        else if (activeBlpCount == 0)
+        {
+            blpDesc = string.Create(
+                CultureInfo.InvariantCulture,
+                $"BLP<={settings.BadLuckMaxMultiplier:0.0##}x (0 active)");
+        }
+        else
+        {
+            string extraBlp = activeBlpCount > blpLabels.Count
+                ? string.Create(CultureInfo.InvariantCulture, $", +{activeBlpCount - blpLabels.Count} more")
+                : string.Empty;
+            blpDesc = string.Create(
+                CultureInfo.InvariantCulture,
+                $"BLP<={settings.BadLuckMaxMultiplier:0.0##}x ({activeBlpCount} active: {string.Join(", ", blpLabels)}{extraBlp})");
+        }
+
+        lines.Add($"             {questDesc} | {ownedDesc} | Floor=[{floorDesc}] | {wishDesc} | {blpDesc}");
     }
 
     private static void AppendContainerLines(
@@ -868,6 +905,7 @@ public sealed class RaidLootReceiptFeature(
         var snapWithMap = snapshot with { MapId = resolvedMapId };
 
         Dictionary<MongoId, double>? wishMultBySpawnedTpl = null;
+        Dictionary<MongoId, double>? blpMultBySpawnedTpl = null;
         if (settings.EnableWishlistKeyBoost && settings.WishlistKeyBoostMultiplier > BalanceConstants.NeutralMultiplier)
         {
             foreach (SpawnedKeyTally tally in spawnedKeysByTpl.Values)
@@ -883,6 +921,24 @@ public sealed class RaidLootReceiptFeature(
                 {
                     wishMultBySpawnedTpl ??= [];
                     wishMultBySpawnedTpl[tally.TemplateId] = wishMult;
+                }
+            }
+        }
+
+        if (settings.EnableBadLuckProtection)
+        {
+            foreach (SpawnedKeyTally tally in spawnedKeysByTpl.Values)
+            {
+                if (tally.Descriptor == null || settings.IsKeyExcluded(tally.TemplateId))
+                {
+                    continue;
+                }
+
+                double blpMult = _badLuckEvaluator.Evaluate(tally.Descriptor, nonSafeTarget, snapWithMap, settings);
+                if (blpMult > BalanceConstants.NeutralMultiplier)
+                {
+                    blpMultBySpawnedTpl ??= [];
+                    blpMultBySpawnedTpl[tally.TemplateId] = blpMult;
                 }
             }
         }
@@ -927,7 +983,7 @@ public sealed class RaidLootReceiptFeature(
         }
 
         List<SpawnedKeyTally> ordered = spawnedKeysByTpl.Values
-            .OrderByDescending(t => ComputeKeyDisplayPriority(t, activeQuestKeyIds, activeFloorKeyIds, wishMultBySpawnedTpl))
+            .OrderByDescending(t => ComputeKeyDisplayPriority(t, activeQuestKeyIds, activeFloorKeyIds, wishMultBySpawnedTpl, blpMultBySpawnedTpl))
             .ThenByDescending(static t => t.TotalCount)
             .ThenBy(static t => t.Name, StringComparer.Ordinal)
             .ThenBy(static t => t.TemplateId.ToString(), StringComparer.Ordinal)
@@ -978,6 +1034,13 @@ public sealed class RaidLootReceiptFeature(
                     if (activeQuestKeyIds.Contains(t.TemplateId))
                     {
                         tags += string.Create(CultureInfo.InvariantCulture, $", QUEST-{settings.SmartRules.QuestKeyBoostMultiplier:F1}x");
+                    }
+
+                    if (blpMultBySpawnedTpl != null
+                        && blpMultBySpawnedTpl.TryGetValue(t.TemplateId, out double blpMult)
+                        && blpMult > BalanceConstants.NeutralMultiplier)
+                    {
+                        tags += string.Create(CultureInfo.InvariantCulture, $", BLP-{blpMult:0.0##}x");
                     }
 
                     if (wishMultBySpawnedTpl != null
@@ -1058,7 +1121,8 @@ public sealed class RaidLootReceiptFeature(
         SpawnedKeyTally tally,
         HashSet<MongoId> activeQuestKeyIds,
         HashSet<MongoId> activeFloorKeyIds,
-        Dictionary<MongoId, double>? wishMultBySpawnedTpl)
+        Dictionary<MongoId, double>? wishMultBySpawnedTpl,
+        Dictionary<MongoId, double>? blpMultBySpawnedTpl)
     {
         KeyDescriptor? d = tally.Descriptor;
         if (d?.Rarity == KeyRarity.Apex)
@@ -1069,6 +1133,11 @@ public sealed class RaidLootReceiptFeature(
         if (d?.Kind == KeyKind.Keycard)
         {
             return 500;
+        }
+
+        if (blpMultBySpawnedTpl != null && blpMultBySpawnedTpl.ContainsKey(tally.TemplateId))
+        {
+            return 425;
         }
 
         if (activeQuestKeyIds.Contains(tally.TemplateId))
@@ -1143,7 +1212,7 @@ public sealed class RaidLootReceiptFeature(
         return LevelProgressionFeature.EvaluateCurve(sample, level, settings);
     }
 
-    private string ResolveNeededQuestLabel(KeyDescriptor key, RaidSnapshot snapshot)
+    internal string ResolveNeededQuestLabel(KeyDescriptor key, RaidSnapshot snapshot)
     {
         Dictionary<MongoId, Quest>? quests = templateTable?.Quests;
         foreach (MongoId qid in key.QuestIds)
@@ -1151,7 +1220,7 @@ public sealed class RaidLootReceiptFeature(
             bool neededBySomeone = false;
             foreach (PlayerRaidState p in snapshot.ActivePlayers)
             {
-                if (!p.EligibleOwnedKeyIds.Contains(key.Id) && p.StartedQuestIds.Contains(qid))
+                if (!p.EligibleOwnedKeyIds.Contains(key.Id) && QuestKeyHelper.IsQuestKeyStillNeeded(p, qid, key.Id))
                 {
                     neededBySomeone = true;
                     break;

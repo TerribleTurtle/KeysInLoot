@@ -14,7 +14,7 @@ public readonly record struct ContainerWeightResult(
 /// <list type="number">
 ///   <item><description><see cref="WeightPhase.BaseScale"/> — computes post-level baseline <c>w1_i</c> and <c>M1 = sum(w1_i)</c>.</description></item>
 ///   <item><description><see cref="WeightPhase.MassPreservingSkew"/> — applies regional skew and re-normalizes back to <c>M1</c>.</description></item>
-///   <item><description><see cref="WeightPhase.PerKeyFilter"/> — applies owned dampening, quest boost &amp; wishlist boost (clamped to <c>MaxCombinedKeyMultiplier</c>) without re-normalizing.</description></item>
+///   <item><description><see cref="WeightPhase.PerKeyFilter"/> — applies owned dampening, quest boost, wishlist boost &amp; bad-luck protection (clamped to <c>MaxCombinedKeyMultiplier</c>, with <c>30.0x</c> headroom on bad-luck-boosted keys) without re-normalizing.</description></item>
 /// </list>
 /// </summary>
 [Injectable(InjectionType.Singleton)]
@@ -212,16 +212,27 @@ public sealed class WeightPipeline
             }
 
             double filterMult = BalanceConstants.NeutralMultiplier;
+            bool hasBadLuckBoost = false;
             for (int f = 0; f < _filterFeatures.Length; f++)
             {
                 if (filterActive[f])
                 {
-                    filterMult *= _filterFeatures[f].Evaluate(key, target, snapshot, settings);
+                    IKeyWeightFeature feature = _filterFeatures[f];
+                    double featMult = feature.Evaluate(key, target, snapshot, settings);
+                    filterMult *= featMult;
+                    if (feature is QuestBadLuckFeature && featMult > BalanceConstants.NeutralMultiplier)
+                    {
+                        hasBadLuckBoost = true;
+                    }
                 }
             }
 
+            double effectiveMaxCombined = hasBadLuckBoost
+                ? Math.Max(settings.MaxCombinedKeyMultiplier, BalanceConstants.BadLuckCeilingFloorMultiplier)
+                : settings.MaxCombinedKeyMultiplier;
+
             double unclipped = levelMult * filterMult;
-            if (unclipped > settings.MaxCombinedKeyMultiplier)
+            if (unclipped > effectiveMaxCombined)
             {
                 clampHits++;
             }
@@ -229,7 +240,7 @@ public sealed class WeightPipeline
             double stackedRuleMult = Math.Clamp(
                 unclipped,
                 0.0,
-                settings.MaxCombinedKeyMultiplier);
+                effectiveMaxCombined);
             w3[i] = w2[i] * (stackedRuleMult / levelMult) * settings.GetUserKeyMultiplier(key.Id);
         }
 
@@ -265,16 +276,27 @@ public sealed class WeightPipeline
             }
         }
 
+        bool hasBadLuckBoost = false;
         for (int f = 0; f < _filterFeatures.Length; f++)
         {
-            if (_filterFeatures[f].IsActive(target, snapshot, settings))
+            IKeyWeightFeature feature = _filterFeatures[f];
+            if (feature.IsActive(target, snapshot, settings))
             {
-                combined *= _filterFeatures[f].Evaluate(key, target, snapshot, settings);
+                double featMult = feature.Evaluate(key, target, snapshot, settings);
+                combined *= featMult;
+                if (feature is QuestBadLuckFeature && featMult > BalanceConstants.NeutralMultiplier)
+                {
+                    hasBadLuckBoost = true;
+                }
             }
         }
 
-        wasClamped = combined > settings.MaxCombinedKeyMultiplier;
-        double clampedSmart = Math.Clamp(combined, 0.0, settings.MaxCombinedKeyMultiplier);
+        double effectiveMaxCombined = hasBadLuckBoost
+            ? Math.Max(settings.MaxCombinedKeyMultiplier, BalanceConstants.BadLuckCeilingFloorMultiplier)
+            : settings.MaxCombinedKeyMultiplier;
+
+        wasClamped = combined > effectiveMaxCombined;
+        double clampedSmart = Math.Clamp(combined, 0.0, effectiveMaxCombined);
         return clampedSmart * settings.GetUserKeyMultiplier(key.Id);
     }
 

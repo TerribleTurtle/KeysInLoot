@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Reflection;
 using System.Text.Json;
 using KeysInLoot.Diagnostics;
+using KeysInLoot.Features;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
@@ -24,13 +25,64 @@ public readonly record struct PlayerRaidState(
     int Level,
     FrozenSet<MongoId> StartedQuestIds,
     FrozenSet<MongoId> EligibleOwnedKeyIds,
-    FrozenSet<MongoId> WishlistedKeyIds)
+    FrozenSet<MongoId> WishlistedKeyIds,
+    FrozenSet<(MongoId QuestId, MongoId KeyId)> CompletedHandoverQuestKeys,
+    FrozenSet<MongoId> EligibleOwnedFirKeyIds,
+    FrozenSet<MongoId> FirRequiredQuestKeyIds,
+    FrozenSet<MongoId> MultiCopyRequiredQuestKeyIds,
+    FrozenDictionary<MongoId, int> BadLuckDryRaidsByKey)
 {
     public PlayerRaidState(
         int Level,
         FrozenSet<MongoId> StartedQuestIds,
         FrozenSet<MongoId> EligibleOwnedKeyIds)
-        : this(Level, StartedQuestIds, EligibleOwnedKeyIds, FrozenSet<MongoId>.Empty)
+        : this(
+            Level,
+            StartedQuestIds,
+            EligibleOwnedKeyIds,
+            FrozenSet<MongoId>.Empty,
+            FrozenSet<(MongoId QuestId, MongoId KeyId)>.Empty,
+            FrozenSet<MongoId>.Empty,
+            FrozenSet<MongoId>.Empty,
+            FrozenSet<MongoId>.Empty,
+            FrozenDictionary<MongoId, int>.Empty)
+    {
+    }
+
+    public PlayerRaidState(
+        int Level,
+        FrozenSet<MongoId> StartedQuestIds,
+        FrozenSet<MongoId> EligibleOwnedKeyIds,
+        FrozenSet<MongoId> WishlistedKeyIds)
+        : this(
+            Level,
+            StartedQuestIds,
+            EligibleOwnedKeyIds,
+            WishlistedKeyIds,
+            FrozenSet<(MongoId QuestId, MongoId KeyId)>.Empty,
+            FrozenSet<MongoId>.Empty,
+            FrozenSet<MongoId>.Empty,
+            FrozenSet<MongoId>.Empty,
+            FrozenDictionary<MongoId, int>.Empty)
+    {
+    }
+
+    public PlayerRaidState(
+        int Level,
+        FrozenSet<MongoId> StartedQuestIds,
+        FrozenSet<MongoId> EligibleOwnedKeyIds,
+        FrozenSet<MongoId> WishlistedKeyIds,
+        FrozenSet<(MongoId QuestId, MongoId KeyId)> CompletedHandoverQuestKeys)
+        : this(
+            Level,
+            StartedQuestIds,
+            EligibleOwnedKeyIds,
+            WishlistedKeyIds,
+            CompletedHandoverQuestKeys,
+            FrozenSet<MongoId>.Empty,
+            FrozenSet<MongoId>.Empty,
+            FrozenSet<MongoId>.Empty,
+            FrozenDictionary<MongoId, int>.Empty)
     {
     }
 }
@@ -64,16 +116,46 @@ internal enum RaidTriggerKind
 /// <summary>
 /// Pass-through singleton static router (<c>TypePriority = 0</c>) observing
 /// <c>/client/match/local/start</c>, <c>/client/match/local/end</c>, <c>/fika/raid/create</c>,
-/// <c>/fika/raid/join</c>, <c>/fika/raid/leave</c>, <c>/client/game/start</c>, and <c>/client/game/logout</c>
-/// so <see cref="RaidSnapshotProvider"/> can distinguish solo non-Headless raids from FIKA co-op squads and transits.
+/// <c>/fika/raid/join</c>, <c>/fika/raid/leave</c>, <c>/fika/update/addplayer</c>, <c>/client/game/start</c>,
+/// and <c>/client/game/logout</c> so <see cref="RaidSnapshotProvider"/> can distinguish solo non-Headless raids
+/// from FIKA co-op squads/transits and <see cref="IBadLuckStateStore"/> can track eligible dry-raid streaks.
 /// </summary>
 [Injectable(InjectionType.Singleton, TypePriority = BalanceConstants.SessionRouterTypePriority)]
 public sealed class SessionRouteTracker : StaticRouter
 {
+    private sealed record BadLuckDependencies(
+        IConfigProvider ConfigProvider,
+        IKeyCatalog KeyCatalog,
+        TemplateTable TemplateTable,
+        SaveServer SaveServer,
+        IBadLuckStateStore StateStore,
+        ISptLogger<SessionRouteTracker> Logger);
+
     private readonly TrackerState _state;
 
-    public SessionRouteTracker(JsonUtil jsonUtil, ISptLogger<SessionRouteTracker> logger)
-        : this(jsonUtil, logger, new TrackerState())
+    public SessionRouteTracker(
+        JsonUtil jsonUtil,
+        IConfigProvider configProvider,
+        IKeyCatalog keyCatalog,
+        TemplateTable templateTable,
+        SaveServer saveServer,
+        IBadLuckStateStore badLuckStateStore,
+        ISptLogger<SessionRouteTracker> logger)
+        : this(
+            jsonUtil,
+            logger,
+            new TrackerState(new BadLuckDependencies(
+                configProvider,
+                keyCatalog,
+                templateTable,
+                saveServer,
+                badLuckStateStore,
+                logger)))
+    {
+    }
+
+    internal SessionRouteTracker(JsonUtil jsonUtil, ISptLogger<SessionRouteTracker> logger)
+        : this(jsonUtil, logger, new TrackerState(badLuckDeps: null))
     {
     }
 
@@ -125,6 +207,7 @@ public sealed class SessionRouteTracker : StaticRouter
         CreateObserverRoute(BalanceConstants.FikaRaidCreateRoute, state, logger),
         CreateObserverRoute(BalanceConstants.FikaRaidJoinRoute, state, logger),
         CreateObserverRoute(BalanceConstants.FikaRaidLeaveRoute, state, logger),
+        CreateObserverRoute(BalanceConstants.FikaUpdateAddPlayerRoute, state, logger),
         CreateObserverRoute(BalanceConstants.ClientGameStartRoute, state, logger),
         CreateObserverRoute(BalanceConstants.ClientLogoutRoute, state, logger),
     ];
@@ -149,11 +232,14 @@ public sealed class SessionRouteTracker : StaticRouter
                 return ValueTask.FromResult(output ?? string.Empty);
             });
 
-    private sealed class TrackerState
+    private sealed class TrackerState(BadLuckDependencies? badLuckDeps)
     {
+        private sealed record ActiveRaidStart(DateTimeOffset Utc, string? PlayerSide);
+
         private static readonly TimeSpan LogoutMarkerTtl = TimeSpan.FromMinutes(BalanceConstants.FikaActiveProfileWindowMinutes);
         private static readonly TimeSpan ActiveFikaMatchTtl = TimeSpan.FromHours(BalanceConstants.FikaActiveMatchMaxHours);
 
+        private readonly BadLuckDependencies? _badLuckDeps = badLuckDeps;
         private readonly Lock _sync = new();
         private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _lastLogoutUtcBySession = new();
         private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _pendingFikaLobbyUtcBySession = new();
@@ -161,6 +247,8 @@ public sealed class SessionRouteTracker : StaticRouter
         private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _pendingFikaTransitUtcBySession = new();
         private readonly ConcurrentDictionary<MongoId, string> _fikaServerBySession = new();
         private readonly ConcurrentDictionary<string, MongoId> _fikaHostByServer = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _spectatorUtcBySession = new();
+        private readonly ConcurrentDictionary<MongoId, ActiveRaidStart> _activeRaidStartBySession = new();
         private Func<DateTimeOffset> _utcNow = static () => DateTimeOffset.UtcNow;
 
         private string? _lastRaidRoute;
@@ -273,10 +361,33 @@ public sealed class SessionRouteTracker : StaticRouter
                     bool isServerHost = !string.IsNullOrEmpty(serverId)
                                         && (string.Equals(serverId, targetSession.ToString(), StringComparison.OrdinalIgnoreCase)
                                             || (_fikaHostByServer.TryGetValue(serverId, out MongoId hostId) && hostId == targetSession));
-                    ClearFikaStateForSessionUnsafe(targetSession);
+                    ClearFikaStateForSessionUnsafe(targetSession, clearRaidLifecycle: false);
                     if (isServerHost)
                     {
-                        ClearFikaStateForServerUnsafe(serverId!);
+                        ClearFikaStateForServerUnsafe(serverId!, clearRaidLifecycle: false);
+                    }
+                }
+
+                return;
+            }
+
+            if (string.Equals(url, BalanceConstants.FikaUpdateAddPlayerRoute, StringComparison.OrdinalIgnoreCase))
+            {
+                ExtractLeaveIds(extensionData, out _, out MongoId? profileId);
+                MongoId specSession = profileId ?? sessionId;
+                if (IsSpectatorFlag(extensionData))
+                {
+                    lock (_sync)
+                    {
+                        _spectatorUtcBySession[specSession] = now;
+                        _activeRaidStartBySession.TryRemove(specSession, out _);
+                    }
+                }
+                else if (IsExplicitNonSpectatorFlag(extensionData))
+                {
+                    lock (_sync)
+                    {
+                        _spectatorUtcBySession.TryRemove(specSession, out _);
                     }
                 }
 
@@ -285,20 +396,41 @@ public sealed class SessionRouteTracker : StaticRouter
 
             if (string.Equals(url, BalanceConstants.LocalRaidEndRoute, StringComparison.OrdinalIgnoreCase))
             {
-                if (IsEndRaidTransit(extensionData))
+                bool wasSpectator;
+                bool hasPairedStart;
+                ActiveRaidStart? raidStart;
+
+                lock (_sync)
                 {
-                    lock (_sync)
+                    wasSpectator = _spectatorUtcBySession.TryRemove(sessionId, out DateTimeOffset specUtc)
+                                   && now >= specUtc
+                                   && (now - specUtc) <= ActiveFikaMatchTtl;
+                    hasPairedStart = _activeRaidStartBySession.TryRemove(sessionId, out raidStart)
+                                     && raidStart != null
+                                     && now >= raidStart.Utc
+                                     && (now - raidStart.Utc) <= ActiveFikaMatchTtl;
+
+                    if (IsEndRaidTransit(extensionData))
                     {
                         if (HasActiveFikaMatchUnsafe(sessionId, now))
                         {
                             _activeFikaMatchUtcBySession[sessionId] = now;
                             _pendingFikaTransitUtcBySession[sessionId] = now;
+                            if (wasSpectator)
+                            {
+                                _spectatorUtcBySession[sessionId] = now;
+                            }
                         }
                     }
+                    else
+                    {
+                        ClearFikaStateForSessionUnsafe(sessionId);
+                    }
                 }
-                else
+
+                if (!wasSpectator && hasPairedStart && raidStart != null)
                 {
-                    ClearFikaStateForSession(sessionId);
+                    TryRecordBadLuckRaidOutcome(sessionId, raidStart.PlayerSide, extensionData);
                 }
 
                 return;
@@ -307,10 +439,22 @@ public sealed class SessionRouteTracker : StaticRouter
             if (string.Equals(url, BalanceConstants.FikaRaidCreateRoute, StringComparison.OrdinalIgnoreCase))
             {
                 _lastLogoutUtcBySession.TryRemove(sessionId, out _);
-                ExtractLeaveIds(extensionData, out string? serverId, out _);
+                ExtractLeaveIds(extensionData, out string? serverId, out MongoId? profileId);
                 string resolvedServerId = !string.IsNullOrEmpty(serverId) ? serverId : sessionId.ToString();
+                MongoId specSession = profileId ?? sessionId;
+                bool isSpectator = IsSpectatorFlag(extensionData);
                 lock (_sync)
                 {
+                    if (isSpectator)
+                    {
+                        _spectatorUtcBySession[specSession] = now;
+                        _activeRaidStartBySession.TryRemove(specSession, out _);
+                    }
+                    else
+                    {
+                        _spectatorUtcBySession.TryRemove(specSession, out _);
+                    }
+
                     _demotedFikaStart = null;
                     _pendingFikaTransitUtcBySession.TryRemove(sessionId, out _);
                     _pendingFikaLobbyUtcBySession[sessionId] = now;
@@ -329,9 +473,12 @@ public sealed class SessionRouteTracker : StaticRouter
             if (string.Equals(url, BalanceConstants.FikaRaidJoinRoute, StringComparison.OrdinalIgnoreCase))
             {
                 _lastLogoutUtcBySession.TryRemove(sessionId, out _);
-                ExtractLeaveIds(extensionData, out string? serverId, out _);
+                ExtractLeaveIds(extensionData, out string? serverId, out MongoId? profileId);
+                MongoId joinTarget = profileId ?? sessionId;
                 lock (_sync)
                 {
+                    _spectatorUtcBySession.TryRemove(sessionId, out _);
+                    _spectatorUtcBySession.TryRemove(joinTarget, out _);
                     if (_demotedFikaStart is { } demoted && demoted.SessionId == sessionId)
                     {
                         _demotedFikaStart = null;
@@ -358,6 +505,8 @@ public sealed class SessionRouteTracker : StaticRouter
                 // If this session explicitly initiates a raid, clear any prior logout marker for this session.
                 _lastLogoutUtcBySession.TryRemove(sessionId, out _);
                 bool skipLootGeneration = IsSkipLootGeneration(extensionData);
+                string? playerSide = ExtractStringProperty(extensionData, "playerSide");
+                bool isHeadless = IsHeadlessProfile(sessionId);
 
                 lock (_sync)
                 {
@@ -372,6 +521,11 @@ public sealed class SessionRouteTracker : StaticRouter
                             _activeFikaMatchUtcBySession[sessionId] = now;
                         }
 
+                        if (!isHeadless && !HasActiveSpectatorUnsafe(sessionId, now))
+                        {
+                            _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide);
+                        }
+
                         return;
                     }
 
@@ -383,6 +537,11 @@ public sealed class SessionRouteTracker : StaticRouter
 
                     if (isPairedLobbyStart || isFikaTransitStart)
                     {
+                        if (!isHeadless && !HasActiveSpectatorUnsafe(sessionId, now))
+                        {
+                            _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide);
+                        }
+
                         _demotedFikaStart = null;
                         _activeFikaMatchUtcBySession[sessionId] = now;
                         _lastRaidRoute = BalanceConstants.FikaRaidCreateRoute;
@@ -392,6 +551,13 @@ public sealed class SessionRouteTracker : StaticRouter
                             ? RaidTriggerKind.FikaTransitContinuation
                             : RaidTriggerKind.FikaPairedLaunch;
                         return;
+                    }
+
+                    // Non-FIKA standalone raid start clears any stale spectator marker for this session.
+                    _spectatorUtcBySession.TryRemove(sessionId, out _);
+                    if (!isHeadless)
+                    {
+                        _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide);
                     }
 
                     _demotedFikaStart = _activeFikaMatchUtcBySession.TryRemove(sessionId, out _) && hasActiveFikaMatch
@@ -421,9 +587,44 @@ public sealed class SessionRouteTracker : StaticRouter
                 _pendingFikaTransitUtcBySession.Clear();
                 _fikaServerBySession.Clear();
                 _fikaHostByServer.Clear();
+                _spectatorUtcBySession.Clear();
+                _activeRaidStartBySession.Clear();
             }
 
             _lastLogoutUtcBySession.Clear();
+        }
+
+        private bool HasActiveSpectatorUnsafe(MongoId sessionId, DateTimeOffset nowUtc) =>
+            _spectatorUtcBySession.TryGetValue(sessionId, out DateTimeOffset specUtc)
+            && nowUtc >= specUtc
+            && (nowUtc - specUtc) <= ActiveFikaMatchTtl;
+
+        private bool IsHeadlessProfile(MongoId sessionId)
+        {
+            if (_badLuckDeps == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                SptProfile? profile = _badLuckDeps.SaveServer.GetProfile(sessionId);
+                if (profile == null)
+                {
+                    return false;
+                }
+
+                int? memberCat = profile.CharacterData?.PmcData?.Info?.MemberCategory != null
+                    ? (int)profile.CharacterData.PmcData.Info.MemberCategory
+                    : null;
+                return RaidSnapshotProvider.IsFikaHeadless(memberCat, profile.ProfileInfo?.Username);
+            }
+            catch (Exception ex)
+            {
+                _badLuckDeps.Logger.Warning(
+                    $"[KeysInLoot] Failed checking Headless profile status for session '{sessionId}': {ex.Message}");
+                return false;
+            }
         }
 
         private bool HasActiveFikaMatchUnsafe(MongoId sessionId, DateTimeOffset nowUtc) =>
@@ -439,32 +640,38 @@ public sealed class SessionRouteTracker : StaticRouter
             }
         }
 
-        private void ClearFikaStateForServerUnsafe(string serverId)
+        private void ClearFikaStateForServerUnsafe(string serverId, bool clearRaidLifecycle = true)
         {
             if (_fikaHostByServer.TryRemove(serverId, out MongoId hostId))
             {
-                ClearFikaStateForSessionUnsafe(hostId);
+                ClearFikaStateForSessionUnsafe(hostId, clearRaidLifecycle);
             }
 
             if (TemplateTraversal.TryParseMongoId(serverId, out MongoId serverMongoId))
             {
-                ClearFikaStateForSessionUnsafe(serverMongoId);
+                ClearFikaStateForSessionUnsafe(serverMongoId, clearRaidLifecycle);
             }
 
             foreach (KeyValuePair<MongoId, string> kv in _fikaServerBySession)
             {
                 if (string.Equals(kv.Value, serverId, StringComparison.OrdinalIgnoreCase))
                 {
-                    ClearFikaStateForSessionUnsafe(kv.Key);
+                    ClearFikaStateForSessionUnsafe(kv.Key, clearRaidLifecycle);
                 }
             }
         }
 
-        private void ClearFikaStateForSessionUnsafe(MongoId sessionId)
+        private void ClearFikaStateForSessionUnsafe(MongoId sessionId, bool clearRaidLifecycle = true)
         {
             _pendingFikaLobbyUtcBySession.TryRemove(sessionId, out _);
             _activeFikaMatchUtcBySession.TryRemove(sessionId, out _);
             _pendingFikaTransitUtcBySession.TryRemove(sessionId, out _);
+            if (clearRaidLifecycle)
+            {
+                _spectatorUtcBySession.TryRemove(sessionId, out _);
+                _activeRaidStartBySession.TryRemove(sessionId, out _);
+            }
+
             if (_fikaServerBySession.TryRemove(sessionId, out string? oldServerId)
                 && _fikaHostByServer.TryGetValue(oldServerId, out MongoId hostId)
                 && hostId == sessionId)
@@ -521,8 +728,650 @@ public sealed class SessionRouteTracker : StaticRouter
                         }
                     }
                 }
+
+                foreach (KeyValuePair<MongoId, DateTimeOffset> entry in _spectatorUtcBySession)
+                {
+                    if ((nowUtc - entry.Value) > ActiveFikaMatchTtl)
+                    {
+                        _spectatorUtcBySession.TryRemove(entry);
+                    }
+                }
+
+                foreach (KeyValuePair<MongoId, ActiveRaidStart> entry in _activeRaidStartBySession)
+                {
+                    if ((nowUtc - entry.Value.Utc) > ActiveFikaMatchTtl)
+                    {
+                        _activeRaidStartBySession.TryRemove(entry);
+                    }
+                }
             }
         }
+
+        private void TryRecordBadLuckRaidOutcome(
+            MongoId sessionId,
+            string? startPlayerSide,
+            Dictionary<string, object>? extensionData)
+        {
+            BadLuckDependencies? deps = _badLuckDeps;
+            if (deps == null)
+            {
+                return;
+            }
+
+            try
+            {
+                ResolvedSettings settings = deps.ConfigProvider.Settings;
+                if (!settings.Enabled
+                    || !settings.EnableBadLuckProtection
+                    || !deps.KeyCatalog.IsHydrated)
+                {
+                    return;
+                }
+
+                SptProfile? serverProfile = deps.SaveServer.GetProfile(sessionId);
+                PmcData? serverPmc = serverProfile?.CharacterData?.PmcData;
+                if (serverProfile == null
+                    || serverProfile.ProfileInfo?.InvalidOrUnloadableProfile == true
+                    || serverPmc == null)
+                {
+                    return;
+                }
+
+                int? memberCat = serverPmc.Info?.MemberCategory != null ? (int)serverPmc.Info.MemberCategory : null;
+                if (RaidSnapshotProvider.IsFikaHeadless(memberCat, serverProfile.ProfileInfo?.Username))
+                {
+                    return;
+                }
+
+                if (!TryGetJsonElement(extensionData, "results", out JsonElement resultsObj)
+                    || resultsObj.ValueKind != JsonValueKind.Object
+                    || !TryParseExitStatus(resultsObj, out ExitStatus exitStatus))
+                {
+                    return;
+                }
+
+                if (exitStatus is ExitStatus.LEFT or ExitStatus.RUNNER)
+                {
+                    return;
+                }
+
+                if (exitStatus is ExitStatus.KILLED or ExitStatus.MISSINGINACTION)
+                {
+                    double playTime = TryReadDoubleProperty(resultsObj, "playTime") ?? 0.0;
+                    if (!double.IsFinite(playTime) || playTime < BalanceConstants.BadLuckMinDeathPlayTimeSeconds)
+                    {
+                        return;
+                    }
+                }
+
+                string? resolvedSide = ResolveRaidEndSide(startPlayerSide, extensionData, resultsObj);
+                bool isScav = string.Equals(resolvedSide, "savage", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(resolvedSide, "scav", StringComparison.OrdinalIgnoreCase);
+                if (isScav && !settings.BadLuckIncludeScavRaids)
+                {
+                    return;
+                }
+
+                List<QuestStatus>? activeQuestSource = isScav
+                    ? serverPmc.Quests
+                    : (TryParseProfileQuests(resultsObj) ?? serverPmc.Quests);
+
+                var startedQuestIds = new HashSet<MongoId>();
+                if (activeQuestSource != null)
+                {
+                    foreach (QuestStatus? qs in activeQuestSource)
+                    {
+                        if (qs != null && qs.Status == QuestStatusEnum.Started)
+                        {
+                            startedQuestIds.Add(qs.QId);
+                        }
+                    }
+                }
+
+                FrozenSet<(MongoId QuestId, MongoId KeyId)> completedHandovers =
+                    QuestKeyHelper.CollectCompletedHandoverQuestKeys(activeQuestSource, deps.TemplateTable.Quests);
+                QuestKeyHelper.ActiveQuestKeyRequirements questReqs =
+                    QuestKeyHelper.CollectActiveKeyRequirements(activeQuestSource, deps.TemplateTable.Quests, completedHandovers);
+
+                FrozenDictionary<MongoId, KeyDescriptor> catalogById = deps.KeyCatalog.ById;
+                Dictionary<MongoId, int?> keyMaxUsesByTpl = BuildCatalogMaxUsesLookup(deps.TemplateTable.Items, deps.KeyCatalog.Keys);
+
+                var extractedViaTransferOrSurviving = new HashSet<MongoId>();
+                var extractedViaPmcSecureOnDeath = new HashSet<MongoId>();
+
+                // 1. TransferItems (BTR / Transit / trader transfer buckets) commit before death handling -> always count FiR usable keys
+                CollectUsableFirKeysFromTransferItems(
+                    extensionData,
+                    catalogById,
+                    keyMaxUsesByTpl,
+                    extractedViaTransferOrSurviving);
+
+                // 2. Results.Profile.Inventory Equipment subtree (SURVIVED/TRANSIT on PMC & Scav; PMC KILLED/MIA strictly SecuredContainer BFS)
+                if (TryGetObjectProperty(resultsObj, "profile", out JsonElement profileObj)
+                    && profileObj.ValueKind == JsonValueKind.Object
+                    && TryGetObjectProperty(profileObj, "inventory", out JsonElement invObj)
+                    && invObj.ValueKind == JsonValueKind.Object)
+                {
+                    if (exitStatus is ExitStatus.SURVIVED or ExitStatus.TRANSIT)
+                    {
+                        CollectUsableFirKeysFromInventorySubtree(
+                            invObj,
+                            secureContainerOnly: false,
+                            catalogById,
+                            keyMaxUsesByTpl,
+                            extractedViaTransferOrSurviving);
+                    }
+                    else if (!isScav && exitStatus is ExitStatus.KILLED or ExitStatus.MISSINGINACTION)
+                    {
+                        CollectUsableFirKeysFromInventorySubtree(
+                            invObj,
+                            secureContainerOnly: true,
+                            catalogById,
+                            keyMaxUsesByTpl,
+                            extractedViaPmcSecureOnDeath);
+                    }
+                }
+
+                // 3. Pre-existing qualifying copies already owned in PMC profile inventory
+                CountOwnedQualifyingKeys(
+                    serverPmc.Inventory?.Items,
+                    keyMaxUsesByTpl,
+                    out Dictionary<MongoId, int> ownedUsableCounts,
+                    out Dictionary<MongoId, int> ownedFirCounts);
+
+                var incrementKeyIds = new HashSet<MongoId>();
+                var resetKeyIds = new HashSet<MongoId>();
+                var activeEligibleQuestKeys = new HashSet<MongoId>();
+
+                foreach (KeyDescriptor key in deps.KeyCatalog.Keys)
+                {
+                    if (key.QuestIds.Count == 0
+                        || settings.IsKeyExcluded(key.Id)
+                        || QuestBadLuckFeature.IsExcludedJackpotKey(key, settings.BadLuckIncludeJackpotKeys))
+                    {
+                        continue;
+                    }
+
+                    if (!QuestKeyHelper.HasUnresolvedActiveQuestForKey(startedQuestIds, completedHandovers, key))
+                    {
+                        resetKeyIds.Add(key.Id);
+                        continue;
+                    }
+
+                    activeEligibleQuestKeys.Add(key.Id);
+                    bool requiresFir = questReqs.FirRequiredKeyIds.Contains(key.Id);
+                    int requiredCount = questReqs.RequiredCountByKeyId.GetValueOrDefault(key.Id, 1);
+
+                    if (extractedViaTransferOrSurviving.Contains(key.Id))
+                    {
+                        resetKeyIds.Add(key.Id);
+                        continue;
+                    }
+
+                    if (!requiresFir && extractedViaPmcSecureOnDeath.Contains(key.Id))
+                    {
+                        resetKeyIds.Add(key.Id);
+                        continue;
+                    }
+
+                    int ownedQualifying = requiresFir
+                        ? ownedFirCounts.GetValueOrDefault(key.Id, 0)
+                        : ownedUsableCounts.GetValueOrDefault(key.Id, 0);
+                    if (ownedQualifying >= requiredCount)
+                    {
+                        resetKeyIds.Add(key.Id);
+                        continue;
+                    }
+
+                    incrementKeyIds.Add(key.Id);
+                }
+
+                deps.StateStore.ApplyRaidOutcome(
+                    sessionId,
+                    incrementKeyIds,
+                    resetKeyIds,
+                    shouldKeepTrackedKey: activeEligibleQuestKeys.Contains);
+            }
+            catch (Exception ex)
+            {
+                deps.Logger.Warning($"[KeysInLoot] Failed updating Bad-Luck Protection state at raid end for '{sessionId}': {ex.Message}");
+            }
+        }
+
+        private static Dictionary<MongoId, int?> BuildCatalogMaxUsesLookup(
+            Dictionary<MongoId, TemplateItem>? templateItems,
+            IReadOnlyList<KeyDescriptor> catalogKeys)
+        {
+            var lookup = new Dictionary<MongoId, int?>(catalogKeys.Count);
+            foreach (KeyDescriptor key in catalogKeys)
+            {
+                if (templateItems != null
+                    && templateItems.TryGetValue(key.Id, out TemplateItem? tpl)
+                    && tpl != null)
+                {
+                    lookup[key.Id] = tpl.Properties?.MaximumNumberOfUsage;
+                }
+                else
+                {
+                    lookup[key.Id] = key.MaxUses;
+                }
+            }
+
+            return lookup;
+        }
+
+        private static string? ResolveRaidEndSide(
+            string? startPlayerSide,
+            Dictionary<string, object>? extensionData,
+            JsonElement resultsObj)
+        {
+            if (!string.IsNullOrWhiteSpace(startPlayerSide))
+            {
+                return startPlayerSide.Trim();
+            }
+
+            string? serverId = ExtractStringProperty(extensionData, "serverId");
+            if (!string.IsNullOrEmpty(serverId))
+            {
+                string[] tokens = serverId.Split(['.', ' '], StringSplitOptions.RemoveEmptyEntries);
+                if (tokens.Length >= 2)
+                {
+                    return tokens[1];
+                }
+            }
+
+            if (TryGetObjectProperty(resultsObj, "profile", out JsonElement profObj)
+                && profObj.ValueKind == JsonValueKind.Object
+                && TryGetObjectProperty(profObj, "info", out JsonElement infoObj)
+                && infoObj.ValueKind == JsonValueKind.Object
+                && TryGetObjectProperty(infoObj, "side", out JsonElement sideEl)
+                && sideEl.ValueKind == JsonValueKind.String)
+            {
+                string? side = sideEl.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(side))
+                {
+                    return side;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool TryParseExitStatus(JsonElement resultsObj, out ExitStatus exitStatus)
+        {
+            exitStatus = default;
+            if (!TryGetObjectProperty(resultsObj, "result", out JsonElement resEl))
+            {
+                return false;
+            }
+
+            if (resEl.ValueKind == JsonValueKind.Number && resEl.TryGetInt32(out int code))
+            {
+                if (Enum.IsDefined(typeof(ExitStatus), code))
+                {
+                    exitStatus = (ExitStatus)code;
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (resEl.ValueKind == JsonValueKind.String)
+            {
+                string? raw = resEl.GetString()?.Trim();
+                return !string.IsNullOrEmpty(raw)
+                       && Enum.TryParse(raw, ignoreCase: true, out exitStatus);
+            }
+
+            return false;
+        }
+
+        private static double? TryReadDoubleProperty(JsonElement obj, string propertyName)
+        {
+            if (!TryGetObjectProperty(obj, propertyName, out JsonElement el))
+            {
+                return null;
+            }
+
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double d))
+            {
+                return d;
+            }
+
+            return null;
+        }
+
+        private static List<QuestStatus>? TryParseProfileQuests(JsonElement resultsObj)
+        {
+            if (!TryGetObjectProperty(resultsObj, "profile", out JsonElement profObj)
+                || profObj.ValueKind != JsonValueKind.Object
+                || !TryGetObjectProperty(profObj, "quests", out JsonElement questsEl)
+                || questsEl.ValueKind != JsonValueKind.Array
+                || questsEl.GetArrayLength() == 0)
+            {
+                return null;
+            }
+
+            var parsed = new List<QuestStatus>(questsEl.GetArrayLength());
+            foreach (JsonElement qEl in questsEl.EnumerateArray())
+            {
+                if (qEl.ValueKind != JsonValueKind.Object
+                    || !TryGetObjectProperty(qEl, "qid", out JsonElement qidEl)
+                    || qidEl.ValueKind != JsonValueKind.String
+                    || !TemplateTraversal.TryParseMongoId(qidEl.GetString(), out MongoId qid)
+                    || !TryParseQuestStatusEnum(qEl, out QuestStatusEnum status))
+                {
+                    continue;
+                }
+
+                List<string>? completed = null;
+                if (TryGetObjectProperty(qEl, "completedConditions", out JsonElement ccEl)
+                    && ccEl.ValueKind == JsonValueKind.Array)
+                {
+                    completed = new List<string>(ccEl.GetArrayLength());
+                    foreach (JsonElement condEl in ccEl.EnumerateArray())
+                    {
+                        if (condEl.ValueKind == JsonValueKind.String)
+                        {
+                            string? cid = condEl.GetString();
+                            if (!string.IsNullOrEmpty(cid))
+                            {
+                                completed.Add(cid);
+                            }
+                        }
+                    }
+                }
+
+                parsed.Add(new QuestStatus
+                {
+                    QId = qid,
+                    StartTime = 0,
+                    Status = status,
+                    StatusTimers = [],
+                    CompletedConditions = completed
+                });
+            }
+
+            return parsed.Count > 0 ? parsed : null;
+        }
+
+        private static bool TryParseQuestStatusEnum(JsonElement qObj, out QuestStatusEnum status)
+        {
+            status = default;
+            if (!TryGetObjectProperty(qObj, "status", out JsonElement statusEl))
+            {
+                return false;
+            }
+
+            if (statusEl.ValueKind == JsonValueKind.Number && statusEl.TryGetInt32(out int code))
+            {
+                if (Enum.IsDefined(typeof(QuestStatusEnum), code))
+                {
+                    status = (QuestStatusEnum)code;
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (statusEl.ValueKind == JsonValueKind.String)
+            {
+                string? raw = statusEl.GetString()?.Trim();
+                return !string.IsNullOrEmpty(raw)
+                       && Enum.TryParse(raw, ignoreCase: true, out status);
+            }
+
+            return false;
+        }
+
+        private static void CollectUsableFirKeysFromTransferItems(
+            Dictionary<string, object>? extensionData,
+            FrozenDictionary<MongoId, KeyDescriptor> catalogById,
+            Dictionary<MongoId, int?> keyMaxUsesByTpl,
+            HashSet<MongoId> destination)
+        {
+            if (!TryGetJsonElement(extensionData, "transferItems", out JsonElement transferObj)
+                || transferObj.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            foreach (JsonProperty bucket in transferObj.EnumerateObject())
+            {
+                if (bucket.Value.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (JsonElement itemEl in bucket.Value.EnumerateArray())
+                {
+                    if (TryExtractUsableFirCatalogKey(itemEl, catalogById, keyMaxUsesByTpl, out MongoId keyTpl))
+                    {
+                        destination.Add(keyTpl);
+                    }
+                }
+            }
+        }
+
+        private static void CollectUsableFirKeysFromInventorySubtree(
+            JsonElement invObj,
+            bool secureContainerOnly,
+            FrozenDictionary<MongoId, KeyDescriptor> catalogById,
+            Dictionary<MongoId, int?> keyMaxUsesByTpl,
+            HashSet<MongoId> destination)
+        {
+            if (!TryGetObjectProperty(invObj, "items", out JsonElement itemsEl)
+                || itemsEl.ValueKind != JsonValueKind.Array
+                || itemsEl.GetArrayLength() == 0)
+            {
+                return;
+            }
+
+            string? equipmentId = TryGetObjectProperty(invObj, "equipment", out JsonElement eqEl)
+                                  && eqEl.ValueKind == JsonValueKind.String
+                ? eqEl.GetString()?.Trim()
+                : null;
+            if (string.IsNullOrEmpty(equipmentId))
+            {
+                return;
+            }
+
+            var childrenByParent = new Dictionary<string, List<JsonElement>>(StringComparer.Ordinal);
+            foreach (JsonElement itemEl in itemsEl.EnumerateArray())
+            {
+                if (itemEl.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                if (TryGetObjectProperty(itemEl, "parentId", out JsonElement parentEl)
+                    && parentEl.ValueKind == JsonValueKind.String)
+                {
+                    string? parentId = parentEl.GetString();
+                    if (!string.IsNullOrEmpty(parentId))
+                    {
+                        if (!childrenByParent.TryGetValue(parentId, out List<JsonElement>? list))
+                        {
+                            list = [];
+                            childrenByParent[parentId] = list;
+                        }
+
+                        list.Add(itemEl);
+                    }
+                }
+            }
+
+            var queue = new Queue<string>();
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+
+            if (secureContainerOnly)
+            {
+                // Walk from Equipment first to locate SecuredContainer node(s) within Equipment subtree
+                var eqQueue = new Queue<string>();
+                var eqVisited = new HashSet<string>(StringComparer.Ordinal) { equipmentId };
+                eqQueue.Enqueue(equipmentId);
+
+                while (eqQueue.Count > 0)
+                {
+                    string curr = eqQueue.Dequeue();
+                    if (!childrenByParent.TryGetValue(curr, out List<JsonElement>? children))
+                    {
+                        continue;
+                    }
+
+                    foreach (JsonElement child in children)
+                    {
+                        string? childId = TryGetObjectProperty(child, "_id", out JsonElement idEl)
+                                          && idEl.ValueKind == JsonValueKind.String
+                            ? idEl.GetString()
+                            : null;
+                        string? slotId = TryGetObjectProperty(child, "slotId", out JsonElement slotEl)
+                                         && slotEl.ValueKind == JsonValueKind.String
+                            ? slotEl.GetString()
+                            : null;
+
+                        if (!string.IsNullOrEmpty(childId)
+                            && string.Equals(slotId, "SecuredContainer", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (visited.Add(childId))
+                            {
+                                queue.Enqueue(childId);
+                            }
+
+                            continue;
+                        }
+
+                        if (!string.IsNullOrEmpty(childId) && eqVisited.Add(childId))
+                        {
+                            eqQueue.Enqueue(childId);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                visited.Add(equipmentId);
+                queue.Enqueue(equipmentId);
+            }
+
+            while (queue.Count > 0)
+            {
+                string parentId = queue.Dequeue();
+                if (!childrenByParent.TryGetValue(parentId, out List<JsonElement>? children))
+                {
+                    continue;
+                }
+
+                foreach (JsonElement child in children)
+                {
+                    if (TryExtractUsableFirCatalogKey(child, catalogById, keyMaxUsesByTpl, out MongoId keyTpl))
+                    {
+                        destination.Add(keyTpl);
+                    }
+
+                    if (TryGetObjectProperty(child, "_id", out JsonElement idEl)
+                        && idEl.ValueKind == JsonValueKind.String)
+                    {
+                        string? childId = idEl.GetString();
+                        if (!string.IsNullOrEmpty(childId) && visited.Add(childId))
+                        {
+                            queue.Enqueue(childId);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static bool TryExtractUsableFirCatalogKey(
+            JsonElement itemEl,
+            FrozenDictionary<MongoId, KeyDescriptor> catalogById,
+            Dictionary<MongoId, int?> keyMaxUsesByTpl,
+            out MongoId keyTpl)
+        {
+            keyTpl = default;
+            if (itemEl.ValueKind != JsonValueKind.Object
+                || !TryGetObjectProperty(itemEl, "_tpl", out JsonElement tplEl)
+                || tplEl.ValueKind != JsonValueKind.String
+                || !TemplateTraversal.TryParseMongoId(tplEl.GetString(), out MongoId parsedTpl)
+                || !catalogById.ContainsKey(parsedTpl))
+            {
+                return false;
+            }
+
+            if (!TryGetObjectProperty(itemEl, "upd", out JsonElement updEl)
+                || updEl.ValueKind != JsonValueKind.Object
+                || !TryGetObjectProperty(updEl, "SpawnedInSession", out JsonElement firEl)
+                || firEl.ValueKind != JsonValueKind.True)
+            {
+                return false;
+            }
+
+            int? used = null;
+            if (TryGetObjectProperty(updEl, "Key", out JsonElement keyObj)
+                && keyObj.ValueKind == JsonValueKind.Object
+                && TryGetObjectProperty(keyObj, "NumberOfUsages", out JsonElement usageEl)
+                && usageEl.ValueKind == JsonValueKind.Number
+                && usageEl.TryGetInt32(out int parsedUsage))
+            {
+                used = parsedUsage;
+            }
+
+            int? maxUses = keyMaxUsesByTpl.TryGetValue(parsedTpl, out int? liveMax) ? liveMax : catalogById[parsedTpl].MaxUses;
+            if (!RaidSnapshotProvider.IsEligibleOwnedKey(maxUses, used))
+            {
+                return false;
+            }
+
+            keyTpl = parsedTpl;
+            return true;
+        }
+
+        private static void CountOwnedQualifyingKeys(
+            List<Item>? items,
+            Dictionary<MongoId, int?> keyMaxUsesByTpl,
+            out Dictionary<MongoId, int> usableCounts,
+            out Dictionary<MongoId, int> firCounts)
+        {
+            usableCounts = [];
+            firCounts = [];
+            if (items == null || items.Count == 0)
+            {
+                return;
+            }
+
+            foreach (Item? it in items)
+            {
+                if (it == null || !keyMaxUsesByTpl.TryGetValue(it.Template, out int? maxUses))
+                {
+                    continue;
+                }
+
+                if (!RaidSnapshotProvider.IsEligibleOwnedKey(maxUses, it.Upd?.Key?.NumberOfUsages))
+                {
+                    continue;
+                }
+
+                usableCounts[it.Template] = usableCounts.GetValueOrDefault(it.Template, 0) + 1;
+                if (it.Upd?.SpawnedInSession == true)
+                {
+                    firCounts[it.Template] = firCounts.GetValueOrDefault(it.Template, 0) + 1;
+                }
+            }
+        }
+
+        private static bool IsSpectatorFlag(Dictionary<string, object>? extensionData) =>
+            TryGetJsonElement(extensionData, "isSpectator", out JsonElement el)
+            && el.ValueKind == JsonValueKind.True;
+
+        private static bool IsExplicitNonSpectatorFlag(Dictionary<string, object>? extensionData) =>
+            TryGetJsonElement(extensionData, "isSpectator", out JsonElement el)
+            && el.ValueKind == JsonValueKind.False;
+
+        private static string? ExtractStringProperty(Dictionary<string, object>? extensionData, string key) =>
+            TryGetJsonElement(extensionData, key, out JsonElement el)
+            && el.ValueKind == JsonValueKind.String
+                ? el.GetString()?.Trim()
+                : null;
 
         private static bool IsSkipLootGeneration(Dictionary<string, object>? extensionData) =>
             TryGetJsonElement(extensionData, "sptSkipLootGeneration", out JsonElement el)
@@ -685,7 +1534,12 @@ public sealed record CandidateProfileSnapshot(
     FrozenSet<MongoId> StartedQuestIds,
     string? Nickname = null,
     string? Side = null,
-    FrozenSet<MongoId>? WishlistedKeyIds = null);
+    FrozenSet<MongoId>? WishlistedKeyIds = null,
+    FrozenSet<(MongoId QuestId, MongoId KeyId)>? CompletedHandoverQuestKeys = null,
+    FrozenSet<MongoId>? EligibleOwnedFirKeyIds = null,
+    FrozenSet<MongoId>? FirRequiredQuestKeyIds = null,
+    FrozenSet<MongoId>? MultiCopyRequiredQuestKeyIds = null,
+    FrozenDictionary<MongoId, int>? BadLuckDryRaidsByKey = null);
 
 /// <summary>
 /// Captures an immutable <see cref="RaidSnapshot"/> from <see cref="SaveServer"/>,
@@ -703,6 +1557,8 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
     private readonly SessionRouteTracker _routeTracker;
     private readonly TemplateTable _templateTable;
     private readonly IKeyCatalog? _keyCatalog;
+    private readonly IConfigProvider? _configProvider;
+    private readonly IBadLuckStateStore? _badLuckStateStore;
     private readonly ISptLogger<RaidSnapshotProvider> _logger;
     private readonly Lock _keyCacheLock = new();
     private CachedKeyTemplates? _cachedKeyTemplates;
@@ -721,6 +1577,8 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         SessionRouteTracker routeTracker,
         TemplateTable templateTable,
         IKeyCatalog keyCatalog,
+        IConfigProvider configProvider,
+        IBadLuckStateStore badLuckStateStore,
         ISptLogger<RaidSnapshotProvider> logger)
     {
         _saveServer = saveServer;
@@ -728,6 +1586,8 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         _routeTracker = routeTracker;
         _templateTable = templateTable;
         _keyCatalog = keyCatalog;
+        _configProvider = configProvider;
+        _badLuckStateStore = badLuckStateStore;
         _logger = logger;
     }
 
@@ -736,8 +1596,35 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         ProfileActivityService profileActivityService,
         SessionRouteTracker routeTracker,
         TemplateTable templateTable,
+        IKeyCatalog keyCatalog,
         ISptLogger<RaidSnapshotProvider> logger)
-        : this(saveServer, profileActivityService, routeTracker, templateTable, keyCatalog: null!, logger)
+        : this(
+            saveServer,
+            profileActivityService,
+            routeTracker,
+            templateTable,
+            keyCatalog,
+            configProvider: null!,
+            badLuckStateStore: null!,
+            logger)
+    {
+    }
+
+    internal RaidSnapshotProvider(
+        SaveServer saveServer,
+        ProfileActivityService profileActivityService,
+        SessionRouteTracker routeTracker,
+        TemplateTable templateTable,
+        ISptLogger<RaidSnapshotProvider> logger)
+        : this(
+            saveServer,
+            profileActivityService,
+            routeTracker,
+            templateTable,
+            keyCatalog: null!,
+            configProvider: null!,
+            badLuckStateStore: null!,
+            logger)
     {
     }
 
@@ -978,14 +1865,33 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                 }
             }
 
+            FrozenSet<(MongoId QuestId, MongoId KeyId)> completedHandovers =
+                QuestKeyHelper.CollectCompletedHandoverQuestKeys(pmc.Quests, _templateTable.Quests);
+            QuestKeyHelper.ActiveQuestKeyRequirements questReqs =
+                QuestKeyHelper.CollectActiveKeyRequirements(pmc.Quests, _templateTable.Quests, completedHandovers);
+
             var invItems = new List<(MongoId TemplateId, int? NumberOfUsages)>();
+            var usableCountsByKey = new Dictionary<MongoId, int>();
+            var usableFirCountsByKey = new Dictionary<MongoId, int>();
+            HashSet<MongoId>? eligibleOwnedFirKeys = null;
             if (pmc.Inventory?.Items != null)
             {
                 foreach (Item it in pmc.Inventory.Items)
                 {
-                    if (it != null && keyMaxUsesByTpl.ContainsKey(it.Template))
+                    if (it != null && keyMaxUsesByTpl.TryGetValue(it.Template, out int? maxUses))
                     {
-                        invItems.Add((it.Template, it.Upd?.Key?.NumberOfUsages));
+                        int? used = it.Upd?.Key?.NumberOfUsages;
+                        invItems.Add((it.Template, used));
+                        if (IsEligibleOwnedKey(maxUses, used))
+                        {
+                            usableCountsByKey[it.Template] = usableCountsByKey.GetValueOrDefault(it.Template, 0) + 1;
+                            if (it.Upd?.SpawnedInSession == true)
+                            {
+                                usableFirCountsByKey[it.Template] = usableFirCountsByKey.GetValueOrDefault(it.Template, 0) + 1;
+                                eligibleOwnedFirKeys ??= [];
+                                eligibleOwnedFirKeys.Add(it.Template);
+                            }
+                        }
                     }
                 }
             }
@@ -1003,6 +1909,30 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                 }
             }
 
+            FrozenDictionary<MongoId, int> badLuckDryRaids = FrozenDictionary<MongoId, int>.Empty;
+            if (_configProvider?.Settings is { Enabled: true, EnableBadLuckProtection: true } blpSettings
+                && _badLuckStateStore != null
+                && _keyCatalog is { IsHydrated: true }
+                && catalogById.Count > 0)
+            {
+                _badLuckStateStore.ReconcilePreRaid(
+                    sessionId,
+                    trackedKeyId => ShouldKeepPreRaidBadLuckStreak(
+                        trackedKeyId,
+                        catalogById,
+                        blpSettings,
+                        startedQuests,
+                        completedHandovers,
+                        questReqs,
+                        usableCountsByKey,
+                        usableFirCountsByKey));
+                badLuckDryRaids = _badLuckStateStore.GetDryRaidsSnapshot(sessionId);
+            }
+
+            FrozenSet<MongoId> multiCopyKeys = questReqs.RequiredCountByKeyId.Count > 0
+                ? questReqs.RequiredCountByKeyId.Keys.ToFrozenSet()
+                : FrozenSet<MongoId>.Empty;
+
             return new CandidateProfileSnapshot(
                 SessionId: sessionId,
                 Username: username,
@@ -1016,7 +1946,12 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
                 StartedQuestIds: startedQuests.ToFrozenSet(),
                 Nickname: pmcInfo.Nickname,
                 Side: pmcInfo.Side,
-                WishlistedKeyIds: wishlistedKeys != null ? wishlistedKeys.ToFrozenSet() : FrozenSet<MongoId>.Empty);
+                WishlistedKeyIds: wishlistedKeys != null ? wishlistedKeys.ToFrozenSet() : FrozenSet<MongoId>.Empty,
+                CompletedHandoverQuestKeys: completedHandovers,
+                EligibleOwnedFirKeyIds: eligibleOwnedFirKeys != null ? eligibleOwnedFirKeys.ToFrozenSet() : FrozenSet<MongoId>.Empty,
+                FirRequiredQuestKeyIds: questReqs.FirRequiredKeyIds,
+                MultiCopyRequiredQuestKeyIds: multiCopyKeys,
+                BadLuckDryRaidsByKey: badLuckDryRaids);
         }
         catch (Exception ex)
         {
@@ -1233,7 +2168,44 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
             Level: Math.Max(BalanceConstants.MinPlayerLevel, candidate.Level),
             StartedQuestIds: candidate.StartedQuestIds,
             EligibleOwnedKeyIds: owned.ToFrozenSet(),
-            WishlistedKeyIds: candidate.WishlistedKeyIds ?? FrozenSet<MongoId>.Empty);
+            WishlistedKeyIds: candidate.WishlistedKeyIds ?? FrozenSet<MongoId>.Empty,
+            CompletedHandoverQuestKeys: candidate.CompletedHandoverQuestKeys ?? FrozenSet<(MongoId QuestId, MongoId KeyId)>.Empty,
+            EligibleOwnedFirKeyIds: candidate.EligibleOwnedFirKeyIds ?? FrozenSet<MongoId>.Empty,
+            FirRequiredQuestKeyIds: candidate.FirRequiredQuestKeyIds ?? FrozenSet<MongoId>.Empty,
+            MultiCopyRequiredQuestKeyIds: candidate.MultiCopyRequiredQuestKeyIds ?? FrozenSet<MongoId>.Empty,
+            BadLuckDryRaidsByKey: candidate.BadLuckDryRaidsByKey ?? FrozenDictionary<MongoId, int>.Empty);
+    }
+
+    private static bool ShouldKeepPreRaidBadLuckStreak(
+        MongoId keyId,
+        FrozenDictionary<MongoId, KeyDescriptor> catalogById,
+        ResolvedSettings settings,
+        HashSet<MongoId> startedQuests,
+        FrozenSet<(MongoId QuestId, MongoId KeyId)> completedHandovers,
+        QuestKeyHelper.ActiveQuestKeyRequirements questReqs,
+        Dictionary<MongoId, int> usableCountsByKey,
+        Dictionary<MongoId, int> usableFirCountsByKey)
+    {
+        if (!catalogById.TryGetValue(keyId, out KeyDescriptor? key)
+            || key.QuestIds.Count == 0
+            || settings.IsKeyExcluded(keyId)
+            || QuestBadLuckFeature.IsExcludedJackpotKey(key, settings.BadLuckIncludeJackpotKeys))
+        {
+            return false;
+        }
+
+        if (!QuestKeyHelper.HasUnresolvedActiveQuestForKey(startedQuests, completedHandovers, key))
+        {
+            return false;
+        }
+
+        bool requiresFir = questReqs.FirRequiredKeyIds.Contains(keyId);
+        int requiredCount = questReqs.RequiredCountByKeyId.GetValueOrDefault(keyId, 1);
+        int ownedQualifying = requiresFir
+            ? usableFirCountsByKey.GetValueOrDefault(keyId, 0)
+            : usableCountsByKey.GetValueOrDefault(keyId, 0);
+
+        return ownedQualifying < requiredCount;
     }
 
     private static void RecordDiagnosticTrace(

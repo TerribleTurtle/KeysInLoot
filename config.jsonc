@@ -10,6 +10,8 @@
   //   - To keep your edits across mod updates, put only your changed settings in a
   //     separate config.user.jsonc file next to this file (see README.md), e.g.:
   //       { "enableWishlistKeyBoost": true }
+  //       { "enableBadLuckProtection": true }
+  //       { "enableWishlistKeyBoost": true, "enableBadLuckProtection": true }
   //   - Only Section 3 options (Smart Dynamic Rules) use null to inherit your active
   //     preset's built-in default. Section 1 and Section 2 toggles/numbers must not be null.
   //   - Save the file and restart the SPT server for changes to take effect.
@@ -52,7 +54,8 @@
   "spawnWeightMultiplier": 1.0,
 
   // Max combined multiplier for a single key (Level * AntiDupe * ActiveQuest * Wishlist <= 15.0x)
-  // so one key cannot dominate a container or world spawn. Must be >= 1.0 (not null).
+  // so one key cannot dominate a container or world spawn. When enableBadLuckProtection is true,
+  // keys with an active Bad-Luck Protection boost use a cap of at least 30.0x. Must be >= 1.0 (not null).
   "maxCombinedKeyMultiplier": 15.0,
 
   // Blocks all cataloged keys & keycards from the Flea Market if you want self-found keys
@@ -88,6 +91,27 @@
   "enableWishlistKeyBoost": false,
   "wishlistKeyBoostMultiplier": 2.5,
 
+  // Active Quest Bad-Luck Protection (off by default): ramps drop odds for active quest keys
+  // after badLuckGraceRaids eligible dry raids (adding badLuckStepPerRaid per raid up to
+  // badLuckMaxMultiplier). Resets when you extract a FiR copy, ship one via BTR/Transit, die
+  // with a newly found copy in your secure container (for non-FiR quests), already own enough
+  // qualifying copies, finish the quest, or hand the key in mid-quest.
+  // Notes:
+  //   - Counts Survived/Transit raids and Killed/MIA raids >= 3 minutes (ignores Left/Runner,
+  //     < 3m deaths, FIKA spectators, and Headless hosts); saves per-profile counters in state/.
+  //     Player Scav raids count for your active PMC quests while badLuckIncludeScavRaids is true.
+  //   - Leaves Colored/Storage Keycards & Marked keys out by default (set badLuckIncludeJackpotKeys:
+  //     true to include them); still covers Chekannaya 15 and 1-use progression keys.
+  //   - Using PityLoot? Leave enableBadLuckProtection false, or disable key scaling in PityLoot
+  //     so the two features don't double-stack.
+  // None of these settings may be null.
+  "enableBadLuckProtection": false,
+  "badLuckGraceRaids": 3,
+  "badLuckStepPerRaid": 0.5,
+  "badLuckMaxMultiplier": 5.0,
+  "badLuckIncludeScavRaids": true,
+  "badLuckIncludeJackpotKeys": false,
+
   // ==========================================================================
   // 3. SMART DYNAMIC RULES (null = USE PRESET DEFAULT, OR SET true/false/NUMBER)
   // ==========================================================================
@@ -120,7 +144,8 @@
   "questKeyBoostMultiplier": null,
 
   // Lifts ultra-low (0.05%-0.3%) static world key spawns toward maxLooseKeyProbability and
-  // scales non-guaranteed spots by level, active quests, and owned-key rules.
+  // scales non-guaranteed spots by level, active quests, owned-key rules, and optional wishlist
+  // or Bad-Luck Protection boosts.
   // Spots already >= maxLooseKeyProbability are never boosted higher (early-level scaling and
   // anti-dupe still apply if non-guaranteed). 100% guaranteed spawns stay at 100%, and mixed
   // valuable spots (Giving Tree, Marked Rooms) keep 100% of their vanilla GPU/LedX rates.

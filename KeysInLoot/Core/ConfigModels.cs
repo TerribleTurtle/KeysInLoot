@@ -170,7 +170,13 @@ public sealed record ResolvedSettings(
     FrozenSet<MongoId> ExcludedKeys,
     FrozenDictionary<MongoId, double> KeyMultipliers,
     bool EnableWishlistKeyBoost = false,
-    double WishlistKeyBoostMultiplier = BalanceConstants.DefaultWishlistKeyBoostMultiplier)
+    double WishlistKeyBoostMultiplier = BalanceConstants.DefaultWishlistKeyBoostMultiplier,
+    bool EnableBadLuckProtection = false,
+    int BadLuckGraceRaids = BalanceConstants.DefaultBadLuckGraceRaids,
+    double BadLuckStepPerRaid = BalanceConstants.DefaultBadLuckStepPerRaid,
+    double BadLuckMaxMultiplier = BalanceConstants.DefaultBadLuckMaxMultiplier,
+    bool BadLuckIncludeScavRaids = true,
+    bool BadLuckIncludeJackpotKeys = false)
 {
     public bool IsKeyExcluded(MongoId keyId) => ExcludedKeys.Contains(keyId);
 
@@ -263,6 +269,24 @@ public sealed class KeysInLootConfig : KeyLootOverrideOptions
 
     [JsonPropertyName("wishlistKeyBoostMultiplier")]
     public double WishlistKeyBoostMultiplier { get; set; } = BalanceConstants.DefaultWishlistKeyBoostMultiplier;
+
+    [JsonPropertyName("enableBadLuckProtection")]
+    public bool EnableBadLuckProtection { get; set; }
+
+    [JsonPropertyName("badLuckGraceRaids")]
+    public int BadLuckGraceRaids { get; set; } = BalanceConstants.DefaultBadLuckGraceRaids;
+
+    [JsonPropertyName("badLuckStepPerRaid")]
+    public double BadLuckStepPerRaid { get; set; } = BalanceConstants.DefaultBadLuckStepPerRaid;
+
+    [JsonPropertyName("badLuckMaxMultiplier")]
+    public double BadLuckMaxMultiplier { get; set; } = BalanceConstants.DefaultBadLuckMaxMultiplier;
+
+    [JsonPropertyName("badLuckIncludeScavRaids")]
+    public bool BadLuckIncludeScavRaids { get; set; } = true;
+
+    [JsonPropertyName("badLuckIncludeJackpotKeys")]
+    public bool BadLuckIncludeJackpotKeys { get; set; }
 
     [JsonPropertyName("mapMultipliers")]
     public Dictionary<string, double>? MapMultipliers { get; set; }

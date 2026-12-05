@@ -1503,6 +1503,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         services.AddSingleton(activityService);
         services.AddSingleton(ContainerLootSimulator.CreateTestSeasonalEventService());
         services.AddSingleton(TestLoggerProxy.Create<ConfigProvider>());
+        services.AddSingleton(TestLoggerProxy.Create<BadLuckStateStore>());
         services.AddSingleton(TestLoggerProxy.Create<KeyCatalog>());
         services.AddSingleton(TestLoggerProxy.Create<SessionRouteTracker>());
         services.AddSingleton(TestLoggerProxy.Create<RaidSnapshotProvider>());
@@ -1892,6 +1893,152 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(12.0, totalSquadBonus, precision: 6);
     }
 
+    [Fact]
+    public void QuestDiscovery_And_MidQuestHandoverSync_ShouldUnionFindAndHandoverQuests_IgnoreSellToTrader_AndSkipCompletedHandoversOnly()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var env = snapshot.CreateFreshEnvironment();
+
+        // Curated keys & modded key
+        var dorm303Id = new MongoId("593aa4be86f77457f56379f8");     // Trust Regain (HandoverItem + FindItem)
+        var zb014Id = new MongoId("591afe0186f77431bd616a11");       // Trust Regain (sibling key)
+        var machineryId = new MongoId("5937ee6486f77408994ba448");   // Background Check (standalone FindItem)
+        var moddedKeyId = new MongoId("aaaaaaaaaaaaaaaaaaaaab01");   // Uncurated modded key
+
+        env.TemplateTable.Items[moddedKeyId] = new TemplateItem
+        {
+            Id = moddedKeyId,
+            Name = "Modded_Quest_Key",
+            Parent = BalanceConstants.KeyMechanicalBaseclassId,
+            Type = "Item",
+            Properties = new TemplateItemProperties { MaximumNumberOfUsage = 10, RarityPvE = "Rare" }
+        };
+        env.TemplateTable.Handbook!.Items!.Add(new HandbookItem
+        {
+            Id = moddedKeyId,
+            ParentId = BalanceConstants.KeyMechanicalBaseclassId,
+            Price = 50_000
+        });
+
+        var trustRegainId = new MongoId("59c9392986f7742f6923add2");
+        var backgroundCheckId = new MongoId("5936da9e86f7742d65037edf");
+        var moddedFindListQuestId = new MongoId("bbbbbbbbbbbbbbbbbbbb0001");
+        var moddedHandoverItemQuestId = new MongoId("bbbbbbbbbbbbbbbbbbbb0002");
+        var sellTraderQuestId = new MongoId("bbbbbbbbbbbbbbbbbbbb0003");
+
+        var dorm303HandoverCondId = new MongoId("59c93d4e86f774496b698953");
+        var zb014HandoverCondId = new MongoId("59c93d8086f7742a19140436");
+        var machineryFindCondId = new MongoId("5975de1f86f7744ca53b7c82");
+        var moddedHandoverCond1 = new MongoId("cccccccccccccccccccc0001");
+        var moddedHandoverCond2 = new MongoId("cccccccccccccccccccc0002");
+
+        var quests = new Dictionary<MongoId, Quest>
+        {
+            [trustRegainId] = CreateTestQuest(
+                trustRegainId,
+                "Trust Regain",
+                [
+                    CreateTestQuestCondition(dorm303HandoverCondId, "HandoverItem", [dorm303Id.ToString()], null, value: 1),
+                    CreateTestQuestCondition(zb014HandoverCondId, "HandoverItem", [zb014Id.ToString()], null, value: 1)
+                ]),
+            [backgroundCheckId] = CreateTestQuest(
+                backgroundCheckId,
+                "Background Check",
+                [
+                    CreateTestQuestCondition(machineryFindCondId, "FindItem", [machineryId.ToString()], null, value: 1)
+                ]),
+            [moddedFindListQuestId] = CreateTestQuest(
+                moddedFindListQuestId,
+                "Modded Find List",
+                [
+                    CreateTestQuestCondition(new MongoId("cccccccccccccccccccc0010"), "FindItem", [moddedKeyId.ToString()], null, value: 1)
+                ]),
+            [moddedHandoverItemQuestId] = CreateTestQuest(
+                moddedHandoverItemQuestId,
+                "Modded Handover Item",
+                [
+                    CreateTestQuestCondition(moddedHandoverCond1, "HandoverItem", null, moddedKeyId.ToString(), value: 1),
+                    CreateTestQuestCondition(moddedHandoverCond2, "HandoverItem", null, moddedKeyId.ToString(), value: 1)
+                ]),
+            [sellTraderQuestId] = CreateTestQuest(
+                sellTraderQuestId,
+                "Sell Key To Trader",
+                [
+                    CreateTestQuestCondition(new MongoId("cccccccccccccccccccc0020"), "SellItemToTrader", [dorm303Id.ToString(), moddedKeyId.ToString()], null, value: 1)
+                ])
+        };
+        typeof(TemplateTable).GetProperty(nameof(TemplateTable.Quests))!.SetValue(env.TemplateTable, quests);
+
+        var cfgProvider = new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Balanced" }), AppContext.BaseDirectory);
+        var keyCatalog = new KeyCatalog(cfgProvider, env.TemplateTable, new ItemFilterService(env.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
+        keyCatalog.Hydrate();
+
+        // 1. KeyCatalog discovers FindItem (List) + HandoverItem (Item), unions onto QuestIds, and ignores SellItemToTrader
+        KeyDescriptor moddedDesc = keyCatalog.ById[moddedKeyId];
+        Assert.Contains(moddedFindListQuestId, (IEnumerable<MongoId>)moddedDesc.QuestIds);
+        Assert.Contains(moddedHandoverItemQuestId, (IEnumerable<MongoId>)moddedDesc.QuestIds);
+        Assert.DoesNotContain(sellTraderQuestId, (IEnumerable<MongoId>)moddedDesc.QuestIds);
+        Assert.DoesNotContain(sellTraderQuestId, (IEnumerable<MongoId>)keyCatalog.ById[dorm303Id].QuestIds);
+
+        // 2. Player has:
+        //    - Trust Regain Started with Dorm 303 handed over (CompletedConditions), ZB-014 NOT handed over
+        //    - Background Check Started with standalone FindItem completed (MUST NOT mark Machinery as completed!)
+        //    - Modded Handover Item Started with ONLY 1 of 2 HandoverItem conditions completed (MUST NOT mark completed!)
+        var playerId = new MongoId("11111111111111111111a1a1");
+        DateTimeOffset now = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
+        SptProfile prof = CreateProfile(
+            playerId,
+            "quest_hunter",
+            MemberCategory.Default,
+            level: 22,
+            items: [],
+            quests:
+            [
+                CreateQuestStatus(trustRegainId, QuestStatusEnum.Started, [dorm303HandoverCondId.ToString()]),
+                CreateQuestStatus(backgroundCheckId, QuestStatusEnum.Started, [machineryFindCondId.ToString()]),
+                CreateQuestStatus(moddedHandoverItemQuestId, QuestStatusEnum.Started, [moddedHandoverCond1.ToString()])
+            ]);
+
+        SaveServer saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile> { [playerId] = prof });
+        ProfileActivityService activitySvc = CreateProfileActivityService(new Dictionary<MongoId, DateTimeOffset> { [playerId] = now });
+        var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
+        tracker.SetClockForTest(() => now);
+        tracker.RecordRouteObservation(BalanceConstants.LocalRaidStartRoute, playerId, now);
+
+        var snapProvider = new RaidSnapshotProvider(saveServer, activitySvc, tracker, env.TemplateTable, keyCatalog, TestLoggerProxy.Create<RaidSnapshotProvider>());
+        snapProvider.SetClockForTest(() => now);
+        RaidSnapshot raidSnap = snapProvider.Capture("bigmap");
+
+        PlayerRaidState ps = Assert.Single(raidSnap.ActivePlayers);
+        Assert.Contains(trustRegainId, (IEnumerable<MongoId>)ps.StartedQuestIds);
+        Assert.Contains((trustRegainId, dorm303Id), (IEnumerable<(MongoId, MongoId)>)ps.CompletedHandoverQuestKeys);
+        Assert.DoesNotContain((trustRegainId, zb014Id), (IEnumerable<(MongoId, MongoId)>)ps.CompletedHandoverQuestKeys);
+        Assert.DoesNotContain((backgroundCheckId, machineryId), (IEnumerable<(MongoId, MongoId)>)ps.CompletedHandoverQuestKeys);
+        Assert.DoesNotContain((moddedHandoverItemQuestId, moddedKeyId), (IEnumerable<(MongoId, MongoId)>)ps.CompletedHandoverQuestKeys);
+
+        // 3. ActiveQuestBoostFeature skips Dorm 303 (already handed over) while still boosting ZB-014, Machinery, and Modded key
+        var questFeature = new ActiveQuestBoostFeature();
+        var target = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
+        Assert.Equal(1.0, questFeature.Evaluate(keyCatalog.ById[dorm303Id], target, raidSnap, cfgProvider.Settings));
+        Assert.Equal(3.0, questFeature.Evaluate(keyCatalog.ById[zb014Id], target, raidSnap, cfgProvider.Settings));
+        Assert.Equal(3.0, questFeature.Evaluate(keyCatalog.ById[machineryId], target, raidSnap, cfgProvider.Settings));
+        Assert.Equal(3.0, questFeature.Evaluate(moddedDesc, target, raidSnap, cfgProvider.Settings));
+
+        // 4. RaidLootReceiptFeature.ResolveNeededQuestLabel skips handed-over Dorm 303 and still resolves ZB-014
+        var receiptFeature = new RaidLootReceiptFeature(
+            cfgProvider,
+            keyCatalog,
+            env.TemplateTable,
+            env.LocationTable,
+            env.LocationConfig,
+            new ItemFilterService(env.ItemConfig),
+            activitySvc,
+            TestLoggerProxy.Create<RaidLootReceiptFeature>());
+        Assert.Equal(string.Empty, receiptFeature.ResolveNeededQuestLabel(keyCatalog.ById[dorm303Id], raidSnap));
+        Assert.Equal("Trust Regain", receiptFeature.ResolveNeededQuestLabel(keyCatalog.ById[zb014Id], raidSnap));
+        Assert.Equal("Background Check", receiptFeature.ResolveNeededQuestLabel(keyCatalog.ById[machineryId], raidSnap));
+    }
+
     private static TemplateTable CreateKeyTemplateTable(params (MongoId Id, MongoId ParentId, int? MaxUses)[] keyDefs)
     {
         var items = new Dictionary<MongoId, TemplateItem>
@@ -1934,13 +2081,47 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         return table;
     }
 
-    private static QuestStatus CreateQuestStatus(MongoId questId, QuestStatusEnum status) => new()
+    private static QuestStatus CreateQuestStatus(
+        MongoId questId,
+        QuestStatusEnum status,
+        List<string>? completedConditions = null) => new()
     {
         QId = questId,
         StartTime = 0,
         Status = status,
-        StatusTimers = []
+        StatusTimers = [],
+        CompletedConditions = completedConditions
     };
+
+    private static Quest CreateTestQuest(
+        MongoId questId,
+        string questName,
+        List<QuestCondition> availableForFinish)
+    {
+        var quest = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
+        quest.Id = questId;
+        quest.QuestName = questName;
+        quest.Name = questName;
+        quest.Conditions = new QuestConditionTypes { AvailableForFinish = availableForFinish };
+        return quest;
+    }
+
+    private static QuestCondition CreateTestQuestCondition(
+        MongoId condId,
+        string conditionType,
+        List<string>? targetList,
+        string? targetItem,
+        double? value = 1.0,
+        bool? onlyFoundInRaid = null)
+    {
+        var cond = (QuestCondition)RuntimeHelpers.GetUninitializedObject(typeof(QuestCondition));
+        cond.Id = condId;
+        cond.ConditionType = conditionType;
+        cond.Target = new SPTarkov.Server.Core.Utils.Json.ListOrT<string>(targetList, targetItem);
+        cond.Value = value;
+        cond.OnlyFoundInRaid = onlyFoundInRaid;
+        return cond;
+    }
 
     private static Item CreateKeyItem(MongoId templateId, int? used) => new()
     {

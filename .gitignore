@@ -1,5 +1,6 @@
 # Build & staging output
 dist/
+state/
 [Bb]in/
 [Oo]bj/
 TestResults/

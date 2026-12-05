@@ -172,6 +172,9 @@ public static class BalanceConstants
     /// <summary>FIKA co-op raid leave route observed by <c>SessionRouteTracker</c> to clear active FIKA match state.</summary>
     public const string FikaRaidLeaveRoute = "/fika/raid/leave";
 
+    /// <summary>FIKA co-op player registration route observed by <c>SessionRouteTracker</c> to detect guest spectators (<c>isSpectator: true</c>).</summary>
+    public const string FikaUpdateAddPlayerRoute = "/fika/update/addplayer";
+
     /// <summary>Client game start route observed by <c>SessionRouteTracker</c> to clear prior logout markers on re-login.</summary>
     public const string ClientGameStartRoute = "/client/game/start";
 
@@ -235,6 +238,53 @@ public static class BalanceConstants
     /// above which per-key wishlist bonuses taper smoothly so bulk-starring keys never inflates container or world key volume.
     /// </summary>
     public const int MaxEffectiveWishlistKeys = 8;
+
+    /// <summary>Default <c>badLuckGraceRaids</c> (<c>3</c>) dry raids before Bad-Luck Protection begins scaling.</summary>
+    public const int DefaultBadLuckGraceRaids = 3;
+
+    /// <summary>Minimum allowed value (<c>0</c>) when sanitizing <c>badLuckGraceRaids</c>.</summary>
+    public const int MinBadLuckGraceRaids = 0;
+
+    /// <summary>Default <c>badLuckStepPerRaid</c> (<c>0.5</c>) added per eligible dry raid past <c>badLuckGraceRaids</c>.</summary>
+    public const double DefaultBadLuckStepPerRaid = 0.5;
+
+    /// <summary>Minimum allowed value (<c>0.0</c>) when sanitizing <c>badLuckStepPerRaid</c>.</summary>
+    public const double MinBadLuckStepPerRaid = 0.0;
+
+    /// <summary>Default <c>badLuckMaxMultiplier</c> (<c>5.0</c>) capping Bad-Luck Protection scaling.</summary>
+    public const double DefaultBadLuckMaxMultiplier = 5.0;
+
+    /// <summary>Minimum allowed value (<c>1.0</c>) when sanitizing <c>badLuckMaxMultiplier</c>.</summary>
+    public const double MinBadLuckMaxMultiplier = 1.0;
+
+    /// <summary>
+    /// Minimum raid play time (<c>180.0</c> seconds = 3 minutes) required for <c>KILLED</c> or <c>MISSINGINACTION</c>
+    /// exits to count toward Bad-Luck Protection dry streaks (preventing fast suicide farming).
+    /// </summary>
+    public const double BadLuckMinDeathPlayTimeSeconds = 180.0;
+
+    /// <summary>
+    /// Effective Stage 3 combined smart-rule ceiling floor (<c>30.0x</c>) applied strictly to keys receiving an active
+    /// Bad-Luck Protection boost when <c>enableBadLuckProtection</c> is enabled, preventing <c>maxCombinedKeyMultiplier</c>
+    /// (<c>15.0x</c>) from prematurely clipping stacked Level * Quest * Wishlist * Bad-Luck ramps.
+    /// </summary>
+    public const double BadLuckCeilingFloorMultiplier = 30.0;
+
+    /// <summary>
+    /// All 7 curated Marked Room key template IDs excluded from Bad-Luck Protection by default when
+    /// <c>badLuckIncludeJackpotKeys</c> is <c>false</c> (structural ID set with zero dependence on
+    /// <c>MaximumNumberOfUsage</c> mutated by durability mods like SVM or UnbreakableKeys).
+    /// </summary>
+    public static readonly FrozenSet<MongoId> MarkedKeyIds = new HashSet<MongoId>
+    {
+        new("63a3a93f8a56922e82001f5d"), // Abandoned factory marked key
+        new("5780cf7f2459777de4559322"), // Dorm room 314 marked key
+        new("64ccc25f95763a1ae376e447"), // Mysterious room marked key
+        new("5d80c60f86f77440373c4ece"), // RB-BK marked key
+        new("5ede7a8229445733cb4c18e2"), // RB-PKPM marked key
+        new("5d80c62a86f7744036212b3f"), // RB-VO marked key
+        new("62987dfc402c7f69bf010923"), // Shared bedroom marked key
+    }.ToFrozenSet();
 
     /// <summary>
     /// Maximum allowed value (<c>1000.0</c>) for individual entries in <c>keyMultipliers</c>,

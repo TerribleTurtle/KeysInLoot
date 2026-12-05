@@ -45,7 +45,7 @@
       "type": "number",
       "minimum": 1.0,
       "default": 15.0,
-      "description": "Safety ceiling on stacked per-key smart rules (level scaling * owned-key reduction * active quest boost * wishlist boost)."
+      "description": "Safety ceiling on stacked per-key smart rules (level scaling * owned-key reduction * active quest boost * wishlist boost; keys with an active Bad-Luck Protection boost receive a 30.0x ceiling floor when enableBadLuckProtection is true)."
     },
     "banKeysFromFlea": {
       "type": "boolean",
@@ -114,7 +114,7 @@
         "null"
       ],
       "default": null,
-      "description": "Boosts door keys needed for active quests you have accepted when at least one active player still lacks a usable copy."
+      "description": "Boosts door keys needed for active quests you have accepted when at least one active player still lacks a usable copy (stops automatically once a quest finishes or a handover key is turned in mid-quest)."
     },
     "questKeyBoostMultiplier": {
       "type": [
@@ -131,7 +131,7 @@
         "null"
       ],
       "default": null,
-      "description": "Lifts ultra-low world key spawns smoothly toward maxLooseKeyProbability while scaling non-guaranteed key spots with level, active quest, and owned-key rules (mixed valuable spots like Giving Tree and Marked Rooms keep 100% of their non-key drop rates)."
+      "description": "Lifts ultra-low world key spawns smoothly toward maxLooseKeyProbability while scaling non-guaranteed key spots with level, active quest, owned-key, and optional wishlist or Bad-Luck Protection rules (mixed valuable spots like Giving Tree and Marked Rooms keep 100% of their non-key drop rates)."
     },
     "looseKeyMultiplier": {
       "type": [
@@ -140,7 +140,7 @@
       ],
       "minimum": 0.0,
       "default": null,
-      "description": "Base multiplier combined with per-key smart rules (level, owned-key reduction, active quest) for non-guaranteed key-only world spawns (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual/Maniac)."
+      "description": "Base multiplier combined with per-key smart rules (level, owned-key reduction, active quest, and optional wishlist or Bad-Luck Protection boosts) for non-guaranteed key-only world spawns (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual/Maniac)."
     },
     "maxLooseKeyProbability": {
       "type": [
@@ -172,6 +172,39 @@
       "minimum": 1.0,
       "default": 2.5,
       "description": "Multiplier (>= 1.0) applied to unowned cataloged keys and keycards on your in-game EFT Wishlist when enableWishlistKeyBoost is true (tapers smoothly per target when > 8 eligible unowned keys are starred)."
+    },
+    "enableBadLuckProtection": {
+      "type": "boolean",
+      "default": false,
+      "description": "Opt-in Active Quest Bad-Luck Protection (off by default across all presets) that ramps drop odds for unowned active quest keys after consecutive eligible dry raids, persisting per-profile counters in state/bad_luck_state.json."
+    },
+    "badLuckGraceRaids": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 3,
+      "description": "Number of consecutive eligible dry raids (integer >= 0) before Bad-Luck Protection begins adding badLuckStepPerRaid per raid."
+    },
+    "badLuckStepPerRaid": {
+      "type": "number",
+      "minimum": 0.0,
+      "default": 0.5,
+      "description": "Multiplier increment (>= 0.0) added per eligible dry raid past badLuckGraceRaids (for example, 0.5 gives 1.5x on raid 4, 2.0x on raid 5, up to badLuckMaxMultiplier)."
+    },
+    "badLuckMaxMultiplier": {
+      "type": "number",
+      "minimum": 1.0,
+      "default": 5.0,
+      "description": "Maximum Bad-Luck Protection multiplier (>= 1.0) applied to an eligible active quest key."
+    },
+    "badLuckIncludeScavRaids": {
+      "type": "boolean",
+      "default": true,
+      "description": "When true, eligible Player Scav raids also advance or reset your PMC's Bad-Luck Protection dry streaks for active PMC quests."
+    },
+    "badLuckIncludeJackpotKeys": {
+      "type": "boolean",
+      "default": false,
+      "description": "When false (default), Colored/Storage Apex Keycards and all 7 Marked keys are excluded from Bad-Luck Protection (Chekannaya 15 and 1-use quest progression keys remain covered). Set true to include jackpot keys."
     },
     "mapMultipliers": {
       "type": [
