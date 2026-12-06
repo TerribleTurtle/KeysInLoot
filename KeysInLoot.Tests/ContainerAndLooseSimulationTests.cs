@@ -34,7 +34,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task M1Calibration_ShouldKeepTotalKeysPer100InvariantAcrossLevels1To60_WhileShiftingTierQuality()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         int currentLevel = 1;
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
             snapshot,
@@ -106,7 +106,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task HomeMapAffinity_ShouldPreserveTotalKeysPer100AcrossAll13Maps_AndLotsOfLoot5xShouldStayInvariant()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var withHome = await ContainerLootSimulator.ExecuteModInMemoryAsync(
             snapshot, "Balanced", cfg => cfg.EnableHomeMapBoost = true);
         var withoutHome = await ContainerLootSimulator.ExecuteModInMemoryAsync(
@@ -250,7 +250,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task SafeBankExclusion_ColoredKeycardGating_CustomsUnknownKeyFloor_AndGlobalCap1Guard_ShouldHold()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var balanced = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
         var hardcore = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Hardcore");
         var casual = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Casual");
@@ -384,7 +384,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         Assert.Equal(0.15, LooseLootFeature.ComputeSaturatedLooseProbability(0.05, 1e300, 0.15), precision: 6);
 
         // Boot with cacheLooseLoot: true so the EXACT same Spawnpoint object instances pass through 5 consecutive raids.
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var vanillaEnv = snapshot.CreateFreshEnvironment(cacheLooseLoot: false);
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced", cacheLooseLoot: true);
 
@@ -509,7 +509,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task ContainerLootFeature_CachedStaticLootDetails_ShouldRemainIdempotentAcrossChangingSnapshotsAndCustomCounts()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
 
         // 1. Cached StaticLootDetails across Raid 1 (unowned) -> Raid 2 (owned) -> Raid 3 (unowned) preserves 5.193% Unknown key floor
@@ -613,7 +613,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task ContainerLootFeature_CoupledTwoKeyNativeQuestFloors_ContainerMultipliers_CustomTargets_And38ItemSeasonalParity()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
 
         // 1. Coupled 2-key native quest floor: 2 quest keys with 6.0% and 4.0% vanilla shares in a <= 2-key pool
@@ -765,7 +765,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task LooseLootFeature_CachedLooseLoot_ShouldOmitZeroProbPureKeySpots_RestoreAcrossSnapshots_AndPreserveIsAlwaysSpawn()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         int partyLevel = 22;
         bool ownAllKeys = true;
         FrozenSet<MongoId> allKeyIds = FrozenSet<MongoId>.Empty;
@@ -973,7 +973,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task ContainerAndLooseLoot_ConcurrentSharedCachedLazyLoad_ShouldNeverMutateBaselinesOrRaceAcrossThreads()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         FrozenSet<MongoId> allKeys = FrozenSet<MongoId>.Empty;
         int callCounter = 0;
 
@@ -1070,7 +1070,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task ContainerLootFeature_ZeroMultipliers_ShouldPreserveNativeQuestFloors_AndRestoreKeyOnlyContainers()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
 
         // 1. Zeroing containerMultipliers["deadScav"], mapMultipliers["customs"], or spawnWeightMultiplier must preserve
@@ -1158,7 +1158,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task ContainerLootFeature_DynamicCapOneLimit_ShouldProtectUnlistedModdedKeysAndNativeQuestFloors()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var dorm314 = new MongoId("5780cf7f2459777de4559322");
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
 
@@ -1216,7 +1216,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task LooseLootFeature_ShouldRespectDisabledToggle_ShrinkDampenedMixedKeys_AndHandleZeroMassMixedSpawns()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var dorm308Id = new MongoId("5780cf942459777df90dcb72"); // 40-use standard key (dampenable)
         var nonKeyId = new MongoId("57347ca924597744596b4e71"); // GPU
 
@@ -1302,7 +1302,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task LooseLootFeature_ShouldSkipNonKeyDistributionMaterialization_AndPickUpEqualCountCatalogSwapOnCachedLooseLoot()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced", cacheLooseLoot: true);
 
         var gpuId = new MongoId("57347ca924597744596b4e71");
@@ -1423,7 +1423,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public void ConsoleAndDebugLogs_ShouldReportFenceAlreadyBlockedTotals_FriendlyMapSlugs_AndLooseLootSummary()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = snapshot.CreateFreshEnvironment();
 
         var debugConfig = new ConfigProvider(
@@ -1800,7 +1800,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task ManiacPreset_ShouldHitClassic170TargetsWithUnclampedS0_Preserve91To101PercentBarterLoot_EmitKeycardAndApexShares_AndRespectS095SafetyCeiling()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
         bool ownsUnknown = false;
 
@@ -1970,7 +1970,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task ContainerLoot_PerKeyOverrides_ShouldApplyPostM1WithoutClutterInflation_ScaleBeyond15x_Enforce095SlotShare_AndHonorUnknownKeyFloor()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var dorm314Id = new MongoId("5780cf7f2459777de4559322");
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
 
@@ -2153,7 +2153,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task LooseLoot_PerKeyOverrides_ShouldZeroNonGuaranteedPureAndMixed_PreserveGuaranteed_ScalePureAndMultiKeyMixed_AndRespectBoostOffGate()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var dorm314Id = new MongoId("5780cf7f2459777de4559322");
         var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
@@ -2992,7 +2992,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     [Fact]
     public async Task WishlistKeyFocus_SimulatorAndLoosePools_ShouldBoostFocusedWishlist_AndPrevent200KeyBulkStarInflation()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var probeCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
         FrozenSet<MongoId> all217Ids = probeCtx.KeyCatalog.Keys.Select(static k => k.Id).ToFrozenSet();
         var dorm314Id = new MongoId("5780cf7f2459777de4559322");

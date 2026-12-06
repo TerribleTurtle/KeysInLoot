@@ -179,7 +179,7 @@ Set `"debugLogs": true` for a compact server log summary per raid, or use the [B
 
 Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot) for creating the original [*Keys In Loot (KIL)*](https://sp-mod.com/mod/1248/keys-in-loot-kil) mod and showing how much better SPT feels when keys turn up naturally in raid, and to Solethia for the SPT 3.11 per-location and rarity-tier work that preceded this SPT 4.1 release.
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). This is an unofficial SPT mod and is not affiliated with or endorsed by Battlestate Games.
 
 - [How It Works & Math Reference](docs/how-it-works.md): full preset parameter matrix, calibration formulas, worked world-spawn table, FIKA session rules, `Custom` mode, and debug receipt details.
 - [Building, Testing & Releasing](CONTRIBUTING.md): `.NET 10` build/test commands, live `SPT_Data` parity checks, and release automation.

@@ -22,7 +22,7 @@ public sealed class EconomyFeatureTests
     [InlineData("Custom")]
     public async Task PresetsAndCustomDefault_ShouldPerformZeroFleaFenceOrPriceMutationsByDefault(string preset)
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var baselineEnv = snapshot.CreateFreshEnvironment();
         var baselineHandbook = baselineEnv.TemplateTable.Handbook.Items
             .Where(h => h.Price.HasValue)
@@ -64,7 +64,7 @@ public sealed class EconomyFeatureTests
     [Fact]
     public async Task BanKeysFromFlea_WhenOptedIn_ShouldBlacklistAllCatalogedKeysAndSetCanSellOnRagfairFalse_WithoutTouchingFenceNonKeysOrPrices()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var baselineEnv = snapshot.CreateFreshEnvironment();
         var baselineHandbook = baselineEnv.TemplateTable.Handbook.Items
             .Where(h => h.Price.HasValue)
@@ -107,7 +107,7 @@ public sealed class EconomyFeatureTests
     [Fact]
     public async Task BanKeysFromFence_WhenOptedIn_ShouldBlacklistAllCatalogedKeys_WithoutBlockingFlea()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
             snapshot,
             "Hardcore",
@@ -126,7 +126,7 @@ public sealed class EconomyFeatureTests
     [Fact]
     public async Task EconomyFeature_EarlyAndPostLoad_ShouldSyncLateLoadedKeys_InitializeNullSets_RestoreOverwrittenFlags_AndRemainIdempotent()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = snapshot.CreateFreshEnvironment();
 
         // Simulate null Custom / Fence.Blacklist sets prior to EarlyPlugin to verify null-coalescing initialization
@@ -259,7 +259,7 @@ public sealed class EconomyFeatureTests
     [Fact]
     public async Task EconomyFeature_WhenDisabled_ShouldPerformZeroMutationsEvenWhenBothBansOptedIn()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var baselineEnv = snapshot.CreateFreshEnvironment();
         int baselineFenceCount = baselineEnv.TraderConfig.Fence!.Blacklist!.Count;
 

@@ -51,7 +51,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
         RaidLootReceiptFeature.ResetGlobalPatchForTest();
         try
         {
-            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
             MethodInfo targetMethod = typeof(LocationLootGenerator).GetMethod(nameof(LocationLootGenerator.GenerateLocationLoot))!;
 
             // 1. Verify no type in KeysInLoot.dll inherits AbstractPatch or implements IRuntimePatch
@@ -183,7 +183,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
         RaidLootReceiptFeature.ResetGlobalPatchForTest();
         try
         {
-            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
             var env = snapshot.CreateFreshEnvironment();
 
             // Set up quests in TemplateTable for readable active quest names using Dorm 206's actual cataloged quest ID
@@ -640,7 +640,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
         RaidLootReceiptFeature.ResetGlobalPatchForTest();
         try
         {
-            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
             var env = snapshot.CreateFreshEnvironment();
 
             var cfgProvider = new ConfigProvider(
@@ -1285,7 +1285,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
         RaidLootReceiptFeature.ResetGlobalPatchForTest();
         try
         {
-            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
             var env = snapshot.CreateFreshEnvironment();
 
             var cfgProvider = new ConfigProvider(
@@ -1448,7 +1448,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
         RaidLootReceiptFeature.ResetGlobalPatchForTest();
         try
         {
-            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
             var env = snapshot.CreateFreshEnvironment();
 
             var unknownKeyId = new MongoId("593962ca86f774068014d9af"); // Unknown key (Customs Dead Scav native floor)
@@ -2002,7 +2002,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
         RaidLootReceiptFeature.ResetGlobalPatchForTest();
         try
         {
-            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
             var env = snapshot.CreateFreshEnvironment();
 
             var cfgProvider = new ConfigProvider(
