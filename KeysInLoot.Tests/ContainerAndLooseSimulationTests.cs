@@ -87,9 +87,9 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         Assert.Equal(safeL1.ExpectedKeysPer100Containers, safeL22.ExpectedKeysPer100Containers, precision: 4);
         Assert.Equal(safeL22.ExpectedKeysPer100Containers, safeL60.ExpectedKeysPer100Containers, precision: 4);
 
-        // Meanwhile internal Apex + SuperRare quality rises smoothly from L1 -> L22 -> L60.
-        Assert.True(jacketL1.ExpectedApexPer100 < jacketL22.ExpectedApexPer100);
-        Assert.True(jacketL22.ExpectedApexPer100 < jacketL60.ExpectedApexPer100);
+        // Meanwhile internal UltraRare + SuperRare quality rises smoothly from L1 -> L22 -> L60.
+        Assert.True(jacketL1.ExpectedUltraRarePer100 < jacketL22.ExpectedUltraRarePer100);
+        Assert.True(jacketL22.ExpectedUltraRarePer100 < jacketL60.ExpectedUltraRarePer100);
 
         // Verify analytical vs Monte Carlo agreement on Customs Balanced Jacket (CellsH * CellsV = 4)
         // and 2x2 Casual Jacket ([1: 72%, 2: 28%])
@@ -261,28 +261,28 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         Assert.DoesNotContain(tellerDrawer!.ItemDistribution!, d => balanced.KeyCatalog.ById.ContainsKey(d.Tpl));
         Assert.All(tellerDrawer.ItemDistribution!, d => Assert.Contains(d.Tpl, (IEnumerable<MongoId>)BalanceConstants.CurrencyTemplateIds));
 
-        // 2. Safes have Common == 0 across all presets; Colored Keycards (Apex Keycards) == 0 outside Safes on Hardcore/Balanced, > 0 on Casual
+        // 2. Safes have Common == 0 across all presets; Colored Keycards (UltraRare Keycards) == 0 outside Safes on Hardcore/Balanced, > 0 on Casual
         foreach (var ctx in new[] { hardcore, balanced, casual })
         {
             var safeMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(ctx, "bigmap", "Safe", BalanceConstants.StandardSafeTemplateId);
             Assert.Equal(0.0, safeMetrics.ExpectedCommonPer100);
         }
 
-        var apexKeycardIds = balanced.KeyCatalog.Keys
-            .Where(k => k.Kind == KeyKind.Keycard && k.Rarity == KeyRarity.Apex)
+        var ultraRareKeycardIds = balanced.KeyCatalog.Keys
+            .Where(k => k.Kind == KeyKind.Keycard && k.Rarity == KeyRarity.UltraRare)
             .Select(k => k.Id)
             .ToHashSet();
-        Assert.NotEmpty(apexKeycardIds);
+        Assert.NotEmpty(ultraRareKeycardIds);
 
         var balJacketPool = balanced.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
         var balSafePool = balanced.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardSafeTemplateId].ItemDistribution!;
         var casJacketPool = casual.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
 
-        Assert.DoesNotContain(balJacketPool, d => apexKeycardIds.Contains(d.Tpl));
-        Assert.Contains(balSafePool, d => apexKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
-        Assert.Contains(casJacketPool, d => apexKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
+        Assert.DoesNotContain(balJacketPool, d => ultraRareKeycardIds.Contains(d.Tpl));
+        Assert.Contains(balSafePool, d => ultraRareKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
+        Assert.Contains(casJacketPool, d => ultraRareKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
 
-        // Hardcore also strictly gates Apex Keycards to 0 across all non-Safe families while allowing them in Safes
+        // Hardcore also strictly gates UltraRare Keycards to 0 across all non-Safe families while allowing them in Safes
         var hcBigmapLoot = hardcore.Environment.LocationTable.Bigmap!.StaticLoot!.Value!;
         foreach (MongoId nonSafeId in new[]
                  {
@@ -292,12 +292,12 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                      BalanceConstants.FilingCabinetDrawerTemplateId
                  })
         {
-            Assert.DoesNotContain(hcBigmapLoot[nonSafeId].ItemDistribution!, d => apexKeycardIds.Contains(d.Tpl));
+            Assert.DoesNotContain(hcBigmapLoot[nonSafeId].ItemDistribution!, d => ultraRareKeycardIds.Contains(d.Tpl));
         }
 
         Assert.Contains(
             hcBigmapLoot[BalanceConstants.StandardSafeTemplateId].ItemDistribution!,
-            d => apexKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
+            d => ultraRareKeycardIds.Contains(d.Tpl) && (d.RelativeProbability ?? 0f) > 0f);
 
         // All 9 target container templates across 5 families exist in the 13-map fixture and receive calibrated keys
         Assert.Equal(9, BalanceConstants.TargetContainersByTemplateId.Count);
@@ -595,19 +595,19 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         var cachedDuffleL1Raid1 = ContainerLootSimulator.ComputeAnalyticalMetrics(cachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
         var freshDuffleL1Raid1 = ContainerLootSimulator.ComputeAnalyticalMetrics(uncachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
         Assert.Equal(freshDuffleL1Raid1.ExpectedKeysPer100Containers, cachedDuffleL1Raid1.ExpectedKeysPer100Containers, precision: 6);
-        Assert.Equal(freshDuffleL1Raid1.ExpectedApexPer100, cachedDuffleL1Raid1.ExpectedApexPer100, precision: 6);
+        Assert.Equal(freshDuffleL1Raid1.ExpectedUltraRarePer100, cachedDuffleL1Raid1.ExpectedUltraRarePer100, precision: 6);
 
         level = 42;
         var cachedDuffleL42Raid2 = ContainerLootSimulator.ComputeAnalyticalMetrics(cachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
         var freshDuffleL42Raid2 = ContainerLootSimulator.ComputeAnalyticalMetrics(uncachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
-        Assert.True(cachedDuffleL42Raid2.ExpectedApexPer100 > cachedDuffleL1Raid1.ExpectedApexPer100);
+        Assert.True(cachedDuffleL42Raid2.ExpectedUltraRarePer100 > cachedDuffleL1Raid1.ExpectedUltraRarePer100);
         Assert.Equal(freshDuffleL42Raid2.ExpectedKeysPer100Containers, cachedDuffleL42Raid2.ExpectedKeysPer100Containers, precision: 6);
-        Assert.Equal(freshDuffleL42Raid2.ExpectedApexPer100, cachedDuffleL42Raid2.ExpectedApexPer100, precision: 6);
+        Assert.Equal(freshDuffleL42Raid2.ExpectedUltraRarePer100, cachedDuffleL42Raid2.ExpectedUltraRarePer100, precision: 6);
 
         level = 1;
         var cachedDuffleL1Raid3 = ContainerLootSimulator.ComputeAnalyticalMetrics(cachedCustomCtx, "bigmap", "Duffle", BalanceConstants.StandardDuffleBagTemplateId);
         Assert.Equal(freshDuffleL1Raid1.ExpectedKeysPer100Containers, cachedDuffleL1Raid3.ExpectedKeysPer100Containers, precision: 6);
-        Assert.Equal(freshDuffleL1Raid1.ExpectedApexPer100, cachedDuffleL1Raid3.ExpectedApexPer100, precision: 6);
+        Assert.Equal(freshDuffleL1Raid1.ExpectedUltraRarePer100, cachedDuffleL1Raid3.ExpectedUltraRarePer100, precision: 6);
     }
 
     [Fact]
@@ -774,7 +774,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         {
             cfg.EnableOwnedKeyDampening = true;
             cfg.OwnedKeyMultiplier = 0.0;
-            cfg.ExemptJackpotKeysFromDampening = false;
+            cfg.ExemptKeycardsAndLimitedKeys = false;
         };
 
         Func<string, RaidSnapshot> dynamicSnapshot = mapId => new RaidSnapshot(
@@ -940,7 +940,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             {
                 cfg.EnableOwnedKeyDampening = true;
                 cfg.OwnedKeyMultiplier = 0.0;
-                cfg.ExemptJackpotKeysFromDampening = false;
+                cfg.ExemptKeycardsAndLimitedKeys = false;
             },
             mapId => new RaidSnapshot(
                 mapId,
@@ -984,7 +984,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             {
                 cfg.EnableOwnedKeyDampening = true;
                 cfg.OwnedKeyMultiplier = 0.0;
-                cfg.ExemptJackpotKeysFromDampening = false;
+                cfg.ExemptKeycardsAndLimitedKeys = false;
             },
             mapId =>
             {
@@ -1227,7 +1227,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             {
                 cfg.EnableOwnedKeyDampening = true;
                 cfg.OwnedKeyMultiplier = 0.50;
-                cfg.ExemptJackpotKeysFromDampening = false;
+                cfg.ExemptKeycardsAndLimitedKeys = false;
             });
 
         static Spawnpoint MakeMixedSpawnpoint(
@@ -1290,7 +1290,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             Preset = "Balanced",
             EnableOwnedKeyDampening = true,
             OwnedKeyMultiplier = 0.0,
-            ExemptJackpotKeysFromDampening = false
+            ExemptKeycardsAndLimitedKeys = false
         });
         LooseLoot zeroedView = ctx.LooseLootFeature.BuildTransformedLooseLoot(syntheticLoose, ownedSnap, zeroOwnedLoose);
         Assert.DoesNotContain(zeroedView.Spawnpoints!, sp => sp.LocationId == "mixed_zero_drop");
@@ -1551,7 +1551,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         var commonHomeKeyId = new MongoId("660000000000000000000001");
         var rareOffMapKeyId = new MongoId("660000000000000000000002");
         var superRareOffMapKeyId = new MongoId("660000000000000000000003");
-        var apexNestedKeyId = new MongoId("660000000000000000000004");
+        var ultraRareNestedKeyId = new MongoId("660000000000000000000004");
         var keycardEntryId = new MongoId("660000000000000000000005");
         var cappedWorldKeyId = new MongoId("660000000000000000000006");
         var uncatalogedKeyId = new MongoId("660000000000000000000007");
@@ -1575,8 +1575,8 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                 IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: false,
                 HomeMaps: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "woods" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
                 QuestIds: FrozenSet<MongoId>.Empty),
-            [apexNestedKeyId] = new(
-                apexNestedKeyId, "Nested Marked Key", KeyKind.Key, KeyRarity.Apex, 10,
+            [ultraRareNestedKeyId] = new(
+                ultraRareNestedKeyId, "Nested Marked Key", KeyKind.Key, KeyRarity.UltraRare, 10,
                 IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
                 HomeMaps: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bigmap" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
                 QuestIds: FrozenSet<MongoId>.Empty),
@@ -1649,7 +1649,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                 IsContainer = false,
                 Items = [new SptLootItem { Id = new MongoId("770000000000000000000010"), Template = commonHomeKeyId }]
             },
-            // Jacket: 1 non-key + 1 home random Common + 1 forced Rare + 1 nested Apex
+            // Jacket: 1 non-key + 1 home random Common + 1 forced Rare + 1 nested UltraRare
             new SpawnpointTemplate
             {
                 Id = "jacket_1",
@@ -1661,7 +1661,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                     new SptLootItem { Id = new MongoId("770000000000000000000012"), Template = commonHomeKeyId, ParentId = jacketRoot.ToString(), SlotId = "main" },
                     new SptLootItem { Id = new MongoId("770000000000000000000013"), Template = rareOffMapKeyId, ParentId = jacketRoot.ToString(), SlotId = "main" },
                     new SptLootItem { Id = jacketNestedBag, Template = nonKeyItemId, ParentId = jacketRoot.ToString(), SlotId = "main" },
-                    new SptLootItem { Id = new MongoId("770000000000000000000014"), Template = apexNestedKeyId, ParentId = jacketNestedBag.ToString(), SlotId = "main" },
+                    new SptLootItem { Id = new MongoId("770000000000000000000014"), Template = ultraRareNestedKeyId, ParentId = jacketNestedBag.ToString(), SlotId = "main" },
                 ]
             },
             // Safe: 1 random Rare (off-map) + 1 random Common (SafeCommon guardrail hit, home-map) + 1 random Keycard (IsMapEntryKey -> off-map)
@@ -1746,14 +1746,14 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         Assert.Equal(2.0, stats.AvgLooseKeysPerRaid, precision: 6);
 
         // Split rarities
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 3, Rare: 4, SuperRare: 1, Apex: 1, Keycard: 2), stats.TotalRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 2, Rare: 4, SuperRare: 1, Apex: 1, Keycard: 1), stats.ContainerRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 2, Rare: 2, SuperRare: 1, Apex: 0, Keycard: 1), stats.ContainerRandomRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, Apex: 0, Keycard: 0), stats.ContainerForcedRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, Apex: 1, Keycard: 0), stats.NestedContainerRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, Apex: 0, Keycard: 1), stats.Loose.AllRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 0, SuperRare: 0, Apex: 0, Keycard: 1), stats.Loose.GuarRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, Apex: 0, Keycard: 0), stats.Loose.RolledRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 3, Rare: 4, SuperRare: 1, UltraRare: 1, Keycard: 2), stats.TotalRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 2, Rare: 4, SuperRare: 1, UltraRare: 1, Keycard: 1), stats.ContainerRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 2, Rare: 2, SuperRare: 1, UltraRare: 0, Keycard: 1), stats.ContainerRandomRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, UltraRare: 0, Keycard: 0), stats.ContainerForcedRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, UltraRare: 1, Keycard: 0), stats.NestedContainerRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, UltraRare: 0, Keycard: 1), stats.Loose.AllRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 0, SuperRare: 0, UltraRare: 0, Keycard: 1), stats.Loose.GuarRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, UltraRare: 0, Keycard: 0), stats.Loose.RolledRarity);
 
         // Loose stats
         Assert.Equal(3, stats.Loose.SpawnedPoints);
@@ -1763,9 +1763,9 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         Assert.Equal(1, stats.Loose.CapHits);
 
         // Family stats
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, Apex: 0, Keycard: 0), stats.FamilyStats["Jacket"].RandomRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, Apex: 0, Keycard: 0), stats.FamilyStats["Jacket"].ForcedRarity);
-        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 1, SuperRare: 0, Apex: 0, Keycard: 1), stats.FamilyStats["Safe"].RandomRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 0, SuperRare: 0, UltraRare: 0, Keycard: 0), stats.FamilyStats["Jacket"].RandomRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 0, Rare: 1, SuperRare: 0, UltraRare: 0, Keycard: 0), stats.FamilyStats["Jacket"].ForcedRarity);
+        Assert.Equal(new RealRaidRarityBreakdown(Common: 1, Rare: 1, SuperRare: 0, UltraRare: 0, Keycard: 1), stats.FamilyStats["Safe"].RandomRarity);
         Assert.Equal(1, stats.FamilyStats["Custom"].RandomKeys);
         Assert.Equal(1, stats.FamilyStats["OtherStatic"].RandomKeys);
 
@@ -1798,7 +1798,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task ManiacPreset_ShouldHitClassic170TargetsWithUnclampedS0_Preserve91To101PercentBarterLoot_EmitKeycardAndApexShares_AndRespectS095SafetyCeiling()
+    public async Task ManiacPreset_ShouldHitClassic170TargetsWithUnclampedS0_Preserve91To101PercentBarterLoot_EmitKeycardAndUltraRareShares_AndRespectS095SafetyCeiling()
     {
         var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
@@ -1887,7 +1887,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         Assert.InRange(drawerNonKeyShare, 0.94, 0.96); // ~94.5% Drawer items stay non-key
         Assert.InRange(safeNonKeyShare, 0.96, 0.985);  // ~97.3% Safe items stay valuables/cash
 
-        // 3. ~4.65% non-Safe keycard share (including Apex Colored/Storage cards) & ~4% Apex mechanical key share
+        // 3. ~4.65% non-Safe keycard share (including UltraRare Colored/Storage cards) & ~4% UltraRare mechanical key share
         var neutralManiac = await ContainerLootSimulator.ExecuteModInMemoryAsync(
             snapshot,
             "Maniac",
@@ -1895,8 +1895,8 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         var neutralJacketPool = neutralManiac.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!;
         double totalKeyPoolW = 0.0;
         double keycardPoolW = 0.0;
-        double apexCardPoolW = 0.0;
-        double apexMechKeyPoolW = 0.0;
+        double ultraRareCardPoolW = 0.0;
+        double ultraRareMechKeyPoolW = 0.0;
         foreach (ItemDistribution d in neutralJacketPool)
         {
             if (neutralManiac.KeyCatalog.ById.TryGetValue(d.Tpl, out KeyDescriptor? kd))
@@ -1906,21 +1906,21 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                 if (kd.Kind == KeyKind.Keycard)
                 {
                     keycardPoolW += w;
-                    if (kd.Rarity == KeyRarity.Apex)
+                    if (kd.Rarity == KeyRarity.UltraRare)
                     {
-                        apexCardPoolW += w;
+                        ultraRareCardPoolW += w;
                     }
                 }
-                else if (kd.Rarity == KeyRarity.Apex)
+                else if (kd.Rarity == KeyRarity.UltraRare)
                 {
-                    apexMechKeyPoolW += w;
+                    ultraRareMechKeyPoolW += w;
                 }
             }
         }
 
-        Assert.True(apexCardPoolW > 0.0, "Maniac non-Safe containers must include Apex Colored/Storage Keycards.");
+        Assert.True(ultraRareCardPoolW > 0.0, "Maniac non-Safe containers must include UltraRare Colored/Storage Keycards.");
         Assert.InRange(keycardPoolW / totalKeyPoolW, 0.044, 0.049);    // ~4.65% keycard share
-        Assert.InRange(apexMechKeyPoolW / totalKeyPoolW, 0.035, 0.045); // ~3.8-4.1% Apex mechanical key share
+        Assert.InRange(ultraRareMechKeyPoolW / totalKeyPoolW, 0.035, 0.045); // ~3.8-4.1% UltraRare mechanical key share
 
         // 4. Streets SafeBank cash-only exclusion, global cap=1 world-key protection, and Customs Dead Scav Unknown key floor release
         var streetsStatic = maniacCtx.Environment.LocationTable.TarkovStreets!.StaticLoot!.Value!;
@@ -1974,21 +1974,21 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         var dorm314Id = new MongoId("5780cf7f2459777de4559322");
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
 
-        // 1. Baseline vs banning all 195 non-Apex keys: KeyCatalog stays 217, Stage 1/2 M1 stays invariant,
+        // 1. Baseline vs banning all 195 non-UltraRare keys: KeyCatalog stays 217, Stage 1/2 M1 stays invariant,
         //    and unboosted Dorm 314 raw weight relative to non-key items does NOT inflate by 147.5x!
         var baseCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
         Assert.Equal(217, baseCtx.KeyCatalog.Keys.Count);
 
-        string[] nonApexIds = baseCtx.KeyCatalog.Keys
-            .Where(static k => k.Rarity != KeyRarity.Apex)
+        string[] nonUltraRareIds = baseCtx.KeyCatalog.Keys
+            .Where(static k => k.Rarity != KeyRarity.UltraRare)
             .Select(static k => k.Id.ToString())
             .ToArray();
-        Assert.Equal(195, nonApexIds.Length);
+        Assert.Equal(195, nonUltraRareIds.Length);
 
         var clutterBannedCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
             snapshot,
             "Balanced",
-            cfg => cfg.ExcludedKeys = [.. nonApexIds]);
+            cfg => cfg.ExcludedKeys = [.. nonUltraRareIds]);
 
         // Catalog stays unfiltered (217) so PartitionBaselinePool, Flea/Fence blacklists, and receipts remain intact
         Assert.Equal(217, clutterBannedCtx.KeyCatalog.Keys.Count);
@@ -1998,7 +1998,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
 
         Assert.DoesNotContain(
             bannedWoodsJacket,
-            d => clutterBannedCtx.KeyCatalog.ById.TryGetValue(d.Tpl, out KeyDescriptor? kd) && kd.Rarity != KeyRarity.Apex);
+            d => clutterBannedCtx.KeyCatalog.ById.TryGetValue(d.Tpl, out KeyDescriptor? kd) && kd.Rarity != KeyRarity.UltraRare);
 
         float baseDorm314Weight = Assert.Single(baseWoodsJacket, d => d.Tpl == dorm314Id).RelativeProbability!.Value;
         float bannedDorm314Weight = Assert.Single(bannedWoodsJacket, d => d.Tpl == dorm314Id).RelativeProbability!.Value;
@@ -2006,7 +2006,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
 
         var baseMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(baseCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
         var bannedMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(clutterBannedCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
-        Assert.InRange(bannedMetrics.ExpectedApexPer100 / baseMetrics.ExpectedApexPer100, 1.0, 1.25); // ~1.17x from fewer total key draws, NEVER 147x!
+        Assert.InRange(bannedMetrics.ExpectedUltraRarePer100 / baseMetrics.ExpectedUltraRarePer100, 1.0, 1.25); // ~1.17x from fewer total key draws, NEVER 147x!
 
         // Also verify !anyFilterActive branch (Maniac with Quest=OFF & Owned=OFF) honors excludedKeys & keyMultipliers with 0 ClampHits
         var noFilterCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
@@ -2395,16 +2395,16 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         // Special & target keys verified against live SPT 4.1.6 data
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");              // 1-use, Common, Customs Dead Scav floor + StaticForced
         var machineryKeyId = new MongoId("5937ee6486f77408994ba448");            // 1-use, Common, Customs Dorms 205 OtherStatic + Mixed GPU >=cap (0.3607/0.3545)
-        var dorm314KeyId = new MongoId("5780cf7f2459777de4559322");              // Apex, 4 pure loose spots on Customs
+        var dorm314KeyId = new MongoId("5780cf7f2459777de4559322");              // UltraRare, 4 pure loose spots on Customs
         var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");              // Common, quest key on Customs
         var dorm110KeyId = new MongoId("59136e1e86f774432f15d133");              // Common, in Customs Mixed GPU pool
         var backupHideoutKeyId = new MongoId("6398fd8ad3de3849057f5128");        // 1-use, Common, Streets StaticForced (SportBag)
-        var rustedBloodyKeyId = new MongoId("64d4b23dc1b37504b41ac2b6");         // 1-use, Apex, 2 pure loose spots on Streets
+        var rustedBloodyKeyId = new MongoId("64d4b23dc1b37504b41ac2b6");         // 1-use, UltraRare, 2 pure loose spots on Streets
         var dormOverseerKeyId = new MongoId("664d4b0103ef2c61246afb56");         // SuperRare, Shoreline pure non-always 0.0942 + 3 IsAlwaysSpawn spots
         var labsAccessCardId = new MongoId("5c94bbff86f7747ee735c08f");          // 1-use, SuperRare keycard, IsMapEntryKey
-        var redKeycardId = new MongoId("5c1d0efb86f7744baf2e7b7b");              // Apex keycard, Shoreline & Labs pure loose + Safe-only on Balanced
-        var blueKeycardId = new MongoId("5c1d0c5f86f7744bb2683cf0");             // Apex keycard, Shoreline & Labs pure loose
-        var yellowKeycardId = new MongoId("5c1d0d6d86f7744bb2683e1f");           // Apex keycard, Shoreline & Labs pure loose
+        var redKeycardId = new MongoId("5c1d0efb86f7744baf2e7b7b");              // UltraRare keycard, Shoreline & Labs pure loose + Safe-only on Balanced
+        var blueKeycardId = new MongoId("5c1d0c5f86f7744bb2683cf0");             // UltraRare keycard, Shoreline & Labs pure loose
+        var yellowKeycardId = new MongoId("5c1d0d6d86f7744bb2683e1f");           // UltraRare keycard, Shoreline & Labs pure loose
         var corpseRoomKeyId = new MongoId("679bab714e9ca6b3d80586b4");           // 1-use, SuperRare, Labyrinth 6 IsAlwaysSpawn loose spots
         var relaxationKeyId = new MongoId("6582dbf0b8d7830efc45016f");           // cap=1, Streets 31 IsAlwaysSpawn loose spots
         var skybridgeKeyId = new MongoId("63a39e1d234195315d4020bd");            // cap=1, 1-use, Streets SpawnpointsForced + 19 Mixed spots
@@ -2916,7 +2916,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                 Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
                 Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
 
-                // Balanced strictly keeps Apex Keycards at 0 in non-Safe containers even at 1000x!
+                // Balanced strictly keeps UltraRare Keycards at 0 in non-Safe containers even at 1000x!
                 Assert.Equal(0, GetNonSafeTargetContainerCopies(stats, redKeycardId));
                 balanced1000xSafeRedTotal += GetSourceCopies(stats, redKeycardId, "Safe");
                 balanced1000xLooseRedTotal += GetSourceCopies(stats, redKeycardId, "Loose-Rolled");
@@ -2944,10 +2944,10 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         }
 
         // ---------------------------------------------------------------------
-        // 6. CASUAL APEX KEYCARD CONTRAST (1000x spawns in BOTH Safe & non-Safe; excl/0.0 = 0)
+        // 6. CASUAL ULTRARARE KEYCARD CONTRAST (1000x spawns in BOTH Safe & non-Safe; excl/0.0 = 0)
         // ---------------------------------------------------------------------
         {
-            var casualApexHarness = await RealSptRaidEngineHarness.CreateAsync(
+            var casualUltraRareHarness = await RealSptRaidEngineHarness.CreateAsync(
                 sptDataPath,
                 presetName: "Casual",
                 configure: cfg =>
@@ -2961,8 +2961,8 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                 },
                 snapshotFactory: MakePlayerSnapshot);
 
-            Assert.True(GetStaticPoolWeight(casualApexHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, redKeycardId) > 0.0);
-            Assert.InRange(GetStaticKeySlotShare(casualApexHarness, "bigmap", BalanceConstants.StandardJacketTemplateId), 0.20, BalanceConstants.MaxContainerPerSlotKeyShare + 1e-6);
+            Assert.True(GetStaticPoolWeight(casualUltraRareHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, redKeycardId) > 0.0);
+            Assert.InRange(GetStaticKeySlotShare(casualUltraRareHarness, "bigmap", BalanceConstants.StandardJacketTemplateId), 0.20, BalanceConstants.MaxContainerPerSlotKeyShare + 1e-6);
 
             int casualNonSafeRedTotal = 0;
             int casualSafeRedTotal = 0;
@@ -2973,7 +2973,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                          ("laboratory", "Labs", 10),
                      })
             {
-                WholeRaidSummaryStats stats = casualApexHarness.SimulateWholeRaids(map, raids, tracked);
+                WholeRaidSummaryStats stats = casualUltraRareHarness.SimulateWholeRaids(map, raids, tracked);
                 Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
                 Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
                 Assert.Equal(0, GetCopies(stats, blueKeycardId));
@@ -2985,7 +2985,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             Assert.True(casualNonSafeRedTotal > 20, $"Expected 1000x Red keycard to spawn heavily in non-Safe Casual containers, got {casualNonSafeRedTotal}.");
             Assert.True(casualSafeRedTotal > 0, $"Expected 1000x Red keycard to spawn in Casual Safes, got {casualSafeRedTotal}.");
             _output.WriteLine($"[Matrix] Casual-1000x Special   | Red Safe={casualSafeRedTotal}, Red NonSafe={casualNonSafeRedTotal}, Blue(excl)=0, Yellow(0.0)=0");
-            AssertZeroGeneratorWarningsOrErrors(casualApexHarness, "Max-1000x-Casual");
+            AssertZeroGeneratorWarningsOrErrors(casualUltraRareHarness, "Max-1000x-Casual");
         }
     }
 
@@ -3029,7 +3029,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
 
         // Bulk-starring all 217 keys tapers container volume to within ~6% of baseline (instead of +120%+ inflation!)
         Assert.InRange(bulkJacket.ExpectedKeysPer100Containers, baseJacket.ExpectedKeysPer100Containers, baseJacket.ExpectedKeysPer100Containers * 1.08);
-        Assert.True(focusedJacket.ExpectedApexPer100 > baseJacket.ExpectedApexPer100 * 1.05);
+        Assert.True(focusedJacket.ExpectedUltraRarePer100 > baseJacket.ExpectedUltraRarePer100 * 1.05);
 
         // Pick a single-key non-guaranteed (< cap) pure loose key on Customs so avgMod == 2.5x exactly on focused vs ~1.06x on 217-key bulk star
         Spawnpoint singlePureSpot = snapshot.CreateFreshEnvironment().LocationTable.Bigmap!.LooseLoot!.Value!.Spawnpoints!

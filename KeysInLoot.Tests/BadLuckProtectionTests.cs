@@ -113,10 +113,10 @@ public sealed class BadLuckProtectionTests
             var bunkhouseId = new MongoId("5938144586f77473c2087145"); // Bad Rep Evidence (FindItem, non-FiR, 1-copy)
             var shturmanId = new MongoId("5d08d21286f774736e7c94c3");  // Woods Keeper (HandoverItem, onlyFoundInRaid: true, 1-copy)
             var labsCardId = new MongoId("5c94bbff86f7747ee735c08f");  // Colleagues - Part 3 (HandoverItem, onlyFoundInRaid: true, value: 10)
-            var chek15Id = new MongoId("63a39fc0af870e651d58e6ae");    // House Arrest - Part 1 (20-use Apex mechanical key -> eligible!)
-            var rustedId = new MongoId("64d4b23dc1b37504b41ac2b6");    // The Door (1-use Apex mechanical -> eligible even with SVM MaxUses=0!)
-            var redCardId = new MongoId("5c1d0efb86f7744baf2e7b7b");   // A Key to Salvation (Apex Keycard -> excluded jackpot by default)
-            var rbbkId = new MongoId("5d80c60f86f77440373c4ece");      // Marked key (The Bunker - Part 2 -> excluded jackpot by default)
+            var chek15Id = new MongoId("63a39fc0af870e651d58e6ae");    // House Arrest - Part 1 (20-use UltraRare mechanical key -> eligible!)
+            var rustedId = new MongoId("64d4b23dc1b37504b41ac2b6");    // The Door (1-use UltraRare mechanical -> eligible even with SVM MaxUses=0!)
+            var redCardId = new MongoId("5c1d0efb86f7744baf2e7b7b");   // A Key to Salvation (UltraRare Keycard -> excluded by default)
+            var rbbkId = new MongoId("5d80c60f86f77440373c4ece");      // Marked key (The Bunker - Part 2 -> excluded by default)
 
             // Simulate SVM / UnbreakableKeys setting MaximumNumberOfUsage = 0 on Rusted bloody key & RB-BK!
             env.TemplateTable.Items[rustedId].Properties!.MaximumNumberOfUsage = 0;
@@ -212,7 +212,7 @@ public sealed class BadLuckProtectionTests
                 Preset = "Balanced",
                 EnableBadLuckProtection = true,
                 BadLuckIncludeScavRaids = true,
-                BadLuckIncludeJackpotKeys = false
+                BadLuckIncludeMarkedAndKeycards = false
             }), AppContext.BaseDirectory);
             var store = new BadLuckStateStore(tempDir, TestLoggerProxy.Create<BadLuckStateStore>());
             var tracker = new SessionRouteTracker(
@@ -244,7 +244,7 @@ public sealed class BadLuckProtectionTests
             """;
             await tracker.HandleStaticAsync("/client/match/local/end", soloSurvivedJson, soloId, "{}", CancellationToken.None);
 
-            // Eligible quest keys increment to 1 (including Chek 15 & Rusted bloody even with MaxUses=0!); Jackpots (Red Card & RB-BK) stay 0!
+            // Eligible quest keys increment to 1 (including Chek 15 & Rusted bloody even with MaxUses=0!); Marked/Keycards (Red Card & RB-BK) stay 0!
             Assert.Equal(1, store.GetDryRaids(soloId, bunkhouseId));
             Assert.Equal(1, store.GetDryRaids(soloId, shturmanId));
             Assert.Equal(1, store.GetDryRaids(soloId, labsCardId));
@@ -450,8 +450,8 @@ public sealed class BadLuckProtectionTests
             var dorm303Id = new MongoId("593aa4be86f77457f56379f8");    // Trust Regain (non-FiR)
             var shturmanId = new MongoId("5d08d21286f774736e7c94c3");   // Woods Keeper (onlyFoundInRaid: true, 1-copy)
             var labsCardId = new MongoId("5c94bbff86f7747ee735c08f");   // Colleagues - Part 3 (onlyFoundInRaid: true, 10-copy)
-            var chek15Id = new MongoId("63a39fc0af870e651d58e6ae");     // House Arrest - Part 1 (20-use Apex mechanical)
-            var redCardId = new MongoId("5c1d0efb86f7744baf2e7b7b");    // Apex Keycard
+            var chek15Id = new MongoId("63a39fc0af870e651d58e6ae");     // House Arrest - Part 1 (20-use UltraRare mechanical)
+            var redCardId = new MongoId("5c1d0efb86f7744baf2e7b7b");    // UltraRare Keycard
             var dorm314Id = new MongoId("5780cf7f2459777de4559322");    // Marked key
 
             var trustRegainId = new MongoId("59c9392986f7742f6923add2");
@@ -482,18 +482,18 @@ public sealed class BadLuckProtectionTests
                 BadLuckGraceRaids = 3,
                 BadLuckStepPerRaid = 0.5,
                 BadLuckMaxMultiplier = 5.0,
-                BadLuckIncludeJackpotKeys = false
+                BadLuckIncludeMarkedAndKeycards = false
             });
             var cfgBlpOff = ConfigLoader.Resolve(new KeysInLootConfig
             {
                 Preset = "Casual",
                 EnableBadLuckProtection = false
             });
-            var cfgJackpotsOn = ConfigLoader.Resolve(new KeysInLootConfig
+            var cfgMarkedAndCardsOn = ConfigLoader.Resolve(new KeysInLootConfig
             {
                 Preset = "Balanced",
                 EnableBadLuckProtection = true,
-                BadLuckIncludeJackpotKeys = true
+                BadLuckIncludeMarkedAndKeycards = true
             });
 
             var cfgProvider = new ConfigProvider(cfgBlpOn, AppContext.BaseDirectory);
@@ -511,12 +511,12 @@ public sealed class BadLuckProtectionTests
             Assert.Equal(5.0, QuestBadLuckFeature.ComputeMultiplier(11, cfgBlpOn), precision: 6);
             Assert.Equal(5.0, QuestBadLuckFeature.ComputeMultiplier(20, cfgBlpOn), precision: 6);
 
-            // 2. Structural jackpot filter: 7 Marked keys + 7 Apex Keycards blocked when includeJackpotKeys=false; Chek 15 included!
+            // 2. Structural Marked/Keycard filter: 7 Marked keys + 7 UltraRare Keycards blocked when includeMarkedAndKeycards=false; Chek 15 included!
             Assert.Equal(7, BalanceConstants.MarkedKeyIds.Count);
-            Assert.True(QuestBadLuckFeature.IsExcludedJackpotKey(keyCatalog.ById[redCardId], includeJackpotKeys: false));
-            Assert.True(QuestBadLuckFeature.IsExcludedJackpotKey(keyCatalog.ById[dorm314Id], includeJackpotKeys: false));
-            Assert.False(QuestBadLuckFeature.IsExcludedJackpotKey(keyCatalog.ById[chek15Id], includeJackpotKeys: false));
-            Assert.False(QuestBadLuckFeature.IsExcludedJackpotKey(keyCatalog.ById[redCardId], includeJackpotKeys: true));
+            Assert.True(QuestBadLuckFeature.IsExcludedMarkedOrKeycard(keyCatalog.ById[redCardId], includeMarkedAndKeycards: false));
+            Assert.True(QuestBadLuckFeature.IsExcludedMarkedOrKeycard(keyCatalog.ById[dorm314Id], includeMarkedAndKeycards: false));
+            Assert.False(QuestBadLuckFeature.IsExcludedMarkedOrKeycard(keyCatalog.ById[chek15Id], includeMarkedAndKeycards: false));
+            Assert.False(QuestBadLuckFeature.IsExcludedMarkedOrKeycard(keyCatalog.ById[redCardId], includeMarkedAndKeycards: true));
 
             // 3. WeightPipeline ceiling headroom:
             //    Casual Level 34 (1.35x) * ActiveQuest (4.0x) * BLP (5.0x at 11 dry) = 27.0x -> unclipped under 30.0x BLP headroom!
@@ -609,7 +609,7 @@ public sealed class BadLuckProtectionTests
             Assert.Equal(1.0, blpFeature.Evaluate(keyCatalog.ById[dorm303Id], jacketTarget, fikaSnap, cfgBlpOn));
             // Shturman (onlyFoundInRaid: true): P1 still needs FiR even though P2 owns it -> NOT paused (dry=7 -> 3.0x)!
             Assert.Equal(3.0, blpFeature.Evaluate(keyCatalog.ById[shturmanId], jacketTarget, fikaSnap, cfgBlpOn), precision: 6);
-            // Red Card: blocked when includeJackpotKeys=false, allowed when true
+            // Red Card: blocked when includeMarkedAndKeycards=false, allowed when true
             var redSnap = new RaidSnapshot(
                 "laboratory",
                 22,
@@ -626,7 +626,7 @@ public sealed class BadLuckProtectionTests
                         BadLuckDryRaidsByKey: new Dictionary<MongoId, int> { [redCardId] = 7 }.ToFrozenDictionary())
                 ]);
             Assert.Equal(1.0, blpFeature.Evaluate(keyCatalog.ById[redCardId], jacketTarget, redSnap, cfgBlpOn));
-            Assert.Equal(3.0, blpFeature.Evaluate(keyCatalog.ById[redCardId], jacketTarget, redSnap, cfgJackpotsOn), precision: 6);
+            Assert.Equal(3.0, blpFeature.Evaluate(keyCatalog.ById[redCardId], jacketTarget, redSnap, cfgMarkedAndCardsOn), precision: 6);
 
             // 5. Pre-raid reconciliation in RaidSnapshotProvider:
             //    - Player has streaks: Dorm 303 (handed over -> reset!), Shturman (owns non-FiR Flea copy for FiR quest -> KEEP!),
@@ -713,7 +713,7 @@ public sealed class BadLuckProtectionTests
         Assert.Equal(0.5, defaults.BadLuckStepPerRaid, precision: 6);
         Assert.Equal(5.0, defaults.BadLuckMaxMultiplier, precision: 6);
         Assert.True(defaults.BadLuckIncludeScavRaids);
-        Assert.False(defaults.BadLuckIncludeJackpotKeys);
+        Assert.False(defaults.BadLuckIncludeMarkedAndKeycards);
 
         var (cfgLogger, cfgRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
         ResolvedSettings clamped = ConfigLoader.Resolve(
@@ -816,7 +816,7 @@ public sealed class BadLuckProtectionTests
     }
 
     [SptDataFact]
-    public async Task LiveSptBadLuckCatalogAndHarness_ShouldDiscoverRealQuests_Cover67NonJackpotKeys_AndLiftDryStreakOdds()
+    public async Task LiveSptBadLuckCatalogAndHarness_ShouldDiscoverRealQuests_Cover67StandardQuestKeys_AndLiftDryStreakOdds()
     {
         RaidLootReceiptFeature.ResetGlobalPatchForTest();
         try
@@ -876,7 +876,7 @@ public sealed class BadLuckProtectionTests
 
             int totalQuestKeys = baseHarness.KeyCatalog.Keys.Count(static k => k.QuestIds.Count > 0);
             int defaultBlpQuestKeys = baseHarness.KeyCatalog.Keys.Count(static k =>
-                k.QuestIds.Count > 0 && !QuestBadLuckFeature.IsExcludedJackpotKey(k, includeJackpotKeys: false));
+                k.QuestIds.Count > 0 && !QuestBadLuckFeature.IsExcludedMarkedOrKeycard(k, includeMarkedAndKeycards: false));
             Assert.Equal(76, totalQuestKeys);
             Assert.Equal(67, defaultBlpQuestKeys);
 

@@ -887,7 +887,7 @@ public sealed class SessionRouteTracker : StaticRouter
                 {
                     if (key.QuestIds.Count == 0
                         || settings.IsKeyExcluded(key.Id)
-                        || QuestBadLuckFeature.IsExcludedJackpotKey(key, settings.BadLuckIncludeJackpotKeys))
+                        || QuestBadLuckFeature.IsExcludedMarkedOrKeycard(key, settings.BadLuckIncludeMarkedAndKeycards))
                     {
                         continue;
                     }
@@ -2189,7 +2189,7 @@ public sealed class RaidSnapshotProvider : IRaidSnapshotProvider
         if (!catalogById.TryGetValue(keyId, out KeyDescriptor? key)
             || key.QuestIds.Count == 0
             || settings.IsKeyExcluded(keyId)
-            || QuestBadLuckFeature.IsExcludedJackpotKey(key, settings.BadLuckIncludeJackpotKeys))
+            || QuestBadLuckFeature.IsExcludedMarkedOrKeycard(key, settings.BadLuckIncludeMarkedAndKeycards))
         {
             return false;
         }

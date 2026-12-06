@@ -30,7 +30,7 @@ public sealed record AnalyticalContainerMetrics(
     double ExpectedCommonPer100,
     double ExpectedRarePer100,
     double ExpectedSuperRarePer100,
-    double ExpectedApexPer100,
+    double ExpectedUltraRarePer100,
     double ExpectedNotExistPer100);
 
 public sealed record MonteCarloContainerMetrics(
@@ -234,7 +234,7 @@ public static class ContainerLootSimulator
         double commonW = 0.0;
         double rareW = 0.0;
         double superRareW = 0.0;
-        double apexW = 0.0;
+        double ultraRareW = 0.0;
         double notExistW = 0.0;
         int uniqueActive = 0;
 
@@ -263,8 +263,8 @@ public static class ContainerLootSimulator
                     case KeyRarity.SuperRare:
                         superRareW += w;
                         break;
-                    case KeyRarity.Apex:
-                        apexW += w;
+                    case KeyRarity.UltraRare:
+                        ultraRareW += w;
                         break;
                     default:
                         notExistW += w;
@@ -290,7 +290,7 @@ public static class ContainerLootSimulator
             ExpectedCommonPer100: commonW * factor,
             ExpectedRarePer100: rareW * factor,
             ExpectedSuperRarePer100: superRareW * factor,
-            ExpectedApexPer100: apexW * factor,
+            ExpectedUltraRarePer100: ultraRareW * factor,
             ExpectedNotExistPer100: notExistW * factor);
     }
 

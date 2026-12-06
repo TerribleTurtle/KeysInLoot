@@ -8,7 +8,7 @@
 //   - rare      (85): Mid-tier loot rooms and standard progression quest keys.
 //   - superRare (59): High-value loot rooms, 6 entry/utility keycards, and
 //                     limited-use boss/Labyrinth keys.
-//   - apex      (22): Chase trophies — 7 Colored/Storage Keycards, 7 Marked
+//   - ultraRare (22): Top-tier chase keys — 7 Colored/Storage Keycards, 7 Marked
 //                     Room keys, 4 Arena Ref Hideout keys, Chekannaya 15,
 //                     Old house room, Car dealership closed section, and the
 //                     Rusted bloody key.
@@ -19,10 +19,10 @@
 //      so early and late durability mods (SVM, Configurable Keys) are respected automatically.
 //   2. Any uncurated key added by a third-party map or content mod is still
 //      discovered automatically from TemplateTable (inheriting RarityPvE, or
-//      'apex' when Handbook base price >= 600,000 RUB).
+//      'ultraRare' when Handbook base price >= 600,000 RUB).
 //   3. 'exemptFromDampening' (43 items) marks consumable 1..10-use keys,
 //      Keycards, and Chekannaya 15 so anti-duplicate dampening leaves them at
-//      full weight when 'exemptJackpotKeysFromDampening' is true.
+//      full weight when 'exemptKeycardsAndLimitedKeys' is true.
 // ============================================================================
 {
   "$schema": "../schemas/key_catalog.schema.json",
@@ -46,7 +46,7 @@
       "id": "63a3a93f8a56922e82001f5d",
       "name": "Abandoned factory marked key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -108,7 +108,7 @@
       "id": "63a397d3af870e651d58e65b",
       "name": "Car dealership closed section key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -148,7 +148,7 @@
       "id": "63a39fc0af870e651d58e6ae",
       "name": "Chekannaya 15 apartment key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -581,7 +581,7 @@
       "id": "5780cf7f2459777de4559322",
       "name": "Dorm room 314 marked key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -719,7 +719,7 @@
       "id": "664d3dd590294949fe2d81b7",
       "name": "Grumpy's hideout key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -1371,7 +1371,7 @@
       "id": "664d3de85f2355673b09aed5",
       "name": "Leon's hideout key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -1449,7 +1449,7 @@
       "id": "64ccc25f95763a1ae376e447",
       "name": "Mysterious room marked key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -1559,7 +1559,7 @@
       "id": "6761a6ccd9bbb27ad703c48a",
       "name": "Old house room key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -1759,7 +1759,7 @@
       "id": "5d80c60f86f77440373c4ece",
       "name": "RB-BK marked key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -1951,7 +1951,7 @@
       "id": "5ede7a8229445733cb4c18e2",
       "name": "RB-PKPM marked key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2101,7 +2101,7 @@
       "id": "5d80c62a86f7744036212b3f",
       "name": "RB-VO marked key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2196,7 +2196,7 @@
       "id": "64d4b23dc1b37504b41ac2b6",
       "name": "Rusted bloody key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2222,7 +2222,7 @@
       "id": "62987dfc402c7f69bf010923",
       "name": "Shared bedroom marked key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2234,7 +2234,7 @@
       "id": "664d3db6db5dea2bad286955",
       "name": "Shatun's hideout key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2360,7 +2360,7 @@
       "id": "5c1d0f4986f7744bb01837fa",
       "name": "TerraGroup Labs keycard (Black)",
       "kind": "keycard",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2374,7 +2374,7 @@
       "id": "5c1d0c5f86f7744bb2683cf0",
       "name": "TerraGroup Labs keycard (Blue)",
       "kind": "keycard",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2388,7 +2388,7 @@
       "id": "5c1d0dc586f7744baf2e7b79",
       "name": "TerraGroup Labs keycard (Green)",
       "kind": "keycard",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2402,7 +2402,7 @@
       "id": "5c1d0efb86f7744baf2e7b7b",
       "name": "TerraGroup Labs keycard (Red)",
       "kind": "keycard",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2416,7 +2416,7 @@
       "id": "5c1e495a86f7743109743dfb",
       "name": "TerraGroup Labs keycard (Violet)",
       "kind": "keycard",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2430,7 +2430,7 @@
       "id": "5c1d0d6d86f7744bb2683e1f",
       "name": "TerraGroup Labs keycard (Yellow)",
       "kind": "keycard",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2523,7 +2523,7 @@
       "id": "66acd6702b17692df20144c0",
       "name": "TerraGroup storage room keycard",
       "kind": "keycard",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -2686,7 +2686,7 @@
       "id": "664d3ddfdda2e85aca370d75",
       "name": "Voron's hideout key",
       "kind": "key",
-      "rarity": "apex",
+      "rarity": "ultraRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [

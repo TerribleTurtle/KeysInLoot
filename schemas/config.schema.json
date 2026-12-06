@@ -63,7 +63,7 @@
         "null"
       ],
       "default": null,
-      "description": "Shifts Rare, SuperRare, Apex, and Keycard quality upward as your PMC or party levels up while keeping total keys per 100 containers steady (null = preset: true Hardcore/Balanced/Casual, false Maniac)."
+      "description": "Shifts Rare, SuperRare, UltraRare, and Keycard quality upward as your PMC or party levels up while keeping total keys per 100 containers steady (null = preset: true Hardcore/Balanced/Casual, false Maniac)."
     },
     "enableHomeMapBoost": {
       "type": [
@@ -100,13 +100,21 @@
       "default": null,
       "description": "Decimal multiplier (0.0-1.0, not a percentage) applied to already-owned non-exempt standard keys: 0.65 = 35% fewer (Balanced), 0.45 = 55% fewer (Casual), 1.0 = off (Hardcore/Maniac), 0.0 = remove owned standard keys."
     },
-    "exemptJackpotKeysFromDampening": {
+    "exemptKeycardsAndLimitedKeys": {
       "type": [
         "boolean",
         "null"
       ],
       "default": null,
-      "description": "1-use keys are always spared from anti-duplicate reduction. When true, also spares all 43 curated jackpot/consumable items (all 13 Keycards, 29 1..10-use keys, and Chekannaya 15), uncurated Keycards, and <=10-use modded keys."
+      "description": "1-use keys are always spared from anti-duplicate reduction. When true, also spares all 43 curated keycards and limited-use/top-tier keys (all 13 Keycards, 29 1..10-use keys, and Chekannaya 15), uncurated Keycards, and <=10-use modded keys."
+    },
+    "exemptJackpotKeysFromDampening": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "deprecated": true,
+      "description": "Deprecated alias for exemptKeycardsAndLimitedKeys (kept for backward compatibility with existing config.user.jsonc files)."
     },
     "enableQuestKeyBoost": {
       "type": [
@@ -201,10 +209,15 @@
       "default": true,
       "description": "When true, eligible Player Scav raids also advance or reset your PMC's Bad-Luck Protection dry streaks for active PMC quests."
     },
-    "badLuckIncludeJackpotKeys": {
+    "badLuckIncludeMarkedAndKeycards": {
       "type": "boolean",
       "default": false,
-      "description": "When false (default), Colored/Storage Apex Keycards and all 7 Marked keys are excluded from Bad-Luck Protection (Chekannaya 15 and 1-use quest progression keys remain covered). Set true to include jackpot keys."
+      "description": "When false (default), Colored/Storage UltraRare Keycards and all 7 Marked keys are excluded from Bad-Luck Protection (Chekannaya 15 and 1-use quest progression keys remain covered). Set true to include Marked keys and Colored/Storage Keycards."
+    },
+    "badLuckIncludeJackpotKeys": {
+      "type": "boolean",
+      "deprecated": true,
+      "description": "Deprecated alias for badLuckIncludeMarkedAndKeycards (kept for backward compatibility with existing config.user.jsonc files)."
     },
     "mapMultipliers": {
       "type": [
@@ -305,12 +318,21 @@
           ],
           "minimum": 0.0
         },
-        "apex": {
+        "ultraRare": {
           "type": [
             "number",
             "null"
           ],
           "minimum": 0.0
+        },
+        "apex": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0.0,
+          "deprecated": true,
+          "description": "Deprecated alias for ultraRare (kept for backward compatibility with existing config.user.jsonc files)."
         }
       }
     },
@@ -421,12 +443,21 @@
           ],
           "minimum": 0.0
         },
-        "apexAtMin": {
+        "ultraRareAtMin": {
           "type": [
             "number",
             "null"
           ],
           "minimum": 0.0
+        },
+        "apexAtMin": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0.0,
+          "deprecated": true,
+          "description": "Deprecated alias for ultraRareAtMin (kept for backward compatibility with existing config.user.jsonc files)."
         },
         "keycardAtMin": {
           "type": [
@@ -506,12 +537,20 @@
           "maximum": 1.0,
           "description": "Decimal multiplier (0.0-1.0, not a percentage): 0.65 = 35% fewer owned duplicates, 0.45 = 55% fewer, 1.0 = off, 0.0 = remove."
         },
-        "exemptJackpotKeysFromDampening": {
+        "exemptKeycardsAndLimitedKeys": {
           "type": [
             "boolean",
             "null"
           ],
           "description": "1-use keys are always spared. When true, also spares Keycards, 1..10-use keys, Chekannaya 15, and <=10-use modded keys."
+        },
+        "exemptJackpotKeysFromDampening": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "deprecated": true,
+          "description": "Deprecated alias for exemptKeycardsAndLimitedKeys (kept for backward compatibility with existing config.user.jsonc files)."
         },
         "enableQuestKeyBoost": {
           "type": [

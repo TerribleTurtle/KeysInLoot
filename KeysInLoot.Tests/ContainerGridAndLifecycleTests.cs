@@ -546,7 +546,7 @@ public sealed class ContainerGridAndLifecycleTests
 
         var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
 
-        // 1. Clean configuration with Rare/Apex mechanical boosts (including explicit 1.0x) and non-quest exclusion:
+        // 1. Clean configuration with Rare/UltraRare mechanical boosts (including explicit 1.0x) and non-quest exclusion:
         //    logs resolved <Name> (<Id>) summary lines and emits ZERO warnings.
         var cleanEnv = snapshot.CreateFreshEnvironment();
         var probeCatalog = new KeyCatalog(
@@ -599,7 +599,7 @@ public sealed class ContainerGridAndLifecycleTests
 
         // 2. Footgun warnings on Balanced (protectCappedWorldKeySpawns: true, enableLooseKeyBoost: false):
         //    (a) copied questId + unloaded/1-RUB ID absent from KeyCatalog
-        //    (b) Apex Keycard (0.0 outside Safes on Balanced) + Common key (0.0 in Safes)
+        //    (b) UltraRare Keycard (0.0 outside Safes on Balanced) + Common key (0.0 in Safes)
         //    (c) boosted cap=1 world key (Relaxation / LootMaxSpawnLimits == 1)
         //    (d) excluded quest key (Unknown key) + enableLooseKeyBoost: false
         var warnEnv = snapshot.CreateFreshEnvironment();
@@ -607,7 +607,7 @@ public sealed class ContainerGridAndLifecycleTests
         var unknownKeyId = new MongoId("593962ca86f774068014d9af");
         MongoId copiedQuestId = probeCatalog.ById[dorm206Id].QuestIds.First();
         var unloadedModKeyId = new MongoId("f99999999999999999999999");
-        KeyDescriptor apexCard = probeCatalog.Keys.First(static k => k.Kind == KeyKind.Keycard && k.Rarity == KeyRarity.Apex);
+        KeyDescriptor ultraRareCard = probeCatalog.Keys.First(static k => k.Kind == KeyKind.Keycard && k.Rarity == KeyRarity.UltraRare);
         KeyDescriptor commonKey = probeCatalog.Keys.First(k => k.Kind == KeyKind.Key && k.Rarity == KeyRarity.Common && k.Id != unknownKeyId);
         MongoId capOneWorldKeyId = warnEnv.LocationConfig.LootMaxSpawnLimits.Values
             .SelectMany(static m => m)
@@ -629,7 +629,7 @@ public sealed class ContainerGridAndLifecycleTests
                 KeyMultipliers = new Dictionary<string, double?>
                 {
                     [unloadedModKeyId.ToString()] = 3.0,
-                    [apexCard.Id.ToString()] = 8.0,
+                    [ultraRareCard.Id.ToString()] = 8.0,
                     [commonKey.Id.ToString()] = 4.0,
                     [capOneDesc.Id.ToString()] = 6.0
                 }
@@ -657,11 +657,11 @@ public sealed class ContainerGridAndLifecycleTests
                  && e.Message.Contains("questIds", StringComparison.Ordinal)
                  && e.Message.Contains("1 RUB", StringComparison.Ordinal));
 
-        // (b) Zero-tier warnings: Apex Keycard outside Safes + Common key in Safes
+        // (b) Zero-tier warnings: UltraRare Keycard outside Safes + Common key in Safes
         Assert.Contains(
             warnRecorder.Entries,
             e => e.Level == "Warning"
-                 && e.Message.Contains(apexCard.Name, StringComparison.Ordinal)
+                 && e.Message.Contains(ultraRareCard.Name, StringComparison.Ordinal)
                  && e.Message.Contains("Safe", StringComparison.Ordinal));
         Assert.Contains(
             warnRecorder.Entries,
@@ -697,8 +697,8 @@ public sealed class ContainerGridAndLifecycleTests
                 {
                     TierRatios = new TierRatiosDto
                     {
-                        Key = new RarityWeightsDto { Apex = 0.0 },
-                        SafeKey = new RarityWeightsDto { Apex = 0.0 }
+                        Key = new RarityWeightsDto { UltraRare = 0.0 },
+                        SafeKey = new RarityWeightsDto { UltraRare = 0.0 }
                     }
                 },
                 KeyMultipliers = new Dictionary<string, double?> { [dorm314.Id.ToString()] = 10.0 }

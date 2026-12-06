@@ -189,7 +189,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             // Set up quests in TemplateTable for readable active quest names using Dorm 206's actual cataloged quest ID
             var unknownKeyId = new MongoId("593962ca86f774068014d9af"); // Unknown key (Customs Dead Scav native floor)
             var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1"); // Dorm room 206 key
-            var dorm314KeyId = new MongoId("5780cf7f2459777de4559322"); // Dorm room 314 marked key (Apex, 10 uses)
+            var dorm314KeyId = new MongoId("5780cf7f2459777de4559322"); // Dorm room 314 marked key (UltraRare, 10 uses)
 
             // Configure custom SPT LocationConfig multipliers on bigmap to verify receipt reports them
             env.LocationConfig.StaticLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
@@ -250,7 +250,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                     items:
                     [
                         CreateKeyItem(sharedStdKey.Id, used: 0),
-                        CreateKeyItem(dorm314KeyId, used: 0), // jackpot exempt
+                        CreateKeyItem(dorm314KeyId, used: 0), // exempt keycard/limited key
                         CreateKeyItem(wornKey.Id, used: 39)   // 1/40 remaining -> worn/spared!
                     ],
                     quests: [new QuestStatus { QId = aquariusQuestId, StartTime = 0, Status = QuestStatusEnum.Started, StatusTimers = [] }]),
@@ -1197,7 +1197,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                 @"^\s*Loose\s*:\s*(?<pts>\d+)\s+pts\s*\|.*\|\s*(?<tot>\d+)\s+keys\s*\((?<guar>\d+)\s+guar/frc,\s*(?<rolled>\d+)\s+rolled\)\s*\|\s*(?<caps>\d+)\s+cap\s+hits",
                 RegexOptions.Multiline | RegexOptions.CultureInvariant);
             var spawnedRegex = new Regex(
-                @"^\s*Spawned\s+Keys\s*\((?<tot>\d+)\s+total:\s+(?<ctr>\d+)\s+container,\s+(?<loose>\d+)\s+loose\s*\|\s*Common:(?<c>\d+),\s*Rare:(?<r>\d+),\s*SuperRare:(?<sr>\d+),\s*Apex:(?<a>\d+),\s*Card:(?<card>\d+)",
+                @"^\s*Spawned\s+Keys\s*\((?<tot>\d+)\s+total:\s+(?<ctr>\d+)\s+container,\s+(?<loose>\d+)\s+loose\s*\|\s*Common:(?<c>\d+),\s*Rare:(?<r>\d+),\s*SuperRare:(?<sr>\d+),\s*UltraRare:(?<a>\d+),\s*Card:(?<card>\d+)",
                 RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
             static int ParseInt(Match m, string group) =>
@@ -1453,7 +1453,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
             var unknownKeyId = new MongoId("593962ca86f774068014d9af"); // Unknown key (Customs Dead Scav native floor)
             var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1"); // Dorm room 206 key (Operation Aquarius - Part 1)
-            var dorm314KeyId = new MongoId("5780cf7f2459777de4559322"); // Dorm room 314 marked key (Apex)
+            var dorm314KeyId = new MongoId("5780cf7f2459777de4559322"); // Dorm room 314 marked key (UltraRare)
 
             var probeCat = new KeyCatalog(
                 new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig()), AppContext.BaseDirectory),
@@ -1475,7 +1475,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             KeyDescriptor dampenedSubOneKey = probeCat.Keys.First(k =>
                 k.Rarity == KeyRarity.SuperRare && k.Kind == KeyKind.Key && k.Id != dorm314KeyId);
             KeyDescriptor explicitNeutralKey = probeCat.Keys.First(k =>
-                k.Rarity == KeyRarity.Apex && k.Kind == KeyKind.Key && k.Id != dorm314KeyId);
+                k.Rarity == KeyRarity.UltraRare && k.Kind == KeyKind.Key && k.Id != dorm314KeyId);
 
             var cfgProvider = new ConfigProvider(
                 ConfigLoader.Resolve(new KeysInLootConfig
@@ -1691,7 +1691,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             // 5. Exact 12-bullet + header-overflow copy accounting parity
             var headerMatch = Regex.Match(
                 receipt,
-                @"^\s*Spawned Keys \((?<tot>\d+) total: (?<ctr>\d+) container, (?<loose>\d+) loose \| Common:(?<c>\d+), Rare:(?<r>\d+), SuperRare:(?<sr>\d+), Apex:(?<a>\d+), Card:(?<card>\d+) \| \+(?<remCopies>\d+) other keys across (?<remTpls>\d+) templates\):",
+                @"^\s*Spawned Keys \((?<tot>\d+) total: (?<ctr>\d+) container, (?<loose>\d+) loose \| Common:(?<c>\d+), Rare:(?<r>\d+), SuperRare:(?<sr>\d+), UltraRare:(?<a>\d+), Card:(?<card>\d+) \| \+(?<remCopies>\d+) other keys across (?<remTpls>\d+) templates\):",
                 RegexOptions.Multiline | RegexOptions.CultureInvariant);
             Assert.True(headerMatch.Success, $"Expected header-folded overflow on 25-line FIKA receipt:\n{receipt}");
 
@@ -1842,7 +1842,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
             // 2. Receipt purity audit (0 RandomUtil calls & 0 loot mutations) + live SimulateWholeRaids 1:1 accounting parity
             var headerRegex = new Regex(
-                @"^\s*Spawned Keys \((?<tot>\d+) total: (?<ctr>\d+) container, (?<loose>\d+) loose \| Common:(?<c>\d+), Rare:(?<r>\d+), SuperRare:(?<sr>\d+), Apex:(?<a>\d+), Card:(?<card>\d+)(?: \| \+(?<hdrRem>\d+) other keys across (?<hdrTpls>\d+) templates)?\):",
+                @"^\s*Spawned Keys \((?<tot>\d+) total: (?<ctr>\d+) container, (?<loose>\d+) loose \| Common:(?<c>\d+), Rare:(?<r>\d+), SuperRare:(?<sr>\d+), UltraRare:(?<a>\d+), Card:(?<card>\d+)(?: \| \+(?<hdrRem>\d+) other keys across (?<hdrTpls>\d+) templates)?\):",
                 RegexOptions.Multiline | RegexOptions.CultureInvariant);
             var bulletRegex = new Regex(
                 @"^\s*\*\s+(?!\(\+)(?<name>.+?)\s+x(?<copies>\d+)\s+\[",
@@ -1978,7 +1978,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
                 _output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"[ReceiptParity] {map,-13} ({raidCount}r) | exact 1:1 tot={sumTot} (ctr={sumCtr}, loose={sumLoose}) | C={sumC} R={sumR} SR={sumSr} A={sumA} Card={sumCard}"));
+                    $"[ReceiptParity] {map,-13} ({raidCount}r) | exact 1:1 tot={sumTot} (ctr={sumCtr}, loose={sumLoose}) | C={sumC} R={sumR} SR={sumSr} UR={sumA} Card={sumCard}"));
             }
 
             Assert.True(sawUser1000Tag, "Expected at least one spawned key tagged with User-1000.00x across the 5 maps.");

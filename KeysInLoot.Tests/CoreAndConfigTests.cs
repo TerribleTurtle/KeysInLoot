@@ -729,12 +729,12 @@ public sealed class CoreAndConfigTests
         [
             (
                 "PartialCustom",
-                """{"configVersion":4,"enabled":true,"preset":"Custom","banKeysFromFlea":true,"banKeysFromFence":false,"custom":{"targetKeysPer100Containers":{"jacket":20.0},"levelCurve":{"fullLevel":18},"tierRatios":{"key":{"apex":0.1}}}}""",
+                """{"configVersion":4,"enabled":true,"preset":"Custom","banKeysFromFlea":true,"banKeysFromFence":false,"custom":{"targetKeysPer100Containers":{"jacket":20.0},"levelCurve":{"fullLevel":18},"tierRatios":{"key":{"ultraRare":0.1}}}}""",
                 true
             ),
             (
                 "NullablesAndNestedNulls",
-                """{"configVersion":4,"enabled":true,"preset":"Custom","mapMultipliers":null,"containerMultipliers":null,"custom":{"levelCurve":null,"targetKeysPer100Containers":{"jacket":null},"tierRatios":{"key":null,"safeKey":{"apex":null}},"customContainerTargets":null}}""",
+                """{"configVersion":4,"enabled":true,"preset":"Custom","mapMultipliers":null,"containerMultipliers":null,"custom":{"levelCurve":null,"targetKeysPer100Containers":{"jacket":null},"tierRatios":{"key":null,"safeKey":{"ultraRare":null}},"customContainerTargets":null}}""",
                 true
             ),
             (
@@ -842,7 +842,7 @@ public sealed class CoreAndConfigTests
         [
             (
                 "ValidEntry",
-                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"Dorm room 314 marked key","kind":"key","rarity":"apex","isMapEntryKey":false,"exemptFromDampening":true,"homeMaps":["bigmap"],"questIds":["59674cd986f7744ab26e32f2"]}]}""",
+                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"Dorm room 314 marked key","kind":"key","rarity":"ultraRare","isMapEntryKey":false,"exemptFromDampening":true,"homeMaps":["bigmap"],"questIds":["59674cd986f7744ab26e32f2"]}]}""",
                 true
             ),
             (
@@ -1141,7 +1141,7 @@ public sealed class CoreAndConfigTests
             var catCorrupt = new KeyCatalog(emptyDirConfig, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), loggerCorrupt);
             catCorrupt.Hydrate();
             Assert.Equal(217, catCorrupt.Keys.Count);
-            Assert.Equal(22, catCorrupt.Keys.Count(k => k.Rarity == KeyRarity.Apex));
+            Assert.Equal(22, catCorrupt.Keys.Count(k => k.Rarity == KeyRarity.UltraRare));
             Assert.Contains(recorderCorrupt.Entries, e => e.Level == "Warning" && e.Message.Contains("Malformed", StringComparison.Ordinal));
 
             File.WriteAllText(diskCatalogPath, """{ "schemaVersion": 99, "keys": [] }""", Encoding.UTF8);
@@ -1194,7 +1194,7 @@ public sealed class CoreAndConfigTests
         Assert.Equal(51, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.Common));
         Assert.Equal(85, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.Rare));
         Assert.Equal(59, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.SuperRare));
-        Assert.Equal(22, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.Apex));
+        Assert.Equal(22, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.UltraRare));
         Assert.Equal(43, ctx.KeyCatalog.Keys.Count(k => k.ExemptFromDampening));
 
         // Saving the Mole (TerraGroup science office key) -> Common + Sandbox / Sandbox_high
@@ -1215,15 +1215,15 @@ public sealed class CoreAndConfigTests
             Assert.False(itemFilter.IsLootableItemBlacklisted(kd.Id));
         }
 
-        // Verify live SVM MaximumNumberOfUsage inheritance + uncurated modded key fallback (<600k vs >=600k Apex)
+        // Verify live SVM MaximumNumberOfUsage inheritance + uncurated modded key fallback (<600k vs >=600k UltraRare)
         var env2 = snapshot.CreateFreshEnvironment();
         var dorm314 = new MongoId("5780cf7f2459777de4559322");
         env2.TemplateTable.Items[dorm314].Properties!.MaximumNumberOfUsage = 120;
 
         var moddedRareId = new MongoId("aaaaaaaaaaaaaaaaaaaaaaaa");
-        var moddedApexId = new MongoId("bbbbbbbbbbbbbbbbbbbbbbbb");
+        var moddedUltraRareId = new MongoId("bbbbbbbbbbbbbbbbbbbbbbbb");
         AddModdedKeyTemplate(env2.TemplateTable, moddedRareId, BalanceConstants.KeyMechanicalBaseclassId, "Rare", hbPrice: 120_000, maxUses: 25);
-        AddModdedKeyTemplate(env2.TemplateTable, moddedApexId, BalanceConstants.KeycardBaseclassId, "Superrare", hbPrice: 750_000, maxUses: 8);
+        AddModdedKeyTemplate(env2.TemplateTable, moddedUltraRareId, BalanceConstants.KeycardBaseclassId, "Superrare", hbPrice: 750_000, maxUses: 8);
 
         var cfg = new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig()), AppContext.BaseDirectory);
         var cat2 = new KeyCatalog(cfg, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
@@ -1236,10 +1236,10 @@ public sealed class CoreAndConfigTests
         Assert.Equal(KeyKind.Key, cat2.ById[moddedRareId].Kind);
         Assert.Equal(KeyRarity.Rare, cat2.ById[moddedRareId].Rarity);
 
-        Assert.False(cat2.ById[moddedApexId].IsCurated);
-        Assert.Equal(KeyKind.Keycard, cat2.ById[moddedApexId].Kind);
-        Assert.Equal(KeyRarity.Apex, cat2.ById[moddedApexId].Rarity);
-        Assert.Equal(8, cat2.ById[moddedApexId].MaxUses);
+        Assert.False(cat2.ById[moddedUltraRareId].IsCurated);
+        Assert.Equal(KeyKind.Keycard, cat2.ById[moddedUltraRareId].Kind);
+        Assert.Equal(KeyRarity.UltraRare, cat2.ById[moddedUltraRareId].Rarity);
+        Assert.Equal(8, cat2.ById[moddedUltraRareId].MaxUses);
     }
 
     [Fact]
@@ -1547,7 +1547,7 @@ public sealed class CoreAndConfigTests
         Assert.Equal(1.6, maniac.SmartRules.HomeMapBoostMultiplier);
         Assert.False(maniac.SmartRules.EnableOwnedKeyDampening);
         Assert.Equal(1.0, maniac.SmartRules.OwnedKeyMultiplier);
-        Assert.True(maniac.SmartRules.ExemptJackpotKeysFromDampening);
+        Assert.True(maniac.SmartRules.ExemptKeycardsAndLimitedKeys);
         Assert.True(maniac.SmartRules.EnableQuestKeyBoost);
         Assert.Equal(3.0, maniac.SmartRules.QuestKeyBoostMultiplier);
 
@@ -2112,6 +2112,131 @@ public sealed class CoreAndConfigTests
             Assert.True(loaded.EnableWishlistKeyBoost);
             Assert.Equal(3.25, loaded.WishlistKeyBoostMultiplier);
             Assert.DoesNotContain(overlayRecorder.Entries, static e => e.Level is "Warning" or "Error");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ConfigLoader_And_KeyCatalog_ShouldSupportLegacyApexAndJackpotAliasesWithoutWarnings()
+    {
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_legacy_alias_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // 1. Legacy keys in config.user.jsonc must override new canonical defaults in config.jsonc with zero warnings.
+            File.WriteAllText(
+                System.IO.Path.Combine(tempDir, "config.user.jsonc"),
+                """
+                {
+                  "preset": "Custom",
+                  "badLuckIncludeJackpotKeys": true,
+                  "exemptJackpotKeysFromDampening": false,
+                  "custom": {
+                    "exemptJackpotKeysFromDampening": false,
+                    "levelCurve": { "apexAtMin": 0.42 },
+                    "tierRatios": {
+                      "key": { "apex": 0.25 },
+                      "keycard": { "apex": 0.11 },
+                      "safeKey": { "apex": 0.33 },
+                      "safeKeycard": { "apex": 0.22 }
+                    }
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            var (userAliasLogger, userAliasRec) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings mergedLegacy = ConfigLoader.Load(tempDir, userAliasLogger);
+            Assert.True(mergedLegacy.BadLuckIncludeMarkedAndKeycards);
+            Assert.False(mergedLegacy.SmartRules.ExemptKeycardsAndLimitedKeys);
+            Assert.Equal(0.42, mergedLegacy.SmartRules.LevelCurve.UltraRareAtMin, precision: 6);
+            Assert.Equal(0.25, mergedLegacy.TierRatios.Key.UltraRare, precision: 6);
+            Assert.Equal(0.11, mergedLegacy.TierRatios.Keycard.UltraRare, precision: 6);
+            Assert.Equal(0.33, mergedLegacy.TierRatios.SafeKey.UltraRare, precision: 6);
+            Assert.Equal(0.22, mergedLegacy.TierRatios.SafeKeycard.UltraRare, precision: 6);
+            Assert.DoesNotContain(
+                userAliasRec.Entries,
+                static e => e.Level is "Warning" or "Error" && !e.Message.Contains("Section 3", StringComparison.Ordinal));
+
+            // 2. Canonical keys take precedence when both canonical and legacy keys appear together, with zero warnings.
+            File.WriteAllText(
+                System.IO.Path.Combine(tempDir, "config.user.jsonc"),
+                """
+                {
+                  "preset": "Custom",
+                  "badLuckIncludeMarkedAndKeycards": false,
+                  "badLuckIncludeJackpotKeys": true,
+                  "exemptKeycardsAndLimitedKeys": null,
+                  "exemptJackpotKeysFromDampening": false,
+                  "custom": {
+                    "exemptKeycardsAndLimitedKeys": true,
+                    "exemptJackpotKeysFromDampening": false,
+                    "levelCurve": { "ultraRareAtMin": 0.25, "apexAtMin": 0.88 },
+                    "tierRatios": { "key": { "ultraRare": 0.19, "apex": 0.99 } }
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            var (bothLogger, bothRec) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings canonicalWins = ConfigLoader.Load(tempDir, bothLogger);
+            Assert.False(canonicalWins.BadLuckIncludeMarkedAndKeycards);
+            Assert.True(canonicalWins.SmartRules.ExemptKeycardsAndLimitedKeys);
+            Assert.Equal(0.25, canonicalWins.SmartRules.LevelCurve.UltraRareAtMin, precision: 6);
+            Assert.Equal(0.19, canonicalWins.TierRatios.Key.UltraRare, precision: 6);
+            Assert.DoesNotContain(bothRec.Entries, static e => e.Level is "Warning" or "Error");
+
+            // 3. Standalone legacy config.jsonc (without config.user.jsonc) loads cleanly with zero warnings.
+            File.Delete(System.IO.Path.Combine(tempDir, "config.user.jsonc"));
+            File.WriteAllText(
+                System.IO.Path.Combine(tempDir, "config.jsonc"),
+                """
+                {
+                  "configVersion": 4,
+                  "preset": "Custom",
+                  "badLuckIncludeJackpotKeys": true,
+                  "custom": {
+                    "exemptJackpotKeysFromDampening": false,
+                    "levelCurve": { "apexAtMin": 0.35 },
+                    "tierRatios": { "safeKey": { "apex": 0.44 } }
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            var (baseLegacyLogger, baseLegacyRec) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings baseLegacy = ConfigLoader.Load(tempDir, baseLegacyLogger);
+            Assert.True(baseLegacy.BadLuckIncludeMarkedAndKeycards);
+            Assert.False(baseLegacy.SmartRules.ExemptKeycardsAndLimitedKeys);
+            Assert.Equal(0.35, baseLegacy.SmartRules.LevelCurve.UltraRareAtMin, precision: 6);
+            Assert.Equal(0.44, baseLegacy.TierRatios.SafeKey.UltraRare, precision: 6);
+            Assert.DoesNotContain(baseLegacyRec.Entries, static e => e.Level is "Warning" or "Error");
+
+            // 4. Legacy "rarity": "apex" in data/key_catalog.jsonc maps cleanly to KeyRarity.UltraRare.
+            string dataDir = System.IO.Path.Combine(tempDir, "data");
+            Directory.CreateDirectory(dataDir);
+            File.WriteAllText(
+                System.IO.Path.Combine(dataDir, "key_catalog.jsonc"),
+                """{"schemaVersion":1,"keys":[{"id":"5780cf7f2459777de4559322","name":"Dorm room 314 marked key","kind":"key","rarity":"apex","isMapEntryKey":false,"exemptFromDampening":true,"homeMaps":["bigmap"],"questIds":["59674cd986f7744ab26e32f2"]}]}""",
+                Encoding.UTF8);
+
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
+            var env = snapshot.CreateFreshEnvironment();
+            var (catLogger, catRec) = TestLoggerProxy.CreateRecording<KeyCatalog>();
+            var catalog = new KeyCatalog(
+                new ConfigProvider(baseLegacy, tempDir),
+                env.TemplateTable,
+                new ItemFilterService(env.ItemConfig),
+                catLogger);
+            catalog.Hydrate();
+            Assert.Equal(KeyRarity.UltraRare, catalog.ById[new MongoId("5780cf7f2459777de4559322")].Rarity);
+            Assert.DoesNotContain(catRec.Entries, static e => e.Level is "Warning" or "Error");
         }
         finally
         {
