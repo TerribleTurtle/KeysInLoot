@@ -181,5 +181,7 @@ Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot) for creat
 
 Licensed under the [MIT License](LICENSE). This is an unofficial SPT mod and is not affiliated with or endorsed by Battlestate Games.
 
+If you'd like to support ongoing SPT 4.1 updates and maintenance, tips are always optional on [Ko-fi](https://ko-fi.com/terribleturtles).
+
 - [How It Works & Math Reference](docs/how-it-works.md): full preset parameter matrix, calibration formulas, worked world-spawn table, FIKA session rules, `Custom` mode, and debug receipt details.
 - [Building, Testing & Releasing](CONTRIBUTING.md): `.NET 10` build/test commands, live `SPT_Data` parity checks, and release automation.
