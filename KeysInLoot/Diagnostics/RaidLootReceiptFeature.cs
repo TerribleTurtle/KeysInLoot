@@ -597,11 +597,11 @@ public sealed class RaidLootReceiptFeature(
             double cMult = EvalCurveSample(KeyKind.Key, KeyRarity.Common, lvl, settings);
             double rMult = EvalCurveSample(KeyKind.Key, KeyRarity.Rare, lvl, settings);
             double srMult = EvalCurveSample(KeyKind.Key, KeyRarity.SuperRare, lvl, settings);
-            double aMult = EvalCurveSample(KeyKind.Key, KeyRarity.Apex, lvl, settings);
+            double urMult = EvalCurveSample(KeyKind.Key, KeyRarity.UltraRare, lvl, settings);
             double cardMult = EvalCurveSample(KeyKind.Keycard, KeyRarity.SuperRare, lvl, settings);
             levelDesc = string.Create(
                 CultureInfo.InvariantCulture,
-                $"Level(L{lvl}/{settings.SmartRules.LevelCurve.FullLevel}: C={cMult:F2}x, R={rMult:F2}x, SR={srMult:F2}x, A={aMult:F2}x, Card={cardMult:F2}x)");
+                $"Level(L{lvl}/{settings.SmartRules.LevelCurve.FullLevel}: C={cMult:F2}x, R={rMult:F2}x, SR={srMult:F2}x, UR={urMult:F2}x, Card={cardMult:F2}x)");
         }
         else
         {
@@ -704,7 +704,7 @@ public sealed class RaidLootReceiptFeature(
             if (!snapshot.ActivePlayers.IsDefaultOrEmpty
                 && snapshot.ActivePlayers.All(p => p.EligibleOwnedKeyIds.Contains(k.Id)))
             {
-                if (OwnedKeyDampeningFeature.IsExemptFromDampening(k, settings.SmartRules.ExemptJackpotKeysFromDampening, templateTable))
+                if (OwnedKeyDampeningFeature.IsExemptFromDampening(k, settings.SmartRules.ExemptKeycardsAndLimitedKeys, templateTable))
                 {
                     exemptOwnedCount++;
                 }
@@ -949,7 +949,7 @@ public sealed class RaidLootReceiptFeature(
         int commonCopies = 0;
         int rareCopies = 0;
         int superRareCopies = 0;
-        int apexCopies = 0;
+        int ultraRareCopies = 0;
         int cardCopies = 0;
 
         foreach (SpawnedKeyTally tally in spawnedKeysByTpl.Values)
@@ -966,8 +966,8 @@ public sealed class RaidLootReceiptFeature(
             {
                 switch (tally.Descriptor?.Rarity)
                 {
-                    case KeyRarity.Apex:
-                        apexCopies += tally.TotalCount;
+                    case KeyRarity.UltraRare:
+                        ultraRareCopies += tally.TotalCount;
                         break;
                     case KeyRarity.SuperRare:
                         superRareCopies += tally.TotalCount;
@@ -1009,7 +1009,7 @@ public sealed class RaidLootReceiptFeature(
 
         lines.Add(string.Create(
             CultureInfo.InvariantCulture,
-            $"  Spawned Keys ({totalKeys} total: {containerCopies} container, {looseCopies} loose | Common:{commonCopies}, Rare:{rareCopies}, SuperRare:{superRareCopies}, Apex:{apexCopies}, Card:{cardCopies}{headerOverflow}):"));
+            $"  Spawned Keys ({totalKeys} total: {containerCopies} container, {looseCopies} loose | Common:{commonCopies}, Rare:{rareCopies}, SuperRare:{superRareCopies}, UltraRare:{ultraRareCopies}, Card:{cardCopies}{headerOverflow}):"));
 
         for (int i = 0; i < shownCount && lines.Count < MaxReceiptLines; i++)
         {
@@ -1125,7 +1125,7 @@ public sealed class RaidLootReceiptFeature(
         Dictionary<MongoId, double>? blpMultBySpawnedTpl)
     {
         KeyDescriptor? d = tally.Descriptor;
-        if (d?.Rarity == KeyRarity.Apex)
+        if (d?.Rarity == KeyRarity.UltraRare)
         {
             return 600;
         }

@@ -200,7 +200,7 @@ public sealed class EconomyFeatureTests
             handbookPrice: 700_000.0,
             rarityPvE: "Superrare",
             maxUses: 10,
-            name: "LateApexKeycard");
+            name: "LateUltraRareKeycard");
         SptDatabaseLoader.RegisterModdedKeyTemplate(
             env.TemplateTable,
             excludedPuzzleKeyId,

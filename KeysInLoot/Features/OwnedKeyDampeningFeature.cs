@@ -8,7 +8,7 @@ namespace KeysInLoot.Features;
 /// <summary>
 /// Stage 3 (<see cref="WeightPhase.PerKeyFilter"/>): Dampens already-owned standard keys when every active
 /// human squadmate owns a usable non-worn copy, while sparing single-use consumables (<c>MaxUses == 1</c>) and—when
-/// <c>exemptJackpotKeysFromDampening</c> is enabled—all Keycards, all <c>43</c> curated <c>exemptFromDampening</c>
+/// <c>exemptKeycardsAndLimitedKeys</c> is enabled—all Keycards, all <c>43</c> curated <c>exemptFromDampening</c>
 /// items (the <c>13</c> Keycards, <c>29</c> <c>1..10</c>-use keys, and <c>Chekannaya 15</c>), and <c>&lt;= 10</c>-use modded keys.
 /// Reads live <c>MaximumNumberOfUsage ?? 1</c> from <see cref="TemplateTable"/> so post-<c>PostLoad</c> durability mods
 /// (such as <c>UnbreakableKeys</c> at <c>1,000,001</c>) stay consistent with <see cref="RaidSnapshotProvider"/>.
@@ -42,7 +42,7 @@ public sealed class OwnedKeyDampeningFeature : IKeyWeightFeature
             return BalanceConstants.NeutralMultiplier;
         }
 
-        if (IsExemptFromDampening(key, settings.SmartRules.ExemptJackpotKeysFromDampening, _templateTable))
+        if (IsExemptFromDampening(key, settings.SmartRules.ExemptKeycardsAndLimitedKeys, _templateTable))
         {
             return BalanceConstants.NeutralMultiplier;
         }
@@ -58,12 +58,12 @@ public sealed class OwnedKeyDampeningFeature : IKeyWeightFeature
         return settings.SmartRules.OwnedKeyMultiplier;
     }
 
-    public static bool IsExemptFromDampening(KeyDescriptor key, bool exemptJackpotKeysFromDampening) =>
-        IsExemptFromDampening(key, exemptJackpotKeysFromDampening, templateTable: null);
+    public static bool IsExemptFromDampening(KeyDescriptor key, bool exemptKeycardsAndLimitedKeys) =>
+        IsExemptFromDampening(key, exemptKeycardsAndLimitedKeys, templateTable: null);
 
     public static bool IsExemptFromDampening(
         KeyDescriptor key,
-        bool exemptJackpotKeysFromDampening,
+        bool exemptKeycardsAndLimitedKeys,
         TemplateTable? templateTable)
     {
         int effectiveMaxUses = ResolveEffectiveMaxUses(key, templateTable);
@@ -72,7 +72,7 @@ public sealed class OwnedKeyDampeningFeature : IKeyWeightFeature
             return true;
         }
 
-        if (!exemptJackpotKeysFromDampening)
+        if (!exemptKeycardsAndLimitedKeys)
         {
             return false;
         }

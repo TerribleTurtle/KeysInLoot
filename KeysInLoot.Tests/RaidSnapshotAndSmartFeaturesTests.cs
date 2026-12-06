@@ -125,12 +125,12 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         var commonKey = MakeKey(KeyKind.Key, KeyRarity.Common);
         var rareKey = MakeKey(KeyKind.Key, KeyRarity.Rare);
         var superRareKey = MakeKey(KeyKind.Key, KeyRarity.SuperRare);
-        var apexKey = MakeKey(KeyKind.Key, KeyRarity.Apex);
+        var ultraRareKey = MakeKey(KeyKind.Key, KeyRarity.UltraRare);
         var superCard = MakeKey(KeyKind.Keycard, KeyRarity.SuperRare);
-        var apexCard = MakeKey(KeyKind.Keycard, KeyRarity.Apex);
+        var ultraRareCard = MakeKey(KeyKind.Keycard, KeyRarity.UltraRare);
 
         int[] levels = [1, 10, 22, 32, 42, 60];
-        foreach (var k in new[] { commonKey, rareKey, superRareKey, apexKey, superCard, apexCard })
+        foreach (var k in new[] { commonKey, rareKey, superRareKey, ultraRareKey, superCard, ultraRareCard })
         {
             double prev = -1.0;
             foreach (int lvl in levels)
@@ -146,10 +146,10 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(1.0, LevelProgressionFeature.EvaluateCurve(rareKey, 22, settings), precision: 6);
         Assert.Equal(1.0, LevelProgressionFeature.EvaluateCurve(rareKey, 42, settings), precision: 6); // Rare caps at 1.0 above fullLevel
 
-        Assert.Equal(0.12, LevelProgressionFeature.EvaluateCurve(apexKey, 1, settings), precision: 6);
-        Assert.Equal(1.0, LevelProgressionFeature.EvaluateCurve(apexKey, 22, settings), precision: 6);
-        Assert.Equal(1.25, LevelProgressionFeature.EvaluateCurve(apexKey, 42, settings), precision: 6);
-        Assert.Equal(1.25, LevelProgressionFeature.EvaluateCurve(apexCard, 60, settings), precision: 6);
+        Assert.Equal(0.12, LevelProgressionFeature.EvaluateCurve(ultraRareKey, 1, settings), precision: 6);
+        Assert.Equal(1.0, LevelProgressionFeature.EvaluateCurve(ultraRareKey, 22, settings), precision: 6);
+        Assert.Equal(1.25, LevelProgressionFeature.EvaluateCurve(ultraRareKey, 42, settings), precision: 6);
+        Assert.Equal(1.25, LevelProgressionFeature.EvaluateCurve(ultraRareCard, 60, settings), precision: 6);
     }
 
     [Fact]
@@ -202,7 +202,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(1.0, dampFeature.Evaluate(standardKey, target, fikaPartialOwn, settings));
         Assert.Equal(0.65, dampFeature.Evaluate(standardKey, target, fikaAllOwn, settings));
 
-        // Jackpot / Keycard / 1-use keys remain at 1.0x even when all squadmates own them
+        // Marked / Keycard / 1-use keys remain at 1.0x even when all squadmates own them
         foreach (KeyDescriptor exemptKey in ctx.KeyCatalog.Keys.Where(k => k.MaxUses == 1 || k.Kind == KeyKind.Keycard || k.ExemptFromDampening))
         {
             var snapOwn = new RaidSnapshot(
@@ -1188,9 +1188,9 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         double expectedCommon,
         double expectedRare,
         double expectedSuperRare,
-        double expectedApexKey,
-        double expectedNonApexKeycard,
-        double expectedApexKeycard)
+        double expectedUltraRareKey,
+        double expectedNonUltraRareKeycard,
+        double expectedUltraRareKeycard)
     {
         ResolvedSettings settings = ConfigLoader.Resolve(new KeysInLootConfig { Preset = preset });
 
@@ -1201,9 +1201,9 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(expectedCommon, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.Common), level, settings), precision: 6);
         Assert.Equal(expectedRare, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.Rare), level, settings), precision: 6);
         Assert.Equal(expectedSuperRare, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.SuperRare), level, settings), precision: 6);
-        Assert.Equal(expectedApexKey, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.Apex), level, settings), precision: 6);
-        Assert.Equal(expectedNonApexKeycard, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Keycard, KeyRarity.SuperRare), level, settings), precision: 6);
-        Assert.Equal(expectedApexKeycard, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Keycard, KeyRarity.Apex), level, settings), precision: 6);
+        Assert.Equal(expectedUltraRareKey, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Key, KeyRarity.UltraRare), level, settings), precision: 6);
+        Assert.Equal(expectedNonUltraRareKeycard, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Keycard, KeyRarity.SuperRare), level, settings), precision: 6);
+        Assert.Equal(expectedUltraRareKeycard, LevelProgressionFeature.EvaluateCurve(MakeKey(KeyKind.Keycard, KeyRarity.UltraRare), level, settings), precision: 6);
     }
 
     [Fact]
@@ -1228,12 +1228,12 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             new MongoId("444444444444444444444444"), "Single1", KeyKind.Key, KeyRarity.Common, 1,
             IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
             FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty);
-        var curatedJackpotKey = new KeyDescriptor(
-            new MongoId("555555555555555555555555"), "Marked", KeyKind.Key, KeyRarity.Apex, 10,
+        var curatedMarkedKey = new KeyDescriptor(
+            new MongoId("555555555555555555555555"), "Marked", KeyKind.Key, KeyRarity.UltraRare, 10,
             IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
             FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty);
         var keycard = new KeyDescriptor(
-            new MongoId("666666666666666666666666"), "BlueCard", KeyKind.Keycard, KeyRarity.Apex, 0,
+            new MongoId("666666666666666666666666"), "BlueCard", KeyKind.Keycard, KeyRarity.UltraRare, 0,
             IsCurated: true, IsMapEntryKey: false, ExemptFromDampening: true,
             FrozenSet<string>.Empty, FrozenSet<MongoId>.Empty);
 
@@ -1241,7 +1241,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             "bigmap",
             22,
             [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet.Create(
-                standardKey.Id, uncuratedModded10.Id, uncuratedModded11.Id, singleUseKey.Id, curatedJackpotKey.Id, keycard.Id))]);
+                standardKey.Id, uncuratedModded10.Id, uncuratedModded11.Id, singleUseKey.Id, curatedMarkedKey.Id, keycard.Id))]);
 
         // Hardcore: dampening disabled -> 1.0
         ResolvedSettings hardcore = ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Hardcore" });
@@ -1253,15 +1253,15 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(1.0, damp.Evaluate(uncuratedModded10, target, allOwnedSnap, casual), precision: 6);
         Assert.Equal(0.45, damp.Evaluate(uncuratedModded11, target, allOwnedSnap, casual), precision: 6);
 
-        // exemptJackpotKeysFromDampening: false -> dampens Keycards, curated marked keys, and uncurated <=10-use keys,
+        // exemptKeycardsAndLimitedKeys: false -> dampens Keycards, curated marked keys, and uncurated <=10-use keys,
         // while ALWAYS sparing single-use (maxUses == 1) consumables.
         ResolvedSettings noExempt = ConfigLoader.Resolve(new KeysInLootConfig
         {
             Preset = "Casual",
-            ExemptJackpotKeysFromDampening = false
+            ExemptKeycardsAndLimitedKeys = false
         });
         Assert.Equal(0.45, damp.Evaluate(keycard, target, allOwnedSnap, noExempt), precision: 6);
-        Assert.Equal(0.45, damp.Evaluate(curatedJackpotKey, target, allOwnedSnap, noExempt), precision: 6);
+        Assert.Equal(0.45, damp.Evaluate(curatedMarkedKey, target, allOwnedSnap, noExempt), precision: 6);
         Assert.Equal(0.45, damp.Evaluate(uncuratedModded10, target, allOwnedSnap, noExempt), precision: 6);
         Assert.Equal(1.0, damp.Evaluate(singleUseKey, target, allOwnedSnap, noExempt), precision: 6);
 
@@ -1560,22 +1560,22 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         KeyDescriptor modded5Desc = keyCatalog.ById[modded5KeyId];
         KeyDescriptor standard40Desc = keyCatalog.ById[standard40KeyId];
 
-        // 1. Default Casual (exemptJackpotKeysFromDampening: true, ownedKeyMultiplier: 0.45):
+        // 1. Default Casual (exemptKeycardsAndLimitedKeys: true, ownedKeyMultiplier: 0.45):
         //    - modded5Desc cached MaxUses=5, live MaximumNumberOfUsage=0 -> NO LONGER <=10-use consumable -> dampened (0.45)
         //    - standard40Desc cached MaxUses=40, live MaximumNumberOfUsage=1 -> NOW 1-use consumable -> spared (1.0)
-        //    - unknownDesc curated ExemptFromDampening=true -> stays spared (1.0) while exemptJackpotKeysFromDampening is true
+        //    - unknownDesc curated ExemptFromDampening=true -> stays spared (1.0) while exemptKeycardsAndLimitedKeys is true
         ResolvedSettings casual = ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Casual" });
         Assert.Equal(0.45, dampFeature.Evaluate(modded5Desc, target, snap, casual), precision: 6);
         Assert.Equal(1.0, dampFeature.Evaluate(standard40Desc, target, snap, casual), precision: 6);
         Assert.Equal(1.0, dampFeature.Evaluate(unknownDesc, target, snap, casual), precision: 6);
 
-        // 2. Casual with exemptJackpotKeysFromDampening: false (and ownedKeyMultiplier: 0.0 for Pure Key loose check):
+        // 2. Casual with exemptKeycardsAndLimitedKeys: false (and ownedKeyMultiplier: 0.0 for Pure Key loose check):
         //    - unknownDesc cached MaxUses=1, live MaximumNumberOfUsage=0 -> NO LONGER 1-use consumable -> dampened (0.45 / 0.0)
         //    - standard40Desc live MaximumNumberOfUsage=1 -> ALWAYS spared (1.0)
         ResolvedSettings casualNoExempt = ConfigLoader.Resolve(new KeysInLootConfig
         {
             Preset = "Casual",
-            ExemptJackpotKeysFromDampening = false
+            ExemptKeycardsAndLimitedKeys = false
         });
         Assert.Equal(0.45, dampFeature.Evaluate(unknownDesc, target, snap, casualNoExempt), precision: 6);
         Assert.Equal(1.0, dampFeature.Evaluate(standard40Desc, target, snap, casualNoExempt), precision: 6);
@@ -1599,7 +1599,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             Preset = "Casual",
             EnableLevelScaling = false,
             OwnedKeyMultiplier = 0.0,
-            ExemptJackpotKeysFromDampening = false
+            ExemptKeycardsAndLimitedKeys = false
         });
         Assert.Equal(0.0, weightPipeline.EvaluateLooseMultiplier(unknownDesc, snap, zeroOwnedNoExempt), precision: 6);
         Assert.Equal(1.0, weightPipeline.EvaluateLooseMultiplier(standard40Desc, snap, zeroOwnedNoExempt), precision: 6);
@@ -1640,9 +1640,9 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal("sp_std1_spared", singleRetained.Template!.Id);
 
         // 3. Direct RaidLootReceiptFeature helper parity: IsExemptFromDampening(..., env.TemplateTable) reflects live mutations
-        Assert.False(OwnedKeyDampeningFeature.IsExemptFromDampening(unknownDesc, exemptJackpotKeysFromDampening: false, env.TemplateTable));
-        Assert.False(OwnedKeyDampeningFeature.IsExemptFromDampening(modded5Desc, exemptJackpotKeysFromDampening: true, env.TemplateTable));
-        Assert.True(OwnedKeyDampeningFeature.IsExemptFromDampening(standard40Desc, exemptJackpotKeysFromDampening: false, env.TemplateTable));
+        Assert.False(OwnedKeyDampeningFeature.IsExemptFromDampening(unknownDesc, exemptKeycardsAndLimitedKeys: false, env.TemplateTable));
+        Assert.False(OwnedKeyDampeningFeature.IsExemptFromDampening(modded5Desc, exemptKeycardsAndLimitedKeys: true, env.TemplateTable));
+        Assert.True(OwnedKeyDampeningFeature.IsExemptFromDampening(standard40Desc, exemptKeycardsAndLimitedKeys: false, env.TemplateTable));
     }
 
     [Fact]
@@ -1689,7 +1689,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             maniac);
         Assert.Equal(evalQuest.LevelMassM1, evalAllOwned.LevelMassM1, precision: 9);
 
-        // 3. Opt-in Section 3 ownedKeyMultiplier < 1.0 dampens standard multi-use keys while sparing all 43 curated jackpot/keycard/1..10-use items
+        // 3. Opt-in Section 3 ownedKeyMultiplier < 1.0 dampens standard multi-use keys while sparing all 43 curated keycard/limited-use/top-tier items
         ResolvedSettings maniacOptInDamp = ConfigLoader.Resolve(new KeysInLootConfig
         {
             Preset = "Maniac",
@@ -1719,9 +1719,9 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         var keyCatalog = new KeyCatalog(cfgProvider, env.TemplateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
         keyCatalog.Hydrate();
 
-        var dorm314Id = new MongoId("5780cf7f2459777de4559322");       // Apex Marked key (10 uses)
+        var dorm314Id = new MongoId("5780cf7f2459777de4559322");       // UltraRare Marked key (10 uses)
         var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");       // Common key (25 uses)
-        var redCardId = new MongoId("5c1d0efb86f7744baf2e7b7b");       // Apex Keycard (Safe-only on Balanced)
+        var redCardId = new MongoId("5c1d0efb86f7744baf2e7b7b");       // UltraRare Keycard (Safe-only on Balanced)
         var relaxationId = new MongoId("6582dbf0b8d7830efc45016f");    // cap=1 world key
         var skybridgeId = new MongoId("63a39e1d234195315d4020bd");     // cap=1 world key
         var gpuBarterId = new MongoId("57347ca924597744596b4e71");     // Non-key Hideout barter item
@@ -1816,7 +1816,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             .Take(8)
             .ToArray();
         KeyDescriptor[] sixColoredCards = keyCatalog.Keys
-            .Where(k => k.Rarity == KeyRarity.Apex && k.Kind == KeyKind.Keycard && !liveCapped.Contains(k.Id))
+            .Where(k => k.Rarity == KeyRarity.UltraRare && k.Kind == KeyKind.Keycard && !liveCapped.Contains(k.Id))
             .Take(6)
             .ToArray();
         Assert.Equal(8, eightRareKeys.Length);
@@ -1863,7 +1863,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
 
         // 4. Bulk 200-key solo taper & FIKA 2-key vs 200-key anti-griefing budget cap (sum_k bonus <= 8 * (mult - 1) = 12.0):
         KeyDescriptor[] twoHundredKeys = keyCatalog.Keys
-            .Where(k => !liveCapped.Contains(k.Id) && !(k.Rarity == KeyRarity.Apex && k.Kind == KeyKind.Keycard))
+            .Where(k => !liveCapped.Contains(k.Id) && !(k.Rarity == KeyRarity.UltraRare && k.Kind == KeyKind.Keycard))
             .Take(200)
             .ToArray();
         Assert.Equal(200, twoHundredKeys.Length);

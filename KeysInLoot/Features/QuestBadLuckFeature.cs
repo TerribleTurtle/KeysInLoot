@@ -6,8 +6,8 @@ namespace KeysInLoot.Features;
 /// <summary>
 /// Stage 3 (<see cref="WeightPhase.PerKeyFilter"/>): Opt-in Active Quest Bad-Luck Protection
 /// (<c>enableBadLuckProtection</c>, off by default) that smoothly ramps drop odds for active quest keys
-/// after <c>badLuckGraceRaids</c> eligible dry raids, using the structural jackpot filter
-/// (<c>(Rarity == Apex &amp;&amp; Kind == Keycard) || MarkedKeyIds</c>) with zero dependence on
+/// after <c>badLuckGraceRaids</c> eligible dry raids, using the structural Marked/Keycard filter
+/// (<c>(Rarity == UltraRare &amp;&amp; Kind == Keycard) || MarkedKeyIds</c>) with zero dependence on
 /// <c>MaximumNumberOfUsage</c>, respecting mid-quest <c>HandoverItem</c> completions, <c>onlyFoundInRaid: true</c>
 /// ownership checks, multi-copy objectives, and FIKA co-op max-streak / non-FiR squadmate pause rules.
 /// </summary>
@@ -35,7 +35,7 @@ public sealed class QuestBadLuckFeature : IKeyWeightFeature
         effectiveDryRaids = 0;
         if (key.QuestIds.Count == 0
             || !IsActive(target, snapshot, settings)
-            || IsExcludedJackpotKey(key, settings.BadLuckIncludeJackpotKeys))
+            || IsExcludedMarkedOrKeycard(key, settings.BadLuckIncludeMarkedAndKeycards))
         {
             return BalanceConstants.NeutralMultiplier;
         }
@@ -111,14 +111,14 @@ public sealed class QuestBadLuckFeature : IKeyWeightFeature
         return Math.Clamp(raw, BalanceConstants.NeutralMultiplier, settings.BadLuckMaxMultiplier);
     }
 
-    public static bool IsExcludedJackpotKey(KeyDescriptor key, bool includeJackpotKeys)
+    public static bool IsExcludedMarkedOrKeycard(KeyDescriptor key, bool includeMarkedAndKeycards)
     {
-        if (includeJackpotKeys)
+        if (includeMarkedAndKeycards)
         {
             return false;
         }
 
-        return (key.Rarity == KeyRarity.Apex && key.Kind == KeyKind.Keycard)
+        return (key.Rarity == KeyRarity.UltraRare && key.Kind == KeyKind.Keycard)
                || BalanceConstants.MarkedKeyIds.Contains(key.Id);
     }
 }

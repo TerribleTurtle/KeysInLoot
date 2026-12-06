@@ -5,7 +5,7 @@ namespace KeysInLoot.Features;
 
 /// <summary>
 /// Stage 1 (<see cref="WeightPhase.BaseScale"/>): Smoothly interpolates <c>Rare</c>, <c>SuperRare</c>,
-/// <c>Apex</c>, and <c>Keycard</c> tier weights across <c>[minLevel, fullLevel, maxLevel]</c> while
+/// <c>UltraRare</c>, and <c>Keycard</c> tier weights across <c>[minLevel, fullLevel, maxLevel]</c> while
 /// keeping <c>Common</c> mechanical keys at <c>1.0x</c>.
 /// <para>
 /// Because <see cref="WeightPipeline"/> calibrates container <c>alpha</c> against post-level mass <c>M1</c>,
@@ -38,8 +38,8 @@ public sealed class LevelProgressionFeature : IKeyWeightFeature
         LevelCurveSettings c = settings.SmartRules.LevelCurve;
         int lvl = Math.Clamp(partyLevel.Value, c.MinLevel, c.MaxLevel);
 
-        double atMin = key.Rarity == KeyRarity.Apex
-            ? c.ApexAtMin
+        double atMin = key.Rarity == KeyRarity.UltraRare
+            ? c.UltraRareAtMin
             : key.Kind == KeyKind.Keycard
                 ? c.KeycardAtMin
                 : key.Rarity == KeyRarity.SuperRare

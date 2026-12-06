@@ -26,7 +26,7 @@ public enum KeyRarity
     Common,
     Rare,
     SuperRare,
-    Apex
+    UltraRare
 }
 
 public enum ContainerFamily
@@ -65,7 +65,7 @@ public sealed record LevelCurveSettings(
     int MaxLevel,
     double RareAtMin,
     double SuperRareAtMin,
-    double ApexAtMin,
+    double UltraRareAtMin,
     double KeycardAtMin,
     double HighTierAtMax);
 
@@ -74,7 +74,7 @@ public sealed record RarityWeightsSettings(
     double Common,
     double Rare,
     double SuperRare,
-    double Apex)
+    double UltraRare)
 {
     public double ForRarity(KeyRarity rarity) => rarity switch
     {
@@ -82,7 +82,7 @@ public sealed record RarityWeightsSettings(
         KeyRarity.Common => Common,
         KeyRarity.Rare => Rare,
         KeyRarity.SuperRare => SuperRare,
-        KeyRarity.Apex => Apex,
+        KeyRarity.UltraRare => UltraRare,
         _ => 0.0
     };
 }
@@ -131,7 +131,7 @@ public sealed record SmartRulesSettings(
     double HomeMapBoostMultiplier,
     bool EnableOwnedKeyDampening,
     double OwnedKeyMultiplier,
-    bool ExemptJackpotKeysFromDampening,
+    bool ExemptKeycardsAndLimitedKeys,
     bool EnableQuestKeyBoost,
     double QuestKeyBoostMultiplier);
 
@@ -176,7 +176,7 @@ public sealed record ResolvedSettings(
     double BadLuckStepPerRaid = BalanceConstants.DefaultBadLuckStepPerRaid,
     double BadLuckMaxMultiplier = BalanceConstants.DefaultBadLuckMaxMultiplier,
     bool BadLuckIncludeScavRaids = true,
-    bool BadLuckIncludeJackpotKeys = false)
+    bool BadLuckIncludeMarkedAndKeycards = false)
 {
     public bool IsKeyExcluded(MongoId keyId) => ExcludedKeys.Contains(keyId);
 
@@ -210,8 +210,8 @@ public abstract class KeyLootOverrideOptions
     [JsonPropertyName("ownedKeyMultiplier")]
     public double? OwnedKeyMultiplier { get; set; }
 
-    [JsonPropertyName("exemptJackpotKeysFromDampening")]
-    public bool? ExemptJackpotKeysFromDampening { get; set; }
+    [JsonPropertyName("exemptKeycardsAndLimitedKeys")]
+    public bool? ExemptKeycardsAndLimitedKeys { get; set; }
 
     [JsonPropertyName("enableQuestKeyBoost")]
     public bool? EnableQuestKeyBoost { get; set; }
@@ -285,8 +285,8 @@ public sealed class KeysInLootConfig : KeyLootOverrideOptions
     [JsonPropertyName("badLuckIncludeScavRaids")]
     public bool BadLuckIncludeScavRaids { get; set; } = true;
 
-    [JsonPropertyName("badLuckIncludeJackpotKeys")]
-    public bool BadLuckIncludeJackpotKeys { get; set; }
+    [JsonPropertyName("badLuckIncludeMarkedAndKeycards")]
+    public bool BadLuckIncludeMarkedAndKeycards { get; set; }
 
     [JsonPropertyName("mapMultipliers")]
     public Dictionary<string, double>? MapMultipliers { get; set; }
@@ -354,8 +354,8 @@ public sealed class LevelCurveDto
     [JsonPropertyName("superRareAtMin")]
     public double? SuperRareAtMin { get; set; }
 
-    [JsonPropertyName("apexAtMin")]
-    public double? ApexAtMin { get; set; }
+    [JsonPropertyName("ultraRareAtMin")]
+    public double? UltraRareAtMin { get; set; }
 
     [JsonPropertyName("keycardAtMin")]
     public double? KeycardAtMin { get; set; }
@@ -381,8 +381,8 @@ public sealed class RarityWeightsDto
     [JsonPropertyName("superRare")]
     public double? SuperRare { get; set; }
 
-    [JsonPropertyName("apex")]
-    public double? Apex { get; set; }
+    [JsonPropertyName("ultraRare")]
+    public double? UltraRare { get; set; }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }

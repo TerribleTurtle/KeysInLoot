@@ -129,8 +129,8 @@ public sealed class KeyCatalog : IKeyCatalog
             }
             else
             {
-                KeyRarity fallbackRarity = hbPrice >= BalanceConstants.UncuratedModdedApexHandbookThresholdRub
-                    ? KeyRarity.Apex
+                KeyRarity fallbackRarity = hbPrice >= BalanceConstants.UncuratedModdedUltraRareHandbookThresholdRub
+                    ? KeyRarity.UltraRare
                     : ParseVanillaRarityPvE(tpl.Properties?.RarityPvE?.ToString());
 
                 descriptors.Add(new KeyDescriptor(
@@ -193,7 +193,7 @@ public sealed class KeyCatalog : IKeyCatalog
             "common" => KeyRarity.Common,
             "rare" => KeyRarity.Rare,
             "superrare" => KeyRarity.SuperRare,
-            "apex" => KeyRarity.Apex,
+            "ultrarare" or "apex" => KeyRarity.UltraRare,
             _ => KeyRarity.NotExist
         };
 
@@ -330,8 +330,9 @@ public sealed class KeyCatalog : IKeyCatalog
                 return KeyRarity.Rare;
             case "superrare":
                 return KeyRarity.SuperRare;
+            case "ultrarare":
             case "apex":
-                return KeyRarity.Apex;
+                return KeyRarity.UltraRare;
             default:
                 logger?.Warning($"[KeysInLoot] Unrecognized rarity '{rawRarity}' for catalog entry '{entryId}' in data/key_catalog.jsonc; defaulting to 'NotExist'.");
                 return KeyRarity.NotExist;

@@ -124,9 +124,9 @@ public static class BalanceConstants
 
     /// <summary>
     /// Handbook base-price threshold (<c>600,000 RUB</c>) at or above which an uncurated third-party modded key
-    /// is automatically classified into <see cref="KeyRarity.Apex"/> instead of raw <c>RarityPvE</c>.
+    /// is automatically classified into <see cref="KeyRarity.UltraRare"/> instead of raw <c>RarityPvE</c>.
     /// </summary>
-    public const double UncuratedModdedApexHandbookThresholdRub = 600_000.0;
+    public const double UncuratedModdedUltraRareHandbookThresholdRub = 600_000.0;
 
     /// <summary>Fallback <c>MaxUses</c> (<c>1</c>) when <c>TemplateItem.Properties.MaximumNumberOfUsage</c> is null.</summary>
     public const int DefaultFallbackMaxUses = 1;
@@ -148,8 +148,8 @@ public static class BalanceConstants
 
     /// <summary>
     /// Upper durability bound (<c>10</c> uses) below or at which an uncurated third-party modded key is treated as a
-    /// limited-use consumable/jackpot key and exempted from anti-duplicate dampening when
-    /// <c>exemptJackpotKeysFromDampening</c> is enabled.
+    /// limited-use consumable key and exempted from anti-duplicate dampening when
+    /// <c>exemptKeycardsAndLimitedKeys</c> is enabled.
     /// </summary>
     public const int UncuratedConsumableExemptionMaxUses = 10;
 
@@ -272,7 +272,7 @@ public static class BalanceConstants
 
     /// <summary>
     /// All 7 curated Marked Room key template IDs excluded from Bad-Luck Protection by default when
-    /// <c>badLuckIncludeJackpotKeys</c> is <c>false</c> (structural ID set with zero dependence on
+    /// <c>badLuckIncludeMarkedAndKeycards</c> is <c>false</c> (structural ID set with zero dependence on
     /// <c>MaximumNumberOfUsage</c> mutated by durability mods like SVM or UnbreakableKeys).
     /// </summary>
     public static readonly FrozenSet<MongoId> MarkedKeyIds = new HashSet<MongoId>
@@ -492,14 +492,14 @@ public static class BalanceConstants
                 MaxLevel: 48,
                 RareAtMin: 0.40,
                 SuperRareAtMin: 0.15,
-                ApexAtMin: 0.05,
+                UltraRareAtMin: 0.05,
                 KeycardAtMin: 0.10,
                 HighTierAtMax: 1.15),
             EnableHomeMapBoost: true,
             HomeMapBoostMultiplier: 2.2,
             EnableOwnedKeyDampening: false,
             OwnedKeyMultiplier: 1.0,
-            ExemptJackpotKeysFromDampening: true,
+            ExemptKeycardsAndLimitedKeys: true,
             EnableQuestKeyBoost: true,
             QuestKeyBoostMultiplier: 2.0),
         LooseLoot: new LooseLootSettings(
@@ -513,10 +513,10 @@ public static class BalanceConstants
             FilingCabinetDrawer: 4.8,
             Safe: 2.5),
         TierRatios: new TierRatiosSettings(
-            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.50, SuperRare: 0.18, Apex: 0.025),
-            Keycard: new RarityWeightsSettings(NotExist: 0.12, Common: 0.12, Rare: 0.10, SuperRare: 0.06, Apex: 0.0),
-            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.22, Apex: 0.05),
-            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.12, SuperRare: 0.08, Apex: 0.025)));
+            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.50, SuperRare: 0.18, UltraRare: 0.025),
+            Keycard: new RarityWeightsSettings(NotExist: 0.12, Common: 0.12, Rare: 0.10, SuperRare: 0.06, UltraRare: 0.0),
+            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.22, UltraRare: 0.05),
+            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.12, SuperRare: 0.08, UltraRare: 0.025)));
 
     /// <summary>Built-in <c>Balanced</c> (default) preset definition.</summary>
     public static readonly PresetDefinition BalancedPreset = new(
@@ -530,14 +530,14 @@ public static class BalanceConstants
                 MaxLevel: 42,
                 RareAtMin: 0.60,
                 SuperRareAtMin: 0.30,
-                ApexAtMin: 0.12,
+                UltraRareAtMin: 0.12,
                 KeycardAtMin: 0.20,
                 HighTierAtMax: 1.25),
             EnableHomeMapBoost: true,
             HomeMapBoostMultiplier: 1.6,
             EnableOwnedKeyDampening: true,
             OwnedKeyMultiplier: 0.65,
-            ExemptJackpotKeysFromDampening: true,
+            ExemptKeycardsAndLimitedKeys: true,
             EnableQuestKeyBoost: true,
             QuestKeyBoostMultiplier: 3.0),
         LooseLoot: new LooseLootSettings(
@@ -551,10 +551,10 @@ public static class BalanceConstants
             FilingCabinetDrawer: 5.5,
             Safe: 3.5),
         TierRatios: new TierRatiosSettings(
-            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.55, SuperRare: 0.22, Apex: 0.05),
-            Keycard: new RarityWeightsSettings(NotExist: 0.15, Common: 0.15, Rare: 0.12, SuperRare: 0.08, Apex: 0.0),
-            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.28, Apex: 0.10),
-            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.15, SuperRare: 0.12, Apex: 0.05)));
+            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.55, SuperRare: 0.22, UltraRare: 0.05),
+            Keycard: new RarityWeightsSettings(NotExist: 0.15, Common: 0.15, Rare: 0.12, SuperRare: 0.08, UltraRare: 0.0),
+            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.28, UltraRare: 0.10),
+            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.15, SuperRare: 0.12, UltraRare: 0.05)));
 
     /// <summary>Built-in <c>Casual</c> preset definition.</summary>
     public static readonly PresetDefinition CasualPreset = new(
@@ -574,14 +574,14 @@ public static class BalanceConstants
                 MaxLevel: 34,
                 RareAtMin: 0.75,
                 SuperRareAtMin: 0.50,
-                ApexAtMin: 0.30,
+                UltraRareAtMin: 0.30,
                 KeycardAtMin: 0.40,
                 HighTierAtMax: 1.35),
             EnableHomeMapBoost: true,
             HomeMapBoostMultiplier: 3.0,
             EnableOwnedKeyDampening: true,
             OwnedKeyMultiplier: 0.45,
-            ExemptJackpotKeysFromDampening: true,
+            ExemptKeycardsAndLimitedKeys: true,
             EnableQuestKeyBoost: true,
             QuestKeyBoostMultiplier: 4.0),
         LooseLoot: new LooseLootSettings(
@@ -595,10 +595,10 @@ public static class BalanceConstants
             FilingCabinetDrawer: 9.5,
             Safe: 8.0),
         TierRatios: new TierRatiosSettings(
-            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.60, SuperRare: 0.28, Apex: 0.07),
-            Keycard: new RarityWeightsSettings(NotExist: 0.20, Common: 0.20, Rare: 0.15, SuperRare: 0.10, Apex: 0.025),
-            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.30, Apex: 0.14),
-            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.15, SuperRare: 0.14, Apex: 0.07)));
+            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.60, SuperRare: 0.28, UltraRare: 0.07),
+            Keycard: new RarityWeightsSettings(NotExist: 0.20, Common: 0.20, Rare: 0.15, SuperRare: 0.10, UltraRare: 0.025),
+            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.50, SuperRare: 0.30, UltraRare: 0.14),
+            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.15, SuperRare: 0.14, UltraRare: 0.07)));
 
     /// <summary>Built-in <c>Maniac</c> (Safe Classic <c>v1.7.0</c> Tribute) preset definition.</summary>
     public static readonly PresetDefinition ManiacPreset = new(
@@ -618,14 +618,14 @@ public static class BalanceConstants
                 MaxLevel: 25,
                 RareAtMin: 1.0,
                 SuperRareAtMin: 1.0,
-                ApexAtMin: 1.0,
+                UltraRareAtMin: 1.0,
                 KeycardAtMin: 1.0,
                 HighTierAtMax: 1.0),
             EnableHomeMapBoost: true,
             HomeMapBoostMultiplier: 1.6,
             EnableOwnedKeyDampening: false,
             OwnedKeyMultiplier: 1.0,
-            ExemptJackpotKeysFromDampening: true,
+            ExemptKeycardsAndLimitedKeys: true,
             EnableQuestKeyBoost: true,
             QuestKeyBoostMultiplier: 3.0),
         LooseLoot: new LooseLootSettings(
@@ -639,10 +639,10 @@ public static class BalanceConstants
             FilingCabinetDrawer: 5.5,
             Safe: 8.0),
         TierRatios: new TierRatiosSettings(
-            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.90, SuperRare: 0.75, Apex: 0.50),
-            Keycard: new RarityWeightsSettings(NotExist: 0.85, Common: 0.85, Rare: 0.85, SuperRare: 0.85, Apex: 0.60),
-            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.85, SuperRare: 0.75, Apex: 0.55),
-            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.85, SuperRare: 0.85, Apex: 0.65)));
+            Key: new RarityWeightsSettings(NotExist: 1.0, Common: 1.0, Rare: 0.90, SuperRare: 0.75, UltraRare: 0.50),
+            Keycard: new RarityWeightsSettings(NotExist: 0.85, Common: 0.85, Rare: 0.85, SuperRare: 0.85, UltraRare: 0.60),
+            SafeKey: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.85, SuperRare: 0.75, UltraRare: 0.55),
+            SafeKeycard: new RarityWeightsSettings(NotExist: 0.0, Common: 0.0, Rare: 0.85, SuperRare: 0.85, UltraRare: 0.65)));
 
     /// <summary>Returns the canonical <see cref="PresetDefinition"/> for a built-in preset (fallback: <see cref="BalancedPreset"/>).</summary>
     public static PresetDefinition GetPresetDefinition(PresetName preset) => preset switch

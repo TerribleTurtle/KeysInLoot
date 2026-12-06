@@ -100,7 +100,7 @@
   //   - Counts Survived/Transit raids and Killed/MIA raids >= 3 minutes (ignores Left/Runner,
   //     < 3m deaths, FIKA spectators, and Headless hosts); saves per-profile counters in state/.
   //     Player Scav raids count for your active PMC quests while badLuckIncludeScavRaids is true.
-  //   - Leaves Colored/Storage Keycards & Marked keys out by default (set badLuckIncludeJackpotKeys:
+  //   - Leaves Colored/Storage Keycards & Marked keys out by default (set badLuckIncludeMarkedAndKeycards:
   //     true to include them); still covers Chekannaya 15 and 1-use progression keys.
   //   - Using PityLoot? Leave enableBadLuckProtection false, or disable key scaling in PityLoot
   //     so the two features don't double-stack.
@@ -110,7 +110,7 @@
   "badLuckStepPerRaid": 0.5,
   "badLuckMaxMultiplier": 5.0,
   "badLuckIncludeScavRaids": true,
-  "badLuckIncludeJackpotKeys": false,
+  "badLuckIncludeMarkedAndKeycards": false,
 
   // ==========================================================================
   // 3. SMART DYNAMIC RULES (null = USE PRESET DEFAULT, OR SET true/false/NUMBER)
@@ -133,11 +133,11 @@
   // ownedKeyMultiplier: Decimal 0.0-1.0 (NOT a percentage!):
   //   0.65 = 35% fewer owned duplicates (Balanced), 0.45 = 55% fewer (Casual),
   //   1.0 = off (Hardcore/Maniac), 0.0 = remove owned standard keys.
-  // 1-use keys are always spared. When exemptJackpotKeysFromDampening is true, all 13 Keycards,
+  // 1-use keys are always spared. When exemptKeycardsAndLimitedKeys is true, all 13 Keycards,
   // 29 limited 1..10-use keys, Chekannaya 15, and <=10-use modded keys are spared too.
   "enableOwnedKeyDampening": null,
   "ownedKeyMultiplier": null,
-  "exemptJackpotKeysFromDampening": null,
+  "exemptKeycardsAndLimitedKeys": null,
 
   // questKeyBoostMultiplier: >= 1.0 (null = preset: 2.0 Hardcore, 3.0 Balanced/Maniac, 4.0 Casual).
   "enableQuestKeyBoost": null,
@@ -197,7 +197,7 @@
   // Example: { "5780cf7f2459777de4559322": 25.0 } boosts Dorm room 314 marked key by 25x.
   // Scaling guide (rarer keys need HIGHER multipliers than Common keys in containers):
   //   - Common / Rare keys (or loose world spawns): 2.0 - 10.0 is plenty (100+ floods Jackets).
-  //   - Apex keys (Marked keys & Colored keycards): start 20x rarer, so use 25.0 - 100.0 for containers.
+  //   - Ultra Rare keys (Marked keys, Colored/Storage Keycards, Ref Hideout & top Streets keys): start 20x rarer, so use 25.0 - 100.0 for containers.
   //   Full scaling table: https://github.com/TerribleTurtle/KeysInLoot#exclude-or-boost-specific-keys
   // Applies on top of maxCombinedKeyMultiplier across containers and random world spawns
   // without lowering other keys' odds or inflating rare keys.
@@ -218,7 +218,7 @@
       "maxLevel": 42,
       "rareAtMin": 0.60,
       "superRareAtMin": 0.30,
-      "apexAtMin": 0.12,
+      "ultraRareAtMin": 0.12,
       "keycardAtMin": 0.20,
       "highTierAtMax": 1.25
     },
@@ -226,7 +226,7 @@
     "homeMapBoostMultiplier": 1.6,
     "enableOwnedKeyDampening": true,
     "ownedKeyMultiplier": 0.65,
-    "exemptJackpotKeysFromDampening": true,
+    "exemptKeycardsAndLimitedKeys": true,
     "enableQuestKeyBoost": true,
     "questKeyBoostMultiplier": 3.0,
     "enableLooseKeyBoost": true,
@@ -248,7 +248,8 @@
       "filingCabinetDrawer": 5.5,
       "safe": 3.5
     },
-    // Relative weights by key rarity tier.
+    // Relative weights by key rarity tier (common -> rare -> superRare -> ultraRare).
+    // "ultraRare" covers the 22 top-tier keys/keycards (Marked keys, Colored/Storage Keycards, Ref Hideout, and top Streets keys).
     // "notExist" applies to uncurated modded keys whose vanilla RarityPvE is "NotExist" or unrecognized.
     "tierRatios": {
       "key": {
@@ -256,28 +257,28 @@
         "common": 1.0,
         "rare": 0.55,
         "superRare": 0.22,
-        "apex": 0.05
+        "ultraRare": 0.05
       },
       "keycard": {
         "notExist": 0.15,
         "common": 0.15,
         "rare": 0.12,
         "superRare": 0.08,
-        "apex": 0.0
+        "ultraRare": 0.0
       },
       "safeKey": {
         "notExist": 0.0,
         "common": 0.0,
         "rare": 0.50,
         "superRare": 0.28,
-        "apex": 0.10
+        "ultraRare": 0.10
       },
       "safeKeycard": {
         "notExist": 0.0,
         "common": 0.0,
         "rare": 0.15,
         "superRare": 0.12,
-        "apex": 0.05
+        "ultraRare": 0.05
       }
     },
     "customContainerTargets": {}

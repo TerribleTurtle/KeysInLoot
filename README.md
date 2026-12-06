@@ -101,7 +101,7 @@ After 3 eligible dry raids without getting the key (`badLuckGraceRaids`), each d
 
 - What counts: Survived and Transit raids always count. Killed and MIA raids count once you spend at least 3 minutes in raid (Left, Runner, quick deaths, FIKA spectators, and Headless hosts are ignored). Player Scav raids count toward your active PMC quests by default (`badLuckIncludeScavRaids: true`).
 - What resets a streak: Extracting a Found-in-Raid copy, shipping one via BTR or Transit, dying with a newly found copy in your secure container (for quests that don't require Found-in-Raid), already owning enough copies before raid start, finishing the quest, or handing the key in mid-quest.
-- Jackpot keys: Colored and Storage Keycards plus all 7 Marked keys stay excluded by default (`badLuckIncludeJackpotKeys: false`). All 67 other quest keys stay covered, including *Chekannaya 15* and 1-use progression keys (*Rusted bloody*, *Car dealership closed*, *Labrys*, and *Labs access*).
+- Marked keys & Keycards: Colored and Storage Keycards plus all 7 Marked keys stay excluded by default (`badLuckIncludeMarkedAndKeycards: false`). All 67 other quest keys stay covered, including *Chekannaya 15* and 1-use progression keys (*Rusted bloody*, *Car dealership closed*, *Labrys*, and *Labs access*).
 - FIKA co-op: Uses the highest dry streak among squadmates who need the key. The boost pauses (without wiping personal streaks) if another active teammate owns a usable copy, unless the player who needs it still has an incomplete Found-in-Raid quest condition.
 
 ### Exclude or boost specific keys
@@ -119,7 +119,7 @@ Overrides work on every preset without shifting other keys' odds or touching 100
 
 Because all 217 keys share the pool and rare tiers start much lower, the same multiplier affects Common keys, Marked keys, and world spawns differently (typical 1.0x map Jacket on `Balanced`, Level 22+):
 
-| Multiplier | Common key (typical Jacket) | Marked / Apex key (typical Jacket) | 0.30% world spawn (15% cap) |
+| Multiplier | Common key (typical Jacket) | Marked / Ultra Rare key (typical Jacket) | 0.30% world spawn (15% cap) |
 | :---: | :---: | :---: | :---: |
 | `1.0` *(default)* | ~1 in 740 (0.14%) | ~1 in 14,800 (0.007%) | 1.1% |
 | `5.0` | ~1 in 150 (0.67%) | ~1 in 2,960 (0.03%) | 4.4% |

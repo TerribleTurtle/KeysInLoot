@@ -68,9 +68,10 @@
             "common",
             "rare",
             "superRare",
+            "ultraRare",
             "apex"
           ],
-          "description": "Curated 4-tier gameplay/economic rarity."
+          "description": "Curated 4-tier gameplay/economic rarity ('apex' accepted as a deprecated alias for 'ultraRare')."
         },
         "isMapEntryKey": {
           "type": "boolean",
@@ -78,7 +79,7 @@
         },
         "exemptFromDampening": {
           "type": "boolean",
-          "description": "True for consumable 1..10-use keys, Keycards, and select chase keys spared from anti-duplicate reduction when exemptJackpotKeysFromDampening is enabled (1-use keys are always spared regardless)."
+          "description": "True for consumable 1..10-use keys, Keycards, and select top-tier keys spared from anti-duplicate reduction when exemptKeycardsAndLimitedKeys is enabled (1-use keys are always spared regardless)."
         },
         "homeMaps": {
           "type": "array",

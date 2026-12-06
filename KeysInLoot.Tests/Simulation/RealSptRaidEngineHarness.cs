@@ -28,7 +28,7 @@ public enum RealRaidRarityBucket
     Common,
     Rare,
     SuperRare,
-    Apex,
+    UltraRare,
     Keycard
 }
 
@@ -36,25 +36,25 @@ public sealed record RealRaidRarityBreakdown(
     int Common,
     int Rare,
     int SuperRare,
-    int Apex,
+    int UltraRare,
     int Keycard)
 {
     public static readonly RealRaidRarityBreakdown Empty = new(0, 0, 0, 0, 0);
 
-    public int Total => Common + Rare + SuperRare + Apex + Keycard;
+    public int Total => Common + Rare + SuperRare + UltraRare + Keycard;
 
     public RealRaidRarityBreakdown Add(RealRaidRarityBreakdown other) => new(
         Common + other.Common,
         Rare + other.Rare,
         SuperRare + other.SuperRare,
-        Apex + other.Apex,
+        UltraRare + other.UltraRare,
         Keycard + other.Keycard);
 
     public RealRaidRarityBreakdown WithIncrement(RealRaidRarityBucket bucket, int delta = 1) => bucket switch
     {
         RealRaidRarityBucket.Rare => this with { Rare = Rare + delta },
         RealRaidRarityBucket.SuperRare => this with { SuperRare = SuperRare + delta },
-        RealRaidRarityBucket.Apex => this with { Apex = Apex + delta },
+        RealRaidRarityBucket.UltraRare => this with { UltraRare = UltraRare + delta },
         RealRaidRarityBucket.Keycard => this with { Keycard = Keycard + delta },
         _ => this with { Common = Common + delta }
     };
@@ -1028,7 +1028,7 @@ public sealed class RealSptRaidEngineHarness
                 ? RealRaidRarityBucket.Keycard
                 : kd.Rarity switch
                 {
-                    KeyRarity.Apex => RealRaidRarityBucket.Apex,
+                    KeyRarity.UltraRare => RealRaidRarityBucket.UltraRare,
                     KeyRarity.SuperRare => RealRaidRarityBucket.SuperRare,
                     KeyRarity.Rare => RealRaidRarityBucket.Rare,
                     _ => RealRaidRarityBucket.Common
@@ -1074,7 +1074,7 @@ public sealed class RealSptRaidEngineHarness
 
     private static string FormatRarityLabel(KeyRarity rarity) => rarity switch
     {
-        KeyRarity.Apex => "apex",
+        KeyRarity.UltraRare => "ultraRare",
         KeyRarity.SuperRare => "superRare",
         KeyRarity.Rare => "rare",
         KeyRarity.Common => "common",

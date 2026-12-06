@@ -111,7 +111,13 @@ public static class ConfigLoader
         KeysInLootConfig? parsed;
         try
         {
-            parsed = JsonSerializer.Deserialize<KeysInLootConfig>(existingText, JsoncOptions);
+            if (JsonNode.Parse(existingText, nodeOptions: null, JsoncDocumentOptions) is not JsonObject baseObj)
+            {
+                throw new JsonException("Expected a JSON object at config root.");
+            }
+
+            NormalizeLegacyConfigAliases(baseObj);
+            parsed = baseObj.Deserialize<KeysInLootConfig>(JsoncOptions);
         }
         catch (Exception ex)
         {
@@ -187,6 +193,8 @@ public static class ConfigLoader
             return baseConfig;
         }
 
+        NormalizeLegacyConfigAliases(baseObj);
+        NormalizeLegacyConfigAliases(userObj);
         MergeJsonObject(baseObj, userObj);
 
         try
@@ -207,6 +215,48 @@ public static class ConfigLoader
             logger?.Warning(
                 $"[KeysInLoot] Invalid setting value or type in {UserConfigFileName} ({ex.Message}); leaving files untouched and using {BaseConfigFileName}.");
             return baseConfig;
+        }
+    }
+
+    private static void NormalizeLegacyConfigAliases(JsonObject root)
+    {
+        MigrateLegacyProperty(root, "badLuckIncludeJackpotKeys", "badLuckIncludeMarkedAndKeycards");
+        MigrateLegacyProperty(root, "exemptJackpotKeysFromDampening", "exemptKeycardsAndLimitedKeys");
+
+        if (root["custom"] is JsonObject customObj)
+        {
+            MigrateLegacyProperty(customObj, "exemptJackpotKeysFromDampening", "exemptKeycardsAndLimitedKeys");
+
+            if (customObj["levelCurve"] is JsonObject levelCurveObj)
+            {
+                MigrateLegacyProperty(levelCurveObj, "apexAtMin", "ultraRareAtMin");
+            }
+
+            if (customObj["tierRatios"] is JsonObject tierRatiosObj)
+            {
+                string[] buckets = ["key", "keycard", "safeKey", "safeKeycard"];
+                foreach (string bucket in buckets)
+                {
+                    if (tierRatiosObj[bucket] is JsonObject bucketObj)
+                    {
+                        MigrateLegacyProperty(bucketObj, "apex", "ultraRare");
+                    }
+                }
+            }
+        }
+    }
+
+    private static void MigrateLegacyProperty(JsonObject obj, string legacyName, string canonicalName)
+    {
+        if (!obj.TryGetPropertyValue(legacyName, out JsonNode? legacyValue))
+        {
+            return;
+        }
+
+        obj.Remove(legacyName);
+        if (!obj.ContainsKey(canonicalName))
+        {
+            obj[canonicalName] = legacyValue;
         }
     }
 
@@ -341,7 +391,7 @@ public static class ConfigLoader
             BadLuckStepPerRaid: badLuckStep,
             BadLuckMaxMultiplier: badLuckMaxMult,
             BadLuckIncludeScavRaids: raw.BadLuckIncludeScavRaids,
-            BadLuckIncludeJackpotKeys: raw.BadLuckIncludeJackpotKeys);
+            BadLuckIncludeMarkedAndKeycards: raw.BadLuckIncludeMarkedAndKeycards);
     }
 
     private static ContainerDistributionSettings ResolveContainerDistribution(
@@ -427,9 +477,9 @@ public static class ConfigLoader
                            ?? (explicitOwnedMult.HasValue && ownedMult < BalanceConstants.NeutralMultiplier
                                ? true
                                : fallback.EnableOwnedKeyDampening);
-        bool exemptJackpots = raw.ExemptJackpotKeysFromDampening
-                              ?? custom?.ExemptJackpotKeysFromDampening
-                              ?? fallback.ExemptJackpotKeysFromDampening;
+        bool exemptKeycardsAndLimited = raw.ExemptKeycardsAndLimitedKeys
+                                        ?? custom?.ExemptKeycardsAndLimitedKeys
+                                        ?? fallback.ExemptKeycardsAndLimitedKeys;
 
         bool enableQuest = raw.EnableQuestKeyBoost ?? custom?.EnableQuestKeyBoost ?? fallback.EnableQuestKeyBoost;
         string questField = raw.QuestKeyBoostMultiplier.HasValue ? "questKeyBoostMultiplier" : "custom.questKeyBoostMultiplier";
@@ -447,7 +497,7 @@ public static class ConfigLoader
             HomeMapBoostMultiplier: homeMult,
             EnableOwnedKeyDampening: enableOwned,
             OwnedKeyMultiplier: ownedMult,
-            ExemptJackpotKeysFromDampening: exemptJackpots,
+            ExemptKeycardsAndLimitedKeys: exemptKeycardsAndLimited,
             EnableQuestKeyBoost: enableQuest,
             QuestKeyBoostMultiplier: questMult);
     }
@@ -817,7 +867,7 @@ public static class ConfigLoader
             MaxLevel: maxL,
             RareAtMin: SanitizeNonNegative(dto.RareAtMin ?? fallback.RareAtMin, fallback.RareAtMin, "custom.levelCurve.rareAtMin", logger),
             SuperRareAtMin: SanitizeNonNegative(dto.SuperRareAtMin ?? fallback.SuperRareAtMin, fallback.SuperRareAtMin, "custom.levelCurve.superRareAtMin", logger),
-            ApexAtMin: SanitizeNonNegative(dto.ApexAtMin ?? fallback.ApexAtMin, fallback.ApexAtMin, "custom.levelCurve.apexAtMin", logger),
+            UltraRareAtMin: SanitizeNonNegative(dto.UltraRareAtMin ?? fallback.UltraRareAtMin, fallback.UltraRareAtMin, "custom.levelCurve.ultraRareAtMin", logger),
             KeycardAtMin: SanitizeNonNegative(dto.KeycardAtMin ?? fallback.KeycardAtMin, fallback.KeycardAtMin, "custom.levelCurve.keycardAtMin", logger),
             HighTierAtMax: SanitizeNonNegative(dto.HighTierAtMax ?? fallback.HighTierAtMax, fallback.HighTierAtMax, "custom.levelCurve.highTierAtMax", logger));
     }
@@ -873,7 +923,7 @@ public static class ConfigLoader
             Common: SanitizeNonNegative(dto.Common ?? fallback.Common, fallback.Common, $"{scopePrefix}.common", logger),
             Rare: SanitizeNonNegative(dto.Rare ?? fallback.Rare, fallback.Rare, $"{scopePrefix}.rare", logger),
             SuperRare: SanitizeNonNegative(dto.SuperRare ?? fallback.SuperRare, fallback.SuperRare, $"{scopePrefix}.superRare", logger),
-            Apex: SanitizeNonNegative(dto.Apex ?? fallback.Apex, fallback.Apex, $"{scopePrefix}.apex", logger));
+            UltraRare: SanitizeNonNegative(dto.UltraRare ?? fallback.UltraRare, fallback.UltraRare, $"{scopePrefix}.ultraRare", logger));
     }
 
     private static List<ItemCountWeight>? SanitizeItemCounts(List<ItemCountWeight>? rawList)
@@ -951,7 +1001,7 @@ public static class ConfigLoader
         if (raw.HomeMapBoostMultiplier.HasValue) overrides.Add("homeMapBoostMultiplier");
         if (raw.EnableOwnedKeyDampening.HasValue) overrides.Add("enableOwnedKeyDampening");
         if (raw.OwnedKeyMultiplier.HasValue) overrides.Add("ownedKeyMultiplier");
-        if (raw.ExemptJackpotKeysFromDampening.HasValue) overrides.Add("exemptJackpotKeysFromDampening");
+        if (raw.ExemptKeycardsAndLimitedKeys.HasValue) overrides.Add("exemptKeycardsAndLimitedKeys");
         if (raw.EnableQuestKeyBoost.HasValue) overrides.Add("enableQuestKeyBoost");
         if (raw.QuestKeyBoostMultiplier.HasValue) overrides.Add("questKeyBoostMultiplier");
         if (raw.EnableLooseKeyBoost.HasValue) overrides.Add("enableLooseKeyBoost");
