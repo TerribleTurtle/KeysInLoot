@@ -107,7 +107,7 @@ public sealed class BadLuckProtectionTests
         string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_blp_route_{Guid.NewGuid():N}");
         try
         {
-            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
             var env = snapshot.CreateFreshEnvironment();
 
             var bunkhouseId = new MongoId("5938144586f77473c2087145"); // Bad Rep Evidence (FindItem, non-FiR, 1-copy)
@@ -444,7 +444,7 @@ public sealed class BadLuckProtectionTests
         string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_blp_feat_{Guid.NewGuid():N}");
         try
         {
-            var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
             var env = snapshot.CreateFreshEnvironment();
 
             var dorm303Id = new MongoId("593aa4be86f77457f56379f8");    // Trust Regain (non-FiR)
@@ -753,7 +753,7 @@ public sealed class BadLuckProtectionTests
         }
 
         // 3. Inline BLP tag in RaidLootReceiptFeature stays strictly <= 25 lines
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = snapshot.CreateFreshEnvironment();
         var cfgProvider = new ConfigProvider(
             ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Balanced", EnableBadLuckProtection = true, DebugLogs = true }),

@@ -5,6 +5,7 @@
     <OutputType>Library</OutputType>
     <Version>2.2.0</Version>
     <Authors>MusicManiac, Solethia, TerribleTurtle</Authors>
+    <Copyright>Copyright (c) 2024 MusicManiac; Copyright (c) 2026 TerribleTurtle</Copyright>
     <OutputPath>..\dist\SPT_Runtime\user\mods\KeysInLoot\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>

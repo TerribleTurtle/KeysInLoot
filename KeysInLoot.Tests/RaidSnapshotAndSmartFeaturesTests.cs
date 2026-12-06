@@ -155,7 +155,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
     [Fact]
     public async Task OwnedDampening_And_ActiveQuestBoost_ShouldRespectSquadIntersectionMultiKeyQuestsAndStackCap()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
 
         // Find a multi-key quest from the curated catalog (e.g. The Cult Part 2 / Spa Tour Part 4)
@@ -1442,7 +1442,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
     [Fact]
     public async Task PostLoadDurabilityMutation_ShouldKeepOwnedKeyDampening_WeightPipeline_AndLooseLootConsistentWithLiveTemplateTable()
     {
-        var dbSnapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var dbSnapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = dbSnapshot.CreateFreshEnvironment();
 
         var unknownKeyId = new MongoId("593962ca86f774068014d9af"); // curated 1-use Unknown key (ExemptFromDampening: true)
@@ -1648,7 +1648,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
     [Fact]
     public async Task ManiacSmartRules_ShouldKeepUnthrottledRatesAcrossWipe_PreserveHomeAndQuestHelpersWithZeroClampHits_AndSupportOptInAntiDupe()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Maniac");
         ResolvedSettings maniac = ctx.ConfigProvider.Settings;
         Assert.Equal("Maniac", maniac.Preset.ToString());
@@ -1705,7 +1705,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
     [Fact]
     public async Task WishlistKeyBoost_And_RaidSnapshotProvider_ShouldFilterCatalogWishlist_PauseWhenOwnedOrWorn_EnforceTargetEligible8KeyTaper_AndProtectFikaSquads()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = snapshot.CreateFreshEnvironment();
         var cfgProvider = new ConfigProvider(
             ConfigLoader.Resolve(new KeysInLootConfig
@@ -1896,7 +1896,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
     [Fact]
     public void QuestDiscovery_And_MidQuestHandoverSync_ShouldUnionFindAndHandoverQuests_IgnoreSellToTrader_AndSkipCompletedHandoversOnly()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = snapshot.CreateFreshEnvironment();
 
         // Curated keys & modded key

@@ -1,8 +1,8 @@
-using System.IO.Compression;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using KeysInLoot.Core;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
@@ -352,145 +352,361 @@ public sealed record InMemorySptEnvironment(
 
 public static class SptDatabaseLoader
 {
-    private static SptDatabaseSnapshot? _cachedGoldenSnapshot;
+    private static SptDatabaseSnapshot? _cachedSyntheticSnapshot;
     private static readonly Dictionary<string, SptDatabaseSnapshot> _cachedLiveSnapshots = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object _sync = new();
 
-    public static SptDatabaseSnapshot LoadGoldenFixture(string? fixturePath = null)
+    /// <summary>
+    /// Builds a self-contained synthetic <see cref="SptDatabaseSnapshot"/> in memory for CI unit and
+    /// simulation tests using only synthetic barter/container/spawnpoint data plus the mod's own embedded
+    /// <c>default_key_catalog.jsonc</c> key IDs (zero redistributed SPT/EFT database files).
+    /// </summary>
+    public static SptDatabaseSnapshot LoadSyntheticFixture()
     {
         lock (_sync)
         {
-            if (fixturePath == null && _cachedGoldenSnapshot != null)
+            if (_cachedSyntheticSnapshot != null)
             {
-                return _cachedGoldenSnapshot;
+                return _cachedSyntheticSnapshot;
             }
 
-            string resolvedPath = fixturePath
-                ?? System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "spt416_golden_fixture.json.gz");
+            var rootId = new MongoId("54009119af1c881c07000029");
+            var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+            var dorm314KeyId = new MongoId("5780cf7f2459777de4559322");
+            var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");
+            var labsAccessCardId = new MongoId("5c94bbff86f7747ee735c08f");
+            var gpuTemplateId = new MongoId("57347ca924597744596b4e71");
+            var staticWeaponTemplateId = new MongoId("5d52cc5ba4b9367408500062");
+            var therapistTraderId = new MongoId("54cb57776803fa99248b456e");
 
-            if (!File.Exists(resolvedPath))
+            var relaxationKeyId = new MongoId("6582dbf0b8d7830efc45016f");
+            var skybridgeKeyId = new MongoId("63a39e1d234195315d4020bd");
+            var labsResidentialKeyId = new MongoId("6711039f9e648049e50b3307");
+
+            var items = new List<ItemMetadata>(280);
+            var dims = new Dictionary<MongoId, (int Width, int Height)>(280);
+
+            void AddItem(ItemMetadata meta)
             {
-                throw new FileNotFoundException($"Golden SPT fixture not found at {resolvedPath}");
+                items.Add(meta);
+                dims[meta.Id] = (Math.Max(1, meta.Width), Math.Max(1, meta.Height));
             }
 
-            using var fs = File.OpenRead(resolvedPath);
-            using var gz = new GZipStream(fs, CompressionMode.Decompress);
-            var dto = JsonSerializer.Deserialize<GoldenFixtureDto>(gz)
-                ?? throw new InvalidDataException("Failed to deserialize golden SPT fixture.");
+            // 1. Baseclass Node hierarchy
+            AddItem(new ItemMetadata(rootId, rootId, "Node", false, null, 1, 1, null, null, null, null, null));
+            AddItem(new ItemMetadata(BalanceConstants.KeyRootBaseclassId, rootId, "Node", false, null, 1, 1, null, null, null, null, null));
+            AddItem(new ItemMetadata(BalanceConstants.KeyMechanicalBaseclassId, BalanceConstants.KeyRootBaseclassId, "Node", false, null, 1, 1, null, null, null, null, null));
+            AddItem(new ItemMetadata(BalanceConstants.KeycardBaseclassId, BalanceConstants.KeyRootBaseclassId, "Node", false, null, 1, 1, null, null, null, null, null));
 
-            var items = new List<ItemMetadata>(dto.Items.Count);
-            var dims = new Dictionary<MongoId, (int Width, int Height)>(dto.Items.Count);
-            var idByIndex = new MongoId[dto.Items.Count];
-            var rootFallback = new MongoId("54009119af1c881c07000029");
+            // 2. Currencies & test-referenced non-key templates
+            AddItem(new ItemMetadata(BalanceConstants.RoubleTemplateId, rootId, "Item", false, "Common", 1, 1, 1.0, null, null, null, null));
+            AddItem(new ItemMetadata(BalanceConstants.DollarTemplateId, rootId, "Item", false, "Common", 1, 1, 1.0, null, null, null, null));
+            AddItem(new ItemMetadata(BalanceConstants.EuroTemplateId, rootId, "Item", false, "Common", 1, 1, 1.0, null, null, null, null));
+            AddItem(new ItemMetadata(gpuTemplateId, rootId, "Item", false, "Superrare", 2, 1, 250_000.0, 450_000.0, null, null, null));
+            AddItem(new ItemMetadata(staticWeaponTemplateId, rootId, "Item", false, "Common", 1, 1, 10_000.0, null, null, null, null));
 
-            for (int i = 0; i < dto.Items.Count; i++)
+            // 3. 24 synthetic 1x1 non-key barter items for container pools
+            var syntheticBarterIds = new List<MongoId>(24);
+            for (int i = 1; i <= 24; i++)
             {
-                var entry = dto.Items[i];
-                var id = new MongoId(entry.Id);
-                var parent = string.IsNullOrWhiteSpace(entry.Parent) ? rootFallback : new MongoId(entry.Parent);
-                idByIndex[i] = id;
-                dims[id] = (Math.Max(1, entry.W), Math.Max(1, entry.H));
-
-                items.Add(new ItemMetadata(
-                    id,
-                    parent,
-                    entry.Type,
-                    entry.Quest,
-                    entry.Rarity,
-                    Math.Max(1, entry.W),
-                    Math.Max(1, entry.H),
-                    entry.Hb,
-                    entry.Flea,
-                    entry.CellsH,
-                    entry.CellsV,
-                    entry.MaxCount,
-                    entry.MaxUses));
+                var barterId = new MongoId($"f000000000000000000000{i:x2}");
+                syntheticBarterIds.Add(barterId);
+                AddItem(new ItemMetadata(barterId, rootId, "Item", false, "Common", 1, 1, 5_000.0, 7_500.0, null, null, null));
             }
 
-            var lootLimits = new Dictionary<string, IReadOnlyDictionary<MongoId, int>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (mapKey, mapDict) in dto.LootMaxSpawnLimits)
+            // 4. Container templates (9 calibrated targets + cash-only SafeBank)
+            AddItem(new ItemMetadata(BalanceConstants.StandardJacketTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 2, 2, 1));
+            AddItem(new ItemMetadata(BalanceConstants.LabyrinthJacketTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 2, 2, 1));
+            AddItem(new ItemMetadata(BalanceConstants.StandardDuffleBagTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 4, 3, 3));
+            AddItem(new ItemMetadata(BalanceConstants.AdvancedDuffleBagTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 4, 3, 4));
+            AddItem(new ItemMetadata(BalanceConstants.StandardDeadScavTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 4, 4, 5));
+            AddItem(new ItemMetadata(BalanceConstants.LabyrinthDeadScavTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 4, 4, 5));
+            AddItem(new ItemMetadata(BalanceConstants.FilingCabinetDrawerTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 2, 2, 1));
+            AddItem(new ItemMetadata(BalanceConstants.StandardSafeTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 3, 3, 4));
+            AddItem(new ItemMetadata(BalanceConstants.TerragroupSafeTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 3, 3, 4));
+            AddItem(new ItemMetadata(BalanceConstants.ExcludedCashOnlyTellerSafeBankId, rootId, "Item", false, "Common", 1, 1, null, null, 2, 2, 2));
+
+            // 5. Hydrate 217 curated key templates from the mod's own embedded default_key_catalog.jsonc
+            var shorelineDampenableKeys = new List<MongoId>();
+            MongoId? sampleCommonKeyId = null;
+
+            using (Stream catalogStream = typeof(BalanceConstants).Assembly
+                       .GetManifestResourceStream(BalanceConstants.EmbeddedDefaultCatalogResourceName)
+                   ?? throw new InvalidOperationException($"Embedded catalog resource '{BalanceConstants.EmbeddedDefaultCatalogResourceName}' was not found."))
+            using (var doc = JsonDocument.Parse(catalogStream, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }))
             {
-                lootLimits[mapKey] = mapDict.ToDictionary(kvp => new MongoId(kvp.Key), kvp => kvp.Value);
+                foreach (JsonElement entry in doc.RootElement.GetProperty("keys").EnumerateArray())
+                {
+                    var keyId = new MongoId(entry.GetProperty("id").GetString()!);
+                    string kind = entry.GetProperty("kind").GetString()!;
+                    string rarity = entry.GetProperty("rarity").GetString()!;
+                    bool isMapEntry = entry.GetProperty("isMapEntryKey").GetBoolean();
+                    bool exempt = entry.GetProperty("exemptFromDampening").GetBoolean();
+
+                    MongoId parentId = string.Equals(kind, "keycard", StringComparison.OrdinalIgnoreCase)
+                        ? BalanceConstants.KeycardBaseclassId
+                        : BalanceConstants.KeyMechanicalBaseclassId;
+
+                    string rarityPvE = rarity switch
+                    {
+                        "common" => "Common",
+                        "rare" => "Rare",
+                        _ => "Superrare"
+                    };
+
+                    double hbPrice = keyId == labsAccessCardId
+                        ? 63_000.0
+                        : rarity switch
+                        {
+                            "common" => 15_000.0,
+                            "rare" => 55_000.0,
+                            "superRare" => 160_000.0,
+                            _ => 650_000.0
+                        };
+
+                    double fleaPrice = keyId == labsAccessCardId ? 166_500.0 : hbPrice * 1.5;
+                    int maxUses = isMapEntry ? 1 : (exempt ? 10 : 40);
+
+                    AddItem(new ItemMetadata(
+                        keyId,
+                        parentId,
+                        "Item",
+                        false,
+                        rarityPvE,
+                        1,
+                        1,
+                        hbPrice,
+                        fleaPrice,
+                        null,
+                        null,
+                        null,
+                        maxUses));
+
+                    if (!sampleCommonKeyId.HasValue && string.Equals(rarity, "common", StringComparison.OrdinalIgnoreCase) && !exempt)
+                    {
+                        sampleCommonKeyId = keyId;
+                    }
+
+                    if (string.Equals(kind, "key", StringComparison.OrdinalIgnoreCase) && !exempt && shorelineDampenableKeys.Count < 8)
+                    {
+                        foreach (JsonElement mapEl in entry.GetProperty("homeMaps").EnumerateArray())
+                        {
+                            if (string.Equals(mapEl.GetString(), "Shoreline", StringComparison.OrdinalIgnoreCase))
+                            {
+                                shorelineDampenableKeys.Add(keyId);
+                                break;
+                            }
+                        }
+                    }
+                }
             }
 
-            var traders = new Dictionary<MongoId, RawTraderAssortSnapshot>(dto.Traders.Count);
-            foreach (var (traderIdStr, tDto) in dto.Traders)
+            MongoId fillerCommonKey = sampleCommonKeyId ?? dorm206KeyId;
+
+            List<(MongoId Tpl, double RelativeProbability)> BuildBarterDistribution(double totalNonKeyWeight)
             {
-                var tItems = tDto.Items
-                    .Select(i => (new MongoId(i.Id), new MongoId(i.Tpl), i.ParentId, i.SlotId))
-                    .ToList();
-                var tBarter = tDto.BarterScheme.ToDictionary(
-                    kvp => new MongoId(kvp.Key),
-                    kvp => (IReadOnlyList<IReadOnlyList<(MongoId Template, double Count)>>)kvp.Value
-                        .Select(grp => (IReadOnlyList<(MongoId Template, double Count)>)grp
-                            .Select(b => (new MongoId(b.Tpl), b.Count))
-                            .ToList())
-                        .ToList());
-                var tLoyal = tDto.LoyalLevelItems.ToDictionary(kvp => new MongoId(kvp.Key), kvp => kvp.Value);
-                traders[new MongoId(traderIdStr)] = new RawTraderAssortSnapshot(tItems, tBarter, tLoyal);
+                double each = totalNonKeyWeight / syntheticBarterIds.Count;
+                var list = new List<(MongoId, double)>(syntheticBarterIds.Count + 2);
+                foreach (MongoId id in syntheticBarterIds)
+                {
+                    list.Add((id, each));
+                }
+
+                return list;
             }
+
+            RawContainerPool BuildJacketPool(bool isBigmap)
+            {
+                var dist = BuildBarterDistribution(95.0);
+                dist.Add((fillerCommonKey, 5.0));
+                List<(int Count, double RelativeProbability)> counts = isBigmap
+                    ? [(1, 928.0), (2, 72.0)]
+                    : [(1, 100.0)];
+                return new RawContainerPool(counts, dist);
+            }
+
+            RawContainerPool BuildDufflePool()
+            {
+                var dist = BuildBarterDistribution(99.5);
+                dist.Add((fillerCommonKey, 0.5));
+                return new RawContainerPool([(2, 100.0)], dist);
+            }
+
+            RawContainerPool BuildDeadScavPool(bool isBigmap)
+            {
+                if (isBigmap)
+                {
+                    var dist = BuildBarterDistribution(94.806);
+                    dist.Add((unknownKeyId, 5.194));
+                    return new RawContainerPool([(3, 100.0)], dist);
+                }
+
+                var stdDist = BuildBarterDistribution(96.67);
+                stdDist.Add((fillerCommonKey, 3.33));
+                return new RawContainerPool([(3, 100.0)], stdDist);
+            }
+
+            RawContainerPool BuildDrawerPool() =>
+                new([(1, 100.0)], BuildBarterDistribution(100.0));
+
+            RawContainerPool BuildSafePool()
+            {
+                var dist = BuildBarterDistribution(80.0);
+                dist.Add((BalanceConstants.RoubleTemplateId, 12.0));
+                dist.Add((BalanceConstants.DollarTemplateId, 4.0));
+                dist.Add((BalanceConstants.EuroTemplateId, 4.0));
+                return new RawContainerPool([(3, 100.0)], dist);
+            }
+
+            RawContainerPool BuildSafeBankPool() =>
+                new(
+                    [(2, 100.0)],
+                    [
+                        (BalanceConstants.RoubleTemplateId, 60.0),
+                        (BalanceConstants.DollarTemplateId, 20.0),
+                        (BalanceConstants.EuroTemplateId, 20.0)
+                    ]);
+
+            // 6. All 13 playable maps with synthetic static pools & loose spawnpoints
+            (string Folder, string BaseId)[] playableMaps =
+            [
+                ("bigmap", "bigmap"),
+                ("factory4_day", "factory4_day"),
+                ("factory4_night", "factory4_night"),
+                ("interchange", "Interchange"),
+                ("laboratory", "laboratory"),
+                ("labyrinth", "Labyrinth"),
+                ("lighthouse", "Lighthouse"),
+                ("rezervbase", "RezervBase"),
+                ("sandbox", "Sandbox"),
+                ("sandbox_high", "Sandbox_high"),
+                ("shoreline", "Shoreline"),
+                ("tarkovstreets", "TarkovStreets"),
+                ("woods", "Woods")
+            ];
 
             var locations = new Dictionary<string, RawLocationSnapshot>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (locKey, locDto) in dto.Locations)
+            foreach (var (folder, baseId) in playableMaps)
             {
-                var containers = new Dictionary<MongoId, RawContainerPool>(locDto.Containers.Count);
-                foreach (var (cidStr, cDto) in locDto.Containers)
+                bool isBigmap = string.Equals(folder, "bigmap", StringComparison.OrdinalIgnoreCase);
+                bool isLabyrinth = string.Equals(folder, "labyrinth", StringComparison.OrdinalIgnoreCase);
+                bool isStreets = string.Equals(folder, "tarkovstreets", StringComparison.OrdinalIgnoreCase);
+                bool isShoreline = string.Equals(folder, "shoreline", StringComparison.OrdinalIgnoreCase);
+
+                var containers = new Dictionary<MongoId, RawContainerPool>
                 {
-                    var cid = new MongoId(cidStr);
-                    var countDist = cDto.ItemCountDistribution
-                        .Select(pair => ((int)Math.Round(pair[0]), pair[1]))
-                        .ToList();
-                    var itemDist = cDto.ItemDistribution
-                        .Select(pair => (idByIndex[(int)Math.Round(pair[0])], pair[1]))
-                        .ToList();
-                    containers[cid] = new RawContainerPool(countDist, itemDist);
+                    [isLabyrinth ? BalanceConstants.LabyrinthJacketTemplateId : BalanceConstants.StandardJacketTemplateId] = BuildJacketPool(isBigmap),
+                    [BalanceConstants.StandardDuffleBagTemplateId] = BuildDufflePool(),
+                    [BalanceConstants.AdvancedDuffleBagTemplateId] = BuildDufflePool(),
+                    [isLabyrinth ? BalanceConstants.LabyrinthDeadScavTemplateId : BalanceConstants.StandardDeadScavTemplateId] = BuildDeadScavPool(isBigmap),
+                    [BalanceConstants.FilingCabinetDrawerTemplateId] = BuildDrawerPool(),
+                    [BalanceConstants.StandardSafeTemplateId] = BuildSafePool(),
+                    [BalanceConstants.TerragroupSafeTemplateId] = BuildSafePool()
+                };
+
+                if (isStreets)
+                {
+                    containers[BalanceConstants.ExcludedCashOnlyTellerSafeBankId] = BuildSafeBankPool();
                 }
 
-                var looseList = new List<RawLooseSpawnpoint>(locDto.LooseSpawnpoints.Count);
-                foreach (var spDto in locDto.LooseSpawnpoints)
+                var looseSpawnpoints = new List<RawLooseSpawnpoint>();
+                if (isBigmap)
                 {
-                    var spItems = spDto.Items
-                        .Select(it => new RawLooseItemEntry(
-                            it.Id,
-                            new MongoId(it.Tpl),
-                            it.ParentId,
-                            it.SlotId,
-                            it.ComposedKey))
-                        .ToList();
-                    var spDist = spDto.Dist
-                        .Select(d => (d.Key, d.RelProb))
-                        .ToList();
-                    looseList.Add(new RawLooseSpawnpoint(
-                        spDto.LocationId,
-                        spDto.Probability,
-                        spDto.TemplateId,
-                        spDto.IsAlwaysSpawn,
-                        spItems,
-                        spDist));
+                    looseSpawnpoints.Add(new RawLooseSpawnpoint(
+                        "synth_bigmap_mixed_01",
+                        0.08,
+                        "synth_mixed_template_01",
+                        false,
+                        [
+                            new RawLooseItemEntry("f20000000000000000000001", dorm314KeyId, null, null, "ck_key"),
+                            new RawLooseItemEntry("f20000000000000000000002", gpuTemplateId, null, null, "ck_gpu")
+                        ],
+                        [
+                            ("ck_key", 1.0),
+                            ("ck_gpu", 9.0)
+                        ]));
+
+                    looseSpawnpoints.Add(new RawLooseSpawnpoint(
+                        "synth_bigmap_key_01",
+                        0.002,
+                        "synth_pure_key_template_01",
+                        false,
+                        [
+                            new RawLooseItemEntry("f20000000000000000000003", dorm206KeyId, null, null, "ck_pure_key")
+                        ],
+                        [
+                            ("ck_pure_key", 1.0)
+                        ]));
+                }
+                else if (isShoreline)
+                {
+                    for (int idx = 0; idx < shorelineDampenableKeys.Count; idx++)
+                    {
+                        MongoId sKey = shorelineDampenableKeys[idx];
+                        string num = (idx + 1).ToString("D2", CultureInfo.InvariantCulture);
+                        string itemHex = $"f300000000000000000000{idx + 1:x2}";
+                        string ck = $"ck_shoreline_{num}";
+                        looseSpawnpoints.Add(new RawLooseSpawnpoint(
+                            $"synth_shoreline_key_{num}",
+                            0.003 + (idx * 0.001),
+                            $"synth_shoreline_tpl_{num}",
+                            false,
+                            [
+                                new RawLooseItemEntry(itemHex, sKey, null, null, ck)
+                            ],
+                            [
+                                (ck, 1.0)
+                            ]));
+                    }
                 }
 
-                locations[locKey] = new RawLocationSnapshot(locKey, locDto.BaseId, locDto.HasStaticLoot, containers, looseList);
+                locations[folder] = new RawLocationSnapshot(folder, baseId, true, containers, looseSpawnpoints);
             }
 
-            var snapshot = new SptDatabaseSnapshot
+            // 7. Single-copy world-spawn limits (Relaxation, Skybridge, Labs residential)
+            var lootLimits = new Dictionary<string, IReadOnlyDictionary<MongoId, int>>(StringComparer.OrdinalIgnoreCase)
             {
-                SourceLabel = $"GoldenFixture (SPT {dto.SptVersion})",
+                ["tarkovstreets"] = new Dictionary<MongoId, int>
+                {
+                    [relaxationKeyId] = 1,
+                    [skybridgeKeyId] = 1
+                },
+                ["laboratory"] = new Dictionary<MongoId, int>
+                {
+                    [labsResidentialKeyId] = 1
+                }
+            };
+
+            // 8. Synthetic Therapist assort with Labs Access Card (166,500 RUB)
+            var assortItemId = new MongoId("f10000000000000000000001");
+            var traders = new Dictionary<MongoId, RawTraderAssortSnapshot>
+            {
+                [therapistTraderId] = new RawTraderAssortSnapshot(
+                    [(assortItemId, labsAccessCardId, "hideout", "hideout")],
+                    new Dictionary<MongoId, IReadOnlyList<IReadOnlyList<(MongoId Template, double Count)>>>
+                    {
+                        [assortItemId] = [[(BalanceConstants.RoubleTemplateId, 166_500.0)]]
+                    },
+                    new Dictionary<MongoId, int>
+                    {
+                        [assortItemId] = 4
+                    })
+            };
+
+            _cachedSyntheticSnapshot = new SptDatabaseSnapshot
+            {
+                SourceLabel = "SyntheticFixture",
                 Items = items,
-                Blacklist = dto.Blacklist.Select(x => new MongoId(x)).ToHashSet(),
-                LootableItemBlacklist = dto.LootableItemBlacklist.Select(x => new MongoId(x)).ToHashSet(),
-                FenceBlacklist = dto.FenceBlacklist.Select(x => new MongoId(x)).ToHashSet(),
+                Blacklist = new HashSet<MongoId>(),
+                LootableItemBlacklist = new HashSet<MongoId>(),
+                FenceBlacklist = new HashSet<MongoId>(),
                 LootMaxSpawnLimits = lootLimits,
                 Traders = traders,
                 Locations = locations,
                 ItemDimensions = dims
             };
 
-            if (fixturePath == null)
-            {
-                _cachedGoldenSnapshot = snapshot;
-            }
-
-            return snapshot;
+            return _cachedSyntheticSnapshot;
         }
     }
 
@@ -830,182 +1046,5 @@ public static class SptDatabaseLoader
         {
             (pricesTable ?? table.Prices)[id] = fleaPrice.Value;
         }
-    }
-
-    private sealed class GoldenFixtureDto
-    {
-        [JsonPropertyName("sptVersion")]
-        public string SptVersion { get; set; } = string.Empty;
-
-        [JsonPropertyName("blacklist")]
-        public List<string> Blacklist { get; set; } = [];
-
-        [JsonPropertyName("lootableItemBlacklist")]
-        public List<string> LootableItemBlacklist { get; set; } = [];
-
-        [JsonPropertyName("fenceBlacklist")]
-        public List<string> FenceBlacklist { get; set; } = [];
-
-        [JsonPropertyName("lootMaxSpawnLimits")]
-        public Dictionary<string, Dictionary<string, int>> LootMaxSpawnLimits { get; set; } = new();
-
-        [JsonPropertyName("traders")]
-        public Dictionary<string, GoldenTraderDto> Traders { get; set; } = new();
-
-        [JsonPropertyName("items")]
-        public List<GoldenItemDto> Items { get; set; } = [];
-
-        [JsonPropertyName("locations")]
-        public Dictionary<string, GoldenLocationDto> Locations { get; set; } = new();
-    }
-
-    private sealed class GoldenTraderDto
-    {
-        [JsonPropertyName("items")]
-        public List<GoldenAssortItemDto> Items { get; set; } = [];
-
-        [JsonPropertyName("barterScheme")]
-        public Dictionary<string, List<List<GoldenBarterEntryDto>>> BarterScheme { get; set; } = new();
-
-        [JsonPropertyName("loyalLevelItems")]
-        public Dictionary<string, int> LoyalLevelItems { get; set; } = new();
-    }
-
-    private sealed class GoldenAssortItemDto
-    {
-        [JsonPropertyName("id")]
-        public string Id { get; set; } = string.Empty;
-
-        [JsonPropertyName("tpl")]
-        public string Tpl { get; set; } = string.Empty;
-
-        [JsonPropertyName("parentId")]
-        public string ParentId { get; set; } = "hideout";
-
-        [JsonPropertyName("slotId")]
-        public string SlotId { get; set; } = "hideout";
-    }
-
-    private sealed class GoldenBarterEntryDto
-    {
-        [JsonPropertyName("count")]
-        public double Count { get; set; }
-
-        [JsonPropertyName("_tpl")]
-        public string Tpl { get; set; } = string.Empty;
-    }
-
-    private sealed class GoldenItemDto
-    {
-        [JsonPropertyName("id")]
-        public string Id { get; set; } = string.Empty;
-
-        [JsonPropertyName("parent")]
-        public string Parent { get; set; } = string.Empty;
-
-        [JsonPropertyName("type")]
-        public string Type { get; set; } = "Item";
-
-        [JsonPropertyName("w")]
-        public int W { get; set; } = 1;
-
-        [JsonPropertyName("h")]
-        public int H { get; set; } = 1;
-
-        [JsonPropertyName("quest")]
-        public bool Quest { get; set; }
-
-        [JsonPropertyName("rarity")]
-        public string? Rarity { get; set; }
-
-        [JsonPropertyName("hb")]
-        public double? Hb { get; set; }
-
-        [JsonPropertyName("flea")]
-        public double? Flea { get; set; }
-
-        [JsonPropertyName("cellsH")]
-        public int? CellsH { get; set; }
-
-        [JsonPropertyName("cellsV")]
-        public int? CellsV { get; set; }
-
-        [JsonPropertyName("maxCount")]
-        public int? MaxCount { get; set; }
-
-        [JsonPropertyName("maxUses")]
-        public int? MaxUses { get; set; }
-    }
-
-    private sealed class GoldenLocationDto
-    {
-        [JsonPropertyName("baseId")]
-        public string? BaseId { get; set; }
-
-        [JsonPropertyName("hasStaticLoot")]
-        public bool HasStaticLoot { get; set; }
-
-        [JsonPropertyName("containers")]
-        public Dictionary<string, GoldenContainerDto> Containers { get; set; } = new();
-
-        [JsonPropertyName("looseSpawnpoints")]
-        public List<GoldenLooseSpawnpointDto> LooseSpawnpoints { get; set; } = [];
-    }
-
-    private sealed class GoldenContainerDto
-    {
-        [JsonPropertyName("itemCountDistribution")]
-        public List<double[]> ItemCountDistribution { get; set; } = [];
-
-        [JsonPropertyName("itemDistribution")]
-        public List<double[]> ItemDistribution { get; set; } = [];
-    }
-
-    private sealed class GoldenLooseSpawnpointDto
-    {
-        [JsonPropertyName("locationId")]
-        public string LocationId { get; set; } = string.Empty;
-
-        [JsonPropertyName("probability")]
-        public double Probability { get; set; }
-
-        [JsonPropertyName("templateId")]
-        public string TemplateId { get; set; } = string.Empty;
-
-        [JsonPropertyName("isAlwaysSpawn")]
-        public bool IsAlwaysSpawn { get; set; }
-
-        [JsonPropertyName("items")]
-        public List<GoldenLooseItemDto> Items { get; set; } = [];
-
-        [JsonPropertyName("dist")]
-        public List<GoldenLooseDistDto> Dist { get; set; } = [];
-    }
-
-    private sealed class GoldenLooseItemDto
-    {
-        [JsonPropertyName("id")]
-        public string Id { get; set; } = string.Empty;
-
-        [JsonPropertyName("tpl")]
-        public string Tpl { get; set; } = string.Empty;
-
-        [JsonPropertyName("parentId")]
-        public string? ParentId { get; set; }
-
-        [JsonPropertyName("slotId")]
-        public string? SlotId { get; set; }
-
-        [JsonPropertyName("composedKey")]
-        public string? ComposedKey { get; set; }
-    }
-
-    private sealed class GoldenLooseDistDto
-    {
-        [JsonPropertyName("key")]
-        public string Key { get; set; } = string.Empty;
-
-        [JsonPropertyName("relProb")]
-        public double RelProb { get; set; }
     }
 }

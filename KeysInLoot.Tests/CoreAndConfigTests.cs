@@ -386,7 +386,7 @@ public sealed class CoreAndConfigTests
     [Fact]
     public void SptDependencyInjectionContainer_ShouldForwardSameSingletonInstancesAcrossInterfacesAndConcreteTypes()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = snapshot.CreateFreshEnvironment();
 
         using ServiceProvider provider = BuildDiProvider(env, includeRagfairConfig: true, includeSeasonalEventService: true);
@@ -1081,7 +1081,7 @@ public sealed class CoreAndConfigTests
     [Fact]
     public void KeyCatalog_ShouldFallbackToEmbedded_WarnOnTyposAndBadEnums_ExcludeOneRubAndGuardCycles()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_cat_test_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try
@@ -1187,7 +1187,7 @@ public sealed class CoreAndConfigTests
     [Fact]
     public async Task KeyCatalog_ShouldHydrate217Curated4TierKeys_RespectSvmDurability_AndClassifyModdedKeys()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
 
         Assert.Equal(217, ctx.KeyCatalog.Keys.Count);
@@ -1245,7 +1245,7 @@ public sealed class CoreAndConfigTests
     [Fact]
     public void KeyCatalog_HomeMaps_ShouldUseValidMapIds_AndMatchVerifiedDoorUnlockLocations()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = snapshot.CreateFreshEnvironment();
         var cfg = new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig()), AppContext.BaseDirectory);
         var (logger, recorder) = TestLoggerProxy.CreateRecording<KeyCatalog>();

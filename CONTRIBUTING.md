@@ -29,7 +29,7 @@ Build the server mod (`Release`):
 dotnet build .\KeysInLoot\KeysInLoot.csproj -c Release
 ```
 
-Run unit, JSON Schema, and golden-fixture simulation tests (~3s, no SPT install required; live SPT tests report `Skipped`):
+Run unit, JSON Schema, and synthetic-fixture simulation tests (~3s, no SPT install required; live SPT tests report `Skipped`):
 
 ```powershell
 dotnet test .\KeysInLoot.Tests\KeysInLoot.Tests.csproj -c Release

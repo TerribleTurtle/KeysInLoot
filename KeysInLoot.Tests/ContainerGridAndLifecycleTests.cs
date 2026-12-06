@@ -20,7 +20,7 @@ public sealed class ContainerGridAndLifecycleTests
     [Fact]
     public async Task ContainerGridFeature_ShouldPreserve2x2JacketsOnAllPresets_SetCasualMaxCount2_AndSupportCustomGrids()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
 
         var hardcore = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Hardcore");
         var balanced = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
@@ -115,7 +115,7 @@ public sealed class ContainerGridAndLifecycleTests
     [Fact]
     public async Task ContainerGridFeature_ManiacPresetAndUncappedTemplates_ShouldExpandJacketsTo3x3RaiseStdDuffleMaxCountTo4AndKeepUncappedGridsUncapped()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var vanillaEnv = snapshot.CreateFreshEnvironment();
         var maniac = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Maniac");
 
@@ -193,7 +193,7 @@ public sealed class ContainerGridAndLifecycleTests
     [Fact]
     public async Task Plugins_CatchAndLogBoundaries_EnabledFalseZeroMutation_AndModdedMapFallbackKey()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
 
         // 1. enabled: false performs ZERO mutations across EarlyPlugin and LatePlugin
         var disabledEnv = snapshot.CreateFreshEnvironment();
@@ -381,7 +381,7 @@ public sealed class ContainerGridAndLifecycleTests
     [Fact]
     public async Task LatePlugin_PostLoad_ShouldRehydrateLateKeysAndDurability_RefreshGridsNonDestructively_AndWarnUnmatchedMaps()
     {
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var env = snapshot.CreateFreshEnvironment();
 
         var lateModdedKeyId = new MongoId("eeeeeeeeeeeeeeeeeeeeeee1");
@@ -544,7 +544,7 @@ public sealed class ContainerGridAndLifecycleTests
         System.Reflection.ConstructorInfo lateCtor = Assert.Single(typeof(KeysInLootLatePlugin).GetConstructors());
         Assert.Contains(lateCtor.GetParameters(), static p => p.ParameterType == typeof(SPTarkov.Server.Core.Models.Spt.Config.LocationConfig) && !p.HasDefaultValue);
 
-        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
 
         // 1. Clean configuration with Rare/Apex mechanical boosts (including explicit 1.0x) and non-quest exclusion:
         //    logs resolved <Name> (<Id>) summary lines and emits ZERO warnings.
