@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/TerribleTurtle/spt-data-diff/main/schemas/watch-profile.v1.schema.json",
+  "schemaVersion": 1,
+  // Mod source directories scanned for 24-hex MongoId references (resolved from this file's folder).
+  // Omitting "excludeDirs" keeps the defaults: .*, bin, obj, dist, node_modules, schemas, tools, tests, *Tests*.
+  "scanDirs": ["."],
+  // Monitor the full Key subtree (mechanical keys and keycards) for new items across SPT updates.
+  "watchedParents": ["Key"],
+  "watchedIds": [],
+  "ignoredIds": [],
+  // Track key durability, PvE rarity, ragfair eligibility, and container grid changes.
+  "watchedProps": [
+    "MaximumNumberOfUsage",
+    "RarityPvE",
+    "QuestItem",
+    "CanSellOnRagfair",
+    "Grids"
+  ],
+  "watchedConfigs": [
+    "item.json:blacklist",
+    "location.json:looseLootMultiplier",
+    "location.json:staticLootMultiplier",
+    "ragfair.json"
+  ]
+}
