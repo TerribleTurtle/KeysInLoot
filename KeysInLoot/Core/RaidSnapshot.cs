@@ -138,24 +138,48 @@ public sealed class SessionRouteTracker : StaticRouter
         IConfigProvider configProvider,
         IKeyCatalog keyCatalog,
         TemplateTable templateTable,
+        LocationTable locationTable,
         SaveServer saveServer,
         IBadLuckStateStore badLuckStateStore,
         ISptLogger<SessionRouteTracker> logger)
         : this(
             jsonUtil,
+            configProvider,
+            keyCatalog,
+            templateTable,
+            saveServer,
+            badLuckStateStore,
             logger,
-            new TrackerState(new BadLuckDependencies(
-                configProvider,
-                keyCatalog,
-                templateTable,
-                saveServer,
-                badLuckStateStore,
-                logger)))
+            locationTable ?? throw new ArgumentNullException(nameof(locationTable)))
+    {
+    }
+
+    internal SessionRouteTracker(
+        JsonUtil jsonUtil,
+        IConfigProvider configProvider,
+        IKeyCatalog keyCatalog,
+        TemplateTable templateTable,
+        SaveServer saveServer,
+        IBadLuckStateStore badLuckStateStore,
+        ISptLogger<SessionRouteTracker> logger,
+        LocationTable? locationTable = null)
+        : this(
+            jsonUtil,
+            logger,
+            new TrackerState(
+                new BadLuckDependencies(
+                    configProvider,
+                    keyCatalog,
+                    templateTable,
+                    saveServer,
+                    badLuckStateStore,
+                    logger),
+                locationTable))
     {
     }
 
     internal SessionRouteTracker(JsonUtil jsonUtil, ISptLogger<SessionRouteTracker> logger)
-        : this(jsonUtil, logger, new TrackerState(badLuckDeps: null))
+        : this(jsonUtil, logger, new TrackerState(badLuckDeps: null, locationTable: null))
     {
     }
 
@@ -232,14 +256,15 @@ public sealed class SessionRouteTracker : StaticRouter
                 return ValueTask.FromResult(output ?? string.Empty);
             });
 
-    private sealed class TrackerState(BadLuckDependencies? badLuckDeps)
+    private sealed class TrackerState(BadLuckDependencies? badLuckDeps, LocationTable? locationTable)
     {
-        private sealed record ActiveRaidStart(DateTimeOffset Utc, string? PlayerSide);
+        private sealed record ActiveRaidStart(DateTimeOffset Utc, string? PlayerSide, bool IsNonExtractive);
 
         private static readonly TimeSpan LogoutMarkerTtl = TimeSpan.FromMinutes(BalanceConstants.FikaActiveProfileWindowMinutes);
         private static readonly TimeSpan ActiveFikaMatchTtl = TimeSpan.FromHours(BalanceConstants.FikaActiveMatchMaxHours);
 
         private readonly BadLuckDependencies? _badLuckDeps = badLuckDeps;
+        private readonly LocationTable? _locationTable = locationTable;
         private readonly Lock _sync = new();
         private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _lastLogoutUtcBySession = new();
         private readonly ConcurrentDictionary<MongoId, DateTimeOffset> _pendingFikaLobbyUtcBySession = new();
@@ -428,7 +453,11 @@ public sealed class SessionRouteTracker : StaticRouter
                     }
                 }
 
-                if (!wasSpectator && hasPairedStart && raidStart != null)
+                if (!wasSpectator
+                    && hasPairedStart
+                    && raidStart != null
+                    && !raidStart.IsNonExtractive
+                    && !IsNonExtractiveRaidEnd(extensionData))
                 {
                     TryRecordBadLuckRaidOutcome(sessionId, raidStart.PlayerSide, extensionData);
                 }
@@ -506,6 +535,7 @@ public sealed class SessionRouteTracker : StaticRouter
                 _lastLogoutUtcBySession.TryRemove(sessionId, out _);
                 bool skipLootGeneration = IsSkipLootGeneration(extensionData);
                 string? playerSide = ExtractStringProperty(extensionData, "playerSide");
+                bool isNonExtractiveStart = IsNonExtractiveRaidLocation(ExtractStringProperty(extensionData, "location"));
                 bool isHeadless = IsHeadlessProfile(sessionId);
 
                 lock (_sync)
@@ -523,7 +553,7 @@ public sealed class SessionRouteTracker : StaticRouter
 
                         if (!isHeadless && !HasActiveSpectatorUnsafe(sessionId, now))
                         {
-                            _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide);
+                            _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide, isNonExtractiveStart);
                         }
 
                         return;
@@ -539,7 +569,7 @@ public sealed class SessionRouteTracker : StaticRouter
                     {
                         if (!isHeadless && !HasActiveSpectatorUnsafe(sessionId, now))
                         {
-                            _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide);
+                            _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide, isNonExtractiveStart);
                         }
 
                         _demotedFikaStart = null;
@@ -557,7 +587,7 @@ public sealed class SessionRouteTracker : StaticRouter
                     _spectatorUtcBySession.TryRemove(sessionId, out _);
                     if (!isHeadless)
                     {
-                        _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide);
+                        _activeRaidStartBySession[sessionId] = new ActiveRaidStart(now, playerSide, isNonExtractiveStart);
                     }
 
                     _demotedFikaStart = _activeFikaMatchUtcBySession.TryRemove(sessionId, out _) && hasActiveFikaMatch
@@ -1357,6 +1387,83 @@ public sealed class SessionRouteTracker : StaticRouter
                     firCounts[it.Template] = firCounts.GetValueOrDefault(it.Template, 0) + 1;
                 }
             }
+        }
+
+        private bool IsNonExtractiveRaidEnd(Dictionary<string, object>? extensionData)
+        {
+            string? serverId = ExtractStringProperty(extensionData, "serverId");
+            if (!string.IsNullOrEmpty(serverId))
+            {
+                string[] tokens = serverId.Split(['.', ' '], StringSplitOptions.RemoveEmptyEntries);
+                if (tokens.Length > 0 && IsNonExtractiveRaidLocation(tokens[0]))
+                {
+                    return true;
+                }
+            }
+
+            return IsNonExtractiveRaidLocation(ExtractStringProperty(extensionData, "location"));
+        }
+
+        private bool IsNonExtractiveRaidLocation(string? rawLocationName)
+        {
+            if (string.IsNullOrWhiteSpace(rawLocationName))
+            {
+                return false;
+            }
+
+            if (MapSlugResolver.IsTutorialMapId(rawLocationName))
+            {
+                return true;
+            }
+
+            if (_locationTable == null)
+            {
+                return false;
+            }
+
+            Location? location = TryResolveLocation(_locationTable, rawLocationName);
+            return MapSlugResolver.IsNonExtractiveLocation(location, rawLocationName);
+        }
+
+        private static Location? TryResolveLocation(LocationTable locationTable, string rawLocationName)
+        {
+            try
+            {
+                Location? direct = locationTable.GetLocation(rawLocationName);
+                if (direct != null)
+                {
+                    return direct;
+                }
+            }
+            catch
+            {
+                // Fall back to dictionary scan when GetByJsonProperty misses custom or synthetic keys.
+            }
+
+            Dictionary<string, Location>? dict = locationTable.GetDictionary();
+            if (dict == null)
+            {
+                return null;
+            }
+
+            string normalized = MapSlugResolver.NormalizeLocationId(rawLocationName);
+            foreach (var (key, candidate) in dict)
+            {
+                if (candidate == null)
+                {
+                    continue;
+                }
+
+                if (string.Equals(key, rawLocationName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(MapSlugResolver.NormalizeLocationId(key), normalized, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrWhiteSpace(candidate.Base?.Id)
+                        && string.Equals(MapSlugResolver.NormalizeLocationId(candidate.Base.Id), normalized, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
         }
 
         private static bool IsSpectatorFlag(Dictionary<string, object>? extensionData) =>

@@ -13,11 +13,10 @@ using SPTarkov.Server.Core.Generators.Loot;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Eft.Quests;
 using SPTarkov.Server.Core.Models.Spt.Config;
-using SPTarkov.Server.Core.Models.Spt.Services;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Services.Items;
-using SPTarkov.Server.Core.Services.Profile;
 
 namespace KeysInLoot.Diagnostics;
 
@@ -35,7 +34,6 @@ public sealed class RaidLootReceiptFeature(
     LocationTable locationTable,
     LocationConfig locationConfig,
     ItemFilterService itemFilterService,
-    ProfileActivityService profileActivityService,
     ISptLogger<RaidLootReceiptFeature> logger)
 {
     internal const string HarmonyPatchId = "com.musicmaniac.keysinloot.receipt";
@@ -426,7 +424,7 @@ public sealed class RaidLootReceiptFeature(
         {
             $"[KeysInLoot] ── Pre-Raid Loot Receipt: {mapLabel} [{elapsedMs.ToString("F1", CultureInfo.InvariantCulture)} ms] ──────────────────",
             BuildConfigLine(settings, mapMult, ctx.LiveCappedWorldKeyCount),
-            BuildSptLootLine(locationId, resolvedMapId, ctx.SnapshotTrace),
+            BuildSptLootLine(locationId, resolvedMapId),
             BuildSessionLine(snapshot, ctx)
         };
 
@@ -456,23 +454,16 @@ public sealed class RaidLootReceiptFeature(
             $"  Config   : preset={settings.Preset} | spawnMult={settings.SpawnWeightMultiplier:F2}x | mapMult={mapMult:F2}x | maxStack={settings.MaxCombinedKeyMultiplier:F1}x | cap1Guard={capGuard}{overridesSegment}");
     }
 
-    private string BuildSptLootLine(string locationId, string resolvedMapId, SnapshotDiagnosticTrace? trace)
+    private string BuildSptLootLine(string locationId, string resolvedMapId)
     {
         double staticMult = LookupMapDouble(locationConfig?.StaticLootMultiplier, locationId, resolvedMapId, 1.0);
         double looseMult = LookupMapDouble(locationConfig?.LooseLootMultiplier, locationId, resolvedMapId, 1.0);
         bool randEnabled = IsContainerRandomisationEnabled(locationId, resolvedMapId);
         bool allowDupes = locationConfig?.AllowDuplicateItemsInStaticContainers == true;
 
-        string line = string.Create(
+        return string.Create(
             CultureInfo.InvariantCulture,
             $"  SPT Loot : staticMult={staticMult:F2}x | looseMult={looseMult:F2}x | randContainers={(randEnabled ? "ON" : "OFF")} | allowStaticDupes={(allowDupes ? "ON" : "OFF")}");
-
-        if (trace?.TriggerRoute != null && TryReadScavAdjustmentNote(trace, out string? scavNote))
-        {
-            line += $" | {scavNote}";
-        }
-
-        return line;
     }
 
     private static string BuildSessionLine(RaidSnapshot snapshot, RaidReceiptContext ctx)
@@ -614,7 +605,7 @@ public sealed class RaidLootReceiptFeature(
             int homeCount = 0;
             foreach (KeyDescriptor k in catalogKeys)
             {
-                if (!settings.IsKeyExcluded(k.Id) && !k.IsMapEntryKey && k.HomeMaps.Contains(resolvedMapId))
+                if (!settings.IsKeyExcluded(k.Id) && MapSlugResolver.MatchesHomeMap(k, resolvedMapId))
                 {
                     homeCount++;
                 }
@@ -1234,14 +1225,14 @@ public sealed class RaidLootReceiptFeature(
 
             if (quests != null && quests.TryGetValue(qid, out Quest? q) && q != null)
             {
-                if (!string.IsNullOrWhiteSpace(q.QuestName))
+                if (TryExtractQuestDisplayName(qid, q, out string questTitle))
                 {
-                    return SanitizeSingleLine(q.QuestName);
+                    return questTitle;
                 }
 
-                if (!string.IsNullOrWhiteSpace(q.Name))
+                if (TryResolveParentStoryChapterTitle(qid, quests, templateTable?.MainQuestNotes, out string chapterTitle))
                 {
-                    return SanitizeSingleLine(q.Name);
+                    return chapterTitle;
                 }
             }
 
@@ -1250,6 +1241,113 @@ public sealed class RaidLootReceiptFeature(
         }
 
         return string.Empty;
+    }
+
+    private static bool TryExtractQuestDisplayName(MongoId qid, Quest quest, out string displayName)
+    {
+        string localeNameKey = $"{qid} name";
+        if (quest.Localization != null
+            && TryGetEnglishLocaleMap(quest.Localization, out Dictionary<string, string> enMap))
+        {
+            if ((enMap.TryGetValue(localeNameKey, out string? localized)
+                 || (!string.IsNullOrWhiteSpace(quest.Name) && enMap.TryGetValue(quest.Name, out localized)))
+                && !string.IsNullOrWhiteSpace(localized))
+            {
+                string sanitized = SanitizeSingleLine(localized);
+                if (!string.IsNullOrWhiteSpace(sanitized) && !IsRawQuestNameKey(qid, sanitized))
+                {
+                    displayName = sanitized;
+                    return true;
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(quest.Name))
+        {
+            string fallbackName = SanitizeSingleLine(quest.Name);
+            if (!string.IsNullOrWhiteSpace(fallbackName) && !IsRawQuestNameKey(qid, fallbackName))
+            {
+                displayName = fallbackName;
+                return true;
+            }
+        }
+
+        displayName = string.Empty;
+        return false;
+    }
+
+    private static bool TryGetEnglishLocaleMap(
+        Dictionary<string, Dictionary<string, string>> localization,
+        out Dictionary<string, string> englishMap)
+    {
+        if (localization.TryGetValue("en", out Dictionary<string, string>? direct) && direct != null)
+        {
+            englishMap = direct;
+            return true;
+        }
+
+        foreach (var (lang, dict) in localization)
+        {
+            if (dict != null && string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase))
+            {
+                englishMap = dict;
+                return true;
+            }
+        }
+
+        englishMap = null!;
+        return false;
+    }
+
+    private static bool TryResolveParentStoryChapterTitle(
+        MongoId taskId,
+        Dictionary<MongoId, Quest> quests,
+        List<MainQuestNotes>? mainQuestNotes,
+        out string chapterTitle)
+    {
+        chapterTitle = string.Empty;
+        if (mainQuestNotes is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        var visitedChapters = new HashSet<MongoId>();
+        var targetIds = new List<MongoId>(4);
+        foreach (MainQuestNotes? note in mainQuestNotes)
+        {
+            if (note == null
+                || !TemplateTraversal.TryParseMongoId(note.ChapterId, out MongoId chapterId)
+                || !visitedChapters.Add(chapterId)
+                || !quests.TryGetValue(chapterId, out Quest? chapterQuest)
+                || chapterQuest?.Conditions?.AvailableForFinish is not { Count: > 0 } finishConds)
+            {
+                continue;
+            }
+
+            foreach (QuestCondition? cond in finishConds)
+            {
+                if (cond == null || !string.Equals(cond.ConditionType, "Quest", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                targetIds.Clear();
+                QuestKeyHelper.CollectConditionTargetIds(cond, targetIds);
+                if (targetIds.Contains(taskId))
+                {
+                    return TryExtractQuestDisplayName(chapterId, chapterQuest, out chapterTitle);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsRawQuestNameKey(MongoId qid, string candidate)
+    {
+        string qidStr = qid.ToString();
+        return string.Equals(candidate, qidStr, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(candidate, $"{qidStr} name", StringComparison.OrdinalIgnoreCase);
     }
 
     private bool TryIdentifyKey(
@@ -1373,36 +1471,6 @@ public sealed class RaidLootReceiptFeature(
         }
 
         return true;
-    }
-
-    private bool TryReadScavAdjustmentNote(SnapshotDiagnosticTrace? trace, out string? note)
-    {
-        note = null;
-        if (profileActivityService == null)
-        {
-            return false;
-        }
-
-        try
-        {
-            ProfileActivityRaidData? raidData = trace?.TriggerSessionId is { } triggerSessionId
-                ? profileActivityService.GetProfileActivityRaidData(triggerSessionId)
-                : profileActivityService.GetFirstProfileActivityRaidData();
-            var adj = raidData?.RaidAdjustments;
-            if (adj != null && (adj.StaticLootPercent is < 100 || adj.DynamicLootPercent is < 100))
-            {
-                note = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"scavLoot={adj.StaticLootPercent ?? 100:F0}%/{adj.DynamicLootPercent ?? 100:F0}%");
-                return true;
-            }
-        }
-        catch
-        {
-            // Optional diagnostic metadata
-        }
-
-        return false;
     }
 
     private static double LookupMapDouble(

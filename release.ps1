@@ -121,7 +121,7 @@ if (-not [string]::IsNullOrWhiteSpace($BumpVersion)) {
     $newSection = @(
         "## [$newVersion]"
         ""
-        "> **SPT ``4.1.x`` (``.NET 10``) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**"
+        "> **SPT ``5.0.x`` (``.NET 10``) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**"
         "> Extract ``KeysInLoot-$newVersion.zip`` directly into your SPT root folder (the folder containing ``EscapeFromTarkov.exe`` and ``SPT_Runtime/``, creating ``SPT_Runtime/user/mods/KeysInLoot/``)."
         ""
         "### Changes"

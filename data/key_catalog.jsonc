@@ -1,17 +1,17 @@
 // ============================================================================
-// Keys In Loot v2.0.0+ — Curated 4-Tier Key & Keycard Catalog (SPT 4.1.x)
+// Keys In Loot v2.0.0+ — Curated 4-Tier Key & Keycard Catalog (SPT 5.0.x)
 // ============================================================================
-// Contains gameplay/economic tiering and relationship metadata for all 217
-// tradable Escape from Tarkov keys and keycards:
-//   - common    (51): Starter, utility, cabin, and low-value dorm/closet keys
+// Contains gameplay/economic tiering and relationship metadata for all 231
+// world/tradable Escape from Tarkov keys and keycards:
+//   - common    (52): Starter, utility, cabin, and low-value dorm/closet keys
 //                     (excluded from Safes; always 1.0x from Level 1).
-//   - rare      (85): Mid-tier loot rooms and standard progression quest keys.
-//   - superRare (59): High-value loot rooms, 6 entry/utility keycards, and
-//                     limited-use boss/Labyrinth keys.
-//   - ultraRare (22): Top-tier chase keys — 7 Colored/Storage Keycards, 7 Marked
-//                     Room keys, 4 Arena Ref Hideout keys, Chekannaya 15,
-//                     Old house room, Car dealership closed section, and the
-//                     Rusted bloody key.
+//   - rare      (87): Mid-tier loot rooms and standard progression quest keys.
+//   - superRare (67): High-value loot rooms, 8 entry/utility keycards, and
+//                     limited-use boss/Labyrinth/stash keys.
+//   - ultraRare (25): Top-tier chase keys — 10 Colored/Storage/RFID/Boreas
+//                     Keycards, 7 Marked Room keys, 4 Arena Ref Hideout keys,
+//                     Chekannaya 15, Old house room, Car dealership closed
+//                     section, and the Rusted bloody key.
 //
 // Notes on live server behavior:
 //   1. Key durability (MaximumNumberOfUsage) is intentionally NOT stored here;
@@ -19,8 +19,9 @@
 //      so early and late durability mods (SVM, Configurable Keys) are respected automatically.
 //   2. Any uncurated key added by a third-party map or content mod is still
 //      discovered automatically from TemplateTable (inheriting RarityPvE, or
-//      'ultraRare' when Handbook base price >= 600,000 RUB).
-//   3. 'exemptFromDampening' (43 items) marks consumable 1..10-use keys,
+//      'ultraRare' when Handbook base price >= 600,000 RUB), while EFT 1.0
+//      story/special-slot, Terminal-only, and Hideout-crafted keys are blocked.
+//   3. 'exemptFromDampening' (49 items) marks consumable 1..10-use keys,
 //      Keycards, and Chekannaya 15 so anti-duplicate dampening leaves them at
 //      full weight when 'exemptKeycardsAndLimitedKeys' is true.
 // ============================================================================
@@ -105,6 +106,51 @@
       "questIds": []
     },
     {
+      "id": "67c031b79320f644db06f456",
+      "name": "Blank RFID keycard",
+      "kind": "keycard",
+      "rarity": "ultraRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": true,
+      "homeMaps": [
+        "bigmap",
+        "laboratory",
+        "RezervBase",
+        "TarkovStreets"
+      ],
+      "questIds": [
+        "67bc93e6adb794ecb40f574d"
+      ]
+    },
+    {
+      "id": "69bb3ec9f609db77390b0e1a",
+      "name": "Boreas crew quarters keycard",
+      "kind": "keycard",
+      "rarity": "superRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": true,
+      "homeMaps": [
+        "Icebreaker"
+      ],
+      "questIds": []
+    },
+    {
+      "id": "69bb3e54d6c67f6265004ab9",
+      "name": "Boreas engine room keycard",
+      "kind": "keycard",
+      "rarity": "superRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": true,
+      "homeMaps": [
+        "Icebreaker"
+      ],
+      "questIds": [
+        "69ba8cd91c440c14bb09a955",
+        "69baaaae8f45d6b3fa020ade",
+        "69bbfae89ce356593c0e2f35"
+      ]
+    },
+    {
       "id": "63a397d3af870e651d58e65b",
       "name": "Car dealership closed section key",
       "kind": "key",
@@ -131,6 +177,18 @@
       "questIds": [
         "639135534b15ca31f76bc317"
       ]
+    },
+    {
+      "id": "68c165f1903341d88b092b2a",
+      "name": "Cardinal apartment key",
+      "kind": "key",
+      "rarity": "superRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "TarkovStreets"
+      ],
+      "questIds": []
     },
     {
       "id": "63a39fdf1e21260da44a0256",
@@ -179,6 +237,32 @@
       "exemptFromDampening": true,
       "homeMaps": [
         "bigmap"
+      ],
+      "questIds": []
+    },
+    {
+      "id": "69bb3f278af9f360ee010a7a",
+      "name": "Compartment C-1 keycard",
+      "kind": "keycard",
+      "rarity": "ultraRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": true,
+      "homeMaps": [
+        "Icebreaker"
+      ],
+      "questIds": [
+        "69bbfae89ce356593c0e2f35"
+      ]
+    },
+    {
+      "id": "69bb3f7df94327bc0f0230c9",
+      "name": "Compartment C-3 keycard",
+      "kind": "keycard",
+      "rarity": "ultraRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": true,
+      "homeMaps": [
+        "Icebreaker"
       ],
       "questIds": []
     },
@@ -344,6 +428,20 @@
         "Shoreline"
       ],
       "questIds": []
+    },
+    {
+      "id": "68e96180901b9b10270f1eed",
+      "name": "Cult victim's apartment key",
+      "kind": "key",
+      "rarity": "rare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "Lighthouse"
+      ],
+      "questIds": [
+        "68588eca1d2ea426e9085c29"
+      ]
     },
     {
       "id": "59136a4486f774447a1ed172",
@@ -616,6 +714,18 @@
       ]
     },
     {
+      "id": "68e95d71a3d110355b03e529",
+      "name": "Elektronik's key",
+      "kind": "key",
+      "rarity": "superRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "TarkovStreets"
+      ],
+      "questIds": []
+    },
+    {
       "id": "5448ba0b4bdc2d02308b456c",
       "name": "Factory emergency exit key",
       "kind": "key",
@@ -785,9 +895,7 @@
       "homeMaps": [
         "Shoreline"
       ],
-      "questIds": [
-        "5a03173786f77451cb427172"
-      ]
+      "questIds": []
     },
     {
       "id": "5a0ee62286f774369454a7ac",
@@ -1272,7 +1380,9 @@
       "homeMaps": [
         "Interchange"
       ],
-      "questIds": []
+      "questIds": [
+        "5ae449d986f774453a54a7e1"
+      ]
     },
     {
       "id": "63a39f6e64283b5e9c56b289",
@@ -1285,7 +1395,8 @@
         "TarkovStreets"
       ],
       "questIds": [
-        "639135c3744e452011470807"
+        "639135c3744e452011470807",
+        "639dbaf17c898a131e1cffff"
       ]
     },
     {
@@ -1351,7 +1462,6 @@
       "exemptFromDampening": true,
       "homeMaps": [],
       "questIds": [
-        "67a0966817e34930e500754c",
         "67a0970744893b9f3f0d9b68"
       ]
     },
@@ -1372,6 +1482,18 @@
       "name": "Leon's hideout key",
       "kind": "key",
       "rarity": "ultraRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": true,
+      "homeMaps": [
+        "Lighthouse"
+      ],
+      "questIds": []
+    },
+    {
+      "id": "6a8d581fe74010bf70069d83",
+      "name": "Lighthouse island stash key",
+      "kind": "key",
+      "rarity": "superRare",
       "isMapEntryKey": false,
       "exemptFromDampening": true,
       "homeMaps": [
@@ -1434,18 +1556,6 @@
       ]
     },
     {
-      "id": "62a09ec84f842e1bd12da3f2",
-      "name": "Missam forklift key",
-      "kind": "key",
-      "rarity": "rare",
-      "isMapEntryKey": false,
-      "exemptFromDampening": false,
-      "homeMaps": [],
-      "questIds": [
-        "5c51aac186f77432ea65c552"
-      ]
-    },
-    {
       "id": "64ccc25f95763a1ae376e447",
       "name": "Mysterious room marked key",
       "kind": "key",
@@ -1491,7 +1601,9 @@
       "homeMaps": [
         "Interchange"
       ],
-      "questIds": []
+      "questIds": [
+        "5ae449d986f774453a54a7e1"
+      ]
     },
     {
       "id": "5ad5cfbd86f7742c825d6104",
@@ -1765,9 +1877,7 @@
       "homeMaps": [
         "RezervBase"
       ],
-      "questIds": [
-        "5ede567cfa6dc072ce15d6e3"
-      ]
+      "questIds": []
     },
     {
       "id": "5d8e3ecc86f774414c78d05e",
@@ -1957,9 +2067,19 @@
       "homeMaps": [
         "RezervBase"
       ],
-      "questIds": [
-        "5ede567cfa6dc072ce15d6e3"
-      ]
+      "questIds": []
+    },
+    {
+      "id": "68e9654d72488961110dbf69",
+      "name": "RB-PKPTS key",
+      "kind": "key",
+      "rarity": "superRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "RezervBase"
+      ],
+      "questIds": []
     },
     {
       "id": "5d80cb8786f774405611c7d9",
@@ -1983,7 +2103,9 @@
       "homeMaps": [
         "RezervBase"
       ],
-      "questIds": []
+      "questIds": [
+        "6089743983426423753cd58a"
+      ]
     },
     {
       "id": "5d95d6fa86f77424484aa5e9",
@@ -1995,7 +2117,9 @@
       "homeMaps": [
         "RezervBase"
       ],
-      "questIds": []
+      "questIds": [
+        "6089743983426423753cd58a"
+      ]
     },
     {
       "id": "5d80cb5686f77440545d1286",
@@ -2007,7 +2131,9 @@
       "homeMaps": [
         "RezervBase"
       ],
-      "questIds": []
+      "questIds": [
+        "6089743983426423753cd58a"
+      ]
     },
     {
       "id": "5d95d6be86f77424444eb3a7",
@@ -2019,7 +2145,9 @@
       "homeMaps": [
         "RezervBase"
       ],
-      "questIds": []
+      "questIds": [
+        "6089743983426423753cd58a"
+      ]
     },
     {
       "id": "5da5cdcd86f774529238fb9b",
@@ -2107,9 +2235,7 @@
       "homeMaps": [
         "RezervBase"
       ],
-      "questIds": [
-        "5ede567cfa6dc072ce15d6e3"
-      ]
+      "questIds": []
     },
     {
       "id": "62987c658081af308d7558c6",
@@ -2154,6 +2280,20 @@
       ]
     },
     {
+      "id": "68e95f4fa4a577e907015787",
+      "name": "Reshala's bunkhouse key",
+      "kind": "key",
+      "rarity": "superRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "bigmap"
+      ],
+      "questIds": [
+        "68f0f55b6310272fc402e2dc"
+      ]
+    },
+    {
       "id": "62a9cb937377a65d7b070cef",
       "name": "Rogue USEC barrack key",
       "kind": "key",
@@ -2193,6 +2333,18 @@
       "questIds": []
     },
     {
+      "id": "68e63b56ad8cba49190ea529",
+      "name": "Rus Post car key",
+      "kind": "key",
+      "rarity": "rare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "TarkovStreets"
+      ],
+      "questIds": []
+    },
+    {
       "id": "64d4b23dc1b37504b41ac2b6",
       "name": "Rusted bloody key",
       "kind": "key",
@@ -2219,14 +2371,14 @@
       "questIds": []
     },
     {
-      "id": "62987dfc402c7f69bf010923",
-      "name": "Shared bedroom marked key",
+      "id": "6aa2f73005eae7bedb0ad83e",
+      "name": "Security post key",
       "kind": "key",
-      "rarity": "ultraRare",
+      "rarity": "common",
       "isMapEntryKey": false,
-      "exemptFromDampening": true,
+      "exemptFromDampening": false,
       "homeMaps": [
-        "Lighthouse"
+        "bigmap"
       ],
       "questIds": []
     },
@@ -2293,6 +2445,18 @@
       "questIds": []
     },
     {
+      "id": "62987dfc402c7f69bf010923",
+      "name": "Substation marked key",
+      "kind": "key",
+      "rarity": "ultraRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": true,
+      "homeMaps": [
+        "Lighthouse"
+      ],
+      "questIds": []
+    },
+    {
       "id": "63a39ce4cd6db0635c1975fa",
       "name": "Supply department director's office key",
       "kind": "key",
@@ -2341,7 +2505,9 @@
       "questIds": [
         "5d25e4b786f77408251c4bfc",
         "5edac34d0bb72a50635c2bfa",
-        "6672ec2a2b6f3b71be794cc5"
+        "67bc86024e7dbc3aa202431b",
+        "68c6aa0e2f0a1d31380ad618",
+        "6909e9db9ce51fc8cd014c6e"
       ]
     },
     {
@@ -2366,9 +2532,7 @@
       "homeMaps": [
         "laboratory"
       ],
-      "questIds": [
-        "6672ec2a2b6f3b71be794cc5"
-      ]
+      "questIds": []
     },
     {
       "id": "5c1d0c5f86f7744bb2683cf0",
@@ -2380,9 +2544,7 @@
       "homeMaps": [
         "laboratory"
       ],
-      "questIds": [
-        "6672ec2a2b6f3b71be794cc5"
-      ]
+      "questIds": []
     },
     {
       "id": "5c1d0dc586f7744baf2e7b79",
@@ -2394,9 +2556,7 @@
       "homeMaps": [
         "laboratory"
       ],
-      "questIds": [
-        "6672ec2a2b6f3b71be794cc5"
-      ]
+      "questIds": []
     },
     {
       "id": "5c1d0efb86f7744baf2e7b7b",
@@ -2408,9 +2568,7 @@
       "homeMaps": [
         "laboratory"
       ],
-      "questIds": [
-        "6672ec2a2b6f3b71be794cc5"
-      ]
+      "questIds": []
     },
     {
       "id": "5c1e495a86f7743109743dfb",
@@ -2422,9 +2580,7 @@
       "homeMaps": [
         "laboratory"
       ],
-      "questIds": [
-        "6672ec2a2b6f3b71be794cc5"
-      ]
+      "questIds": []
     },
     {
       "id": "5c1d0d6d86f7744bb2683e1f",
@@ -2436,9 +2592,7 @@
       "homeMaps": [
         "laboratory"
       ],
-      "questIds": [
-        "6672ec2a2b6f3b71be794cc5"
-      ]
+      "questIds": []
     },
     {
       "id": "5c1e2a1e86f77431ea0ea84c",
@@ -2475,6 +2629,22 @@
         "laboratory"
       ],
       "questIds": []
+    },
+    {
+      "id": "67ee7680562d5057e60ccc3a",
+      "name": "TerraGroup corporate apartment key",
+      "kind": "key",
+      "rarity": "superRare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "TarkovStreets"
+      ],
+      "questIds": [
+        "67ced017029b9dbe190f3c77",
+        "67ced01bc23108bd9e031725",
+        "67ced01df816f16d9a00d586"
+      ]
     },
     {
       "id": "64ccc206793ca11c8f450a38",
@@ -2634,18 +2804,6 @@
       "questIds": []
     },
     {
-      "id": "6582dc63cafcd9485374dbc5",
-      "name": "Unity Credit Bank archive room key",
-      "kind": "key",
-      "rarity": "rare",
-      "isMapEntryKey": false,
-      "exemptFromDampening": false,
-      "homeMaps": [
-        "TarkovStreets"
-      ],
-      "questIds": []
-    },
-    {
       "id": "6581998038c79576a2569e11",
       "name": "Unity Credit Bank cash register key",
       "kind": "key",
@@ -2771,6 +2929,18 @@
       ]
     },
     {
+      "id": "6aa2f6565d82e97ee9076820",
+      "name": "ZB-1013 key",
+      "kind": "key",
+      "rarity": "rare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "bigmap"
+      ],
+      "questIds": []
+    },
+    {
       "id": "63a39dfe3901f439517cafba",
       "name": "Zmeisky 3 apartment 8 key",
       "kind": "key",
@@ -2781,6 +2951,20 @@
         "TarkovStreets"
       ],
       "questIds": []
+    },
+    {
+      "id": "68e960db934bf7b02d005dab",
+      "name": "Zmeisky 3 apartment key",
+      "kind": "key",
+      "rarity": "rare",
+      "isMapEntryKey": false,
+      "exemptFromDampening": false,
+      "homeMaps": [
+        "TarkovStreets"
+      ],
+      "questIds": [
+        "68f0f5516871d33422038cd2"
+      ]
     },
     {
       "id": "63a39df18a56922e82001f25",

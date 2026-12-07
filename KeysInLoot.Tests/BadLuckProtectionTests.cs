@@ -148,7 +148,8 @@ public sealed class BadLuckProtectionTests
                 [theDoorQuestId] = CreateTestQuest(theDoorQuestId, "The Door", []),
                 [salvationQuestId] = CreateTestQuest(salvationQuestId, "A Key to Salvation",
                     [CreateTestQuestCondition(new MongoId("66742efcb6a664c20e32cc11"), "HandoverItem", [redCardId.ToString()], null, value: 1, onlyFoundInRaid: false)]),
-                [bunker2QuestId] = CreateTestQuest(bunker2QuestId, "The Bunker - Part 2", [])
+                [bunker2QuestId] = CreateTestQuest(bunker2QuestId, "The Bunker - Part 2",
+                    [CreateTestQuestCondition(new MongoId("5f04935cde3b9e0ecf039999"), "FindItem", [rbbkId.ToString()], null, value: 1, onlyFoundInRaid: false)])
             };
             typeof(TemplateTable).GetProperty(nameof(TemplateTable.Quests))!.SetValue(env.TemplateTable, questsDb);
 
@@ -770,7 +771,6 @@ public sealed class BadLuckProtectionTests
             env.LocationTable,
             env.LocationConfig,
             new ItemFilterService(env.ItemConfig),
-            new ProfileActivityService(new TimeUtil()),
             TestLoggerProxy.Create<RaidLootReceiptFeature>());
 
         var raidSnap = new RaidSnapshot(
@@ -813,6 +813,138 @@ public sealed class BadLuckProtectionTests
         Assert.True(lines.Count <= 25, $"Receipt exceeded 25 lines: {lines.Count}");
         string chekLine = Assert.Single(lines, static l => l.Contains("Chekannaya 15", StringComparison.Ordinal));
         Assert.Contains(", QUEST-3.0x, BLP-3.0x", chekLine, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NonExtractiveRaids_SandboxStartAndTerminal_ShouldNeitherIncrementNorResetBadLuckStreaks_AcrossStartLocationAndServerIdToken0()
+    {
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"kil_blp_nonext_{Guid.NewGuid():N}");
+        try
+        {
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
+            var env = snapshot.CreateFreshEnvironment();
+            var cfgProvider = new ConfigProvider(
+                ConfigLoader.Resolve(new KeysInLootConfig
+                {
+                    Preset = "Balanced",
+                    EnableBadLuckProtection = true,
+                    BadLuckIncludeScavRaids = true
+                }),
+                AppContext.BaseDirectory);
+
+            var keyCatalog = new KeyCatalog(
+                cfgProvider,
+                env.TemplateTable,
+                new ItemFilterService(env.ItemConfig),
+                env.QuestConfig,
+                TestLoggerProxy.Create<KeyCatalog>());
+            keyCatalog.Hydrate();
+
+            var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");
+            MongoId aquariusQuestId = keyCatalog.ById[dorm206Id].QuestIds.First();
+            typeof(TemplateTable).GetProperty(nameof(TemplateTable.Quests))!.SetValue(
+                env.TemplateTable,
+                new Dictionary<MongoId, Quest>
+                {
+                    [aquariusQuestId] = CreateTestQuest(
+                        aquariusQuestId,
+                        "Operation Aquarius - Part 1",
+                        [CreateTestQuestCondition(new MongoId("cccccccccccccccccccc0101"), "FindItem", [dorm206Id.ToString()], null, value: 1)])
+                });
+
+            var soloId = new MongoId("111111111111111111110500");
+            var equipId = new MongoId("aaaaaaaaaaaaaaaaaaaa0002");
+            var stashId = new MongoId("aaaaaaaaaaaaaaaaaaaa0001");
+            var profile = CreateProfile(
+                soloId,
+                "tutorial_tester",
+                MemberCategory.Default,
+                level: 20,
+                items: [],
+                quests: [new QuestStatus { QId = aquariusQuestId, StartTime = 0, Status = QuestStatusEnum.Started, StatusTimers = [] }],
+                equipmentId: equipId,
+                stashId: stashId);
+            SaveServer saveServer = CreateSaveServerWithProfiles(new Dictionary<MongoId, SptProfile> { [soloId] = profile });
+
+            var store = new BadLuckStateStore(tempDir, TestLoggerProxy.Create<BadLuckStateStore>());
+            var tracker = new SessionRouteTracker(
+                SptDatabaseLoader.CreateSptJsonUtil(),
+                cfgProvider,
+                keyCatalog,
+                env.TemplateTable,
+                env.LocationTable,
+                saveServer,
+                store,
+                TestLoggerProxy.Create<SessionRouteTracker>());
+
+            DateTimeOffset clock = new(2026, 12, 6, 18, 0, 0, TimeSpan.Zero);
+            tracker.SetClockForTest(() => clock);
+
+            // Seed an active 4-raid dry streak via 4 legitimate Customs raids
+            for (int i = 0; i < 4; i++)
+            {
+                await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+                await tracker.HandleStaticAsync("/client/match/local/end", """{"serverId":"bigmap.Pmc 1733500000","results":{"result":0,"playTime":480}}""", soloId, "{}", CancellationToken.None);
+            }
+            Assert.Equal(4, store.GetDryRaids(soloId, dorm206Id));
+
+            string EndPayloadWithExtractedKey(string serverLocationToken) => $$$"""
+            {
+              "serverId": "{{{serverLocationToken}}}.Pmc 1733500100",
+              "results": {
+                "result": 0,
+                "playTime": 600,
+                "profile": {
+                  "Inventory": {
+                    "equipment": "{{{equipId}}}",
+                    "items": [
+                      {"_id": "dddddddddddddddddddd0001", "_tpl": "{{{dorm206Id}}}", "parentId": "{{{equipId}}}", "slotId": "Pockets", "upd": {"SpawnedInSession": true}}
+                    ]
+                  }
+                }
+              }
+            }
+            """;
+
+            // 1. Throwaway sandbox_start tutorial across casing variants: neither increments dry streak nor resets on "extracted" tutorial loot!
+            foreach (string tutorialSlug in new[] { "sandbox_start", "Sandbox_start", "SandboxStart" })
+            {
+                await tracker.HandleStaticAsync("/client/match/local/start", $$$"""{"location":"{{{tutorialSlug}}}","playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+                await tracker.HandleStaticAsync("/client/match/local/end", $$$"""{"serverId":"{{{tutorialSlug}}}.Pmc 1733500100","results":{"result":0,"playTime":600}}""", soloId, "{}", CancellationToken.None);
+                Assert.Equal(4, store.GetDryRaids(soloId, dorm206Id));
+
+                await tracker.HandleStaticAsync("/client/match/local/start", $$$"""{"location":"{{{tutorialSlug}}}","playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+                await tracker.HandleStaticAsync("/client/match/local/end", EndPayloadWithExtractedKey(tutorialSlug), soloId, "{}", CancellationToken.None);
+                Assert.Equal(4, store.GetDryRaids(soloId, dorm206Id));
+            }
+
+            // 2. SaveItems == false Terminal raids: suppressed via /local/start location AND via /local/end serverId token-0 (even when /local/start omitted location)!
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"Terminal","playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/end", """{"serverId":"Terminal.Pmc 1733500200","results":{"result":0,"playTime":900}}""", soloId, "{}", CancellationToken.None);
+            Assert.Equal(4, store.GetDryRaids(soloId, dorm206Id));
+
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/end", EndPayloadWithExtractedKey("terminal"), soloId, "{}", CancellationToken.None);
+            Assert.Equal(4, store.GetDryRaids(soloId, dorm206Id));
+
+            // 3. Stale aborted bigmap start overwritten by Terminal start -> ending Terminal MUST NOT leak stale bigmap token
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"terminal","playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/end", """{"results":{"result":0,"playTime":500}}""", soloId, "{}", CancellationToken.None);
+            Assert.Equal(4, store.GetDryRaids(soloId, dorm206Id));
+
+            // 4. Subsequent normal extractive Customs raid increments 4 -> 5 normally
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/end", """{"serverId":"bigmap.Pmc 1733500300","results":{"result":0,"playTime":500}}""", soloId, "{}", CancellationToken.None);
+            Assert.Equal(5, store.GetDryRaids(soloId, dorm206Id));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 
     [SptDataFact]
@@ -877,8 +1009,8 @@ public sealed class BadLuckProtectionTests
             int totalQuestKeys = baseHarness.KeyCatalog.Keys.Count(static k => k.QuestIds.Count > 0);
             int defaultBlpQuestKeys = baseHarness.KeyCatalog.Keys.Count(static k =>
                 k.QuestIds.Count > 0 && !QuestBadLuckFeature.IsExcludedMarkedOrKeycard(k, includeMarkedAndKeycards: false));
-            Assert.Equal(76, totalQuestKeys);
-            Assert.Equal(67, defaultBlpQuestKeys);
+            Assert.Equal(78, totalQuestKeys);
+            Assert.Equal(76, defaultBlpQuestKeys);
 
             // At 9 dry raids -> 1.0 + 0.5 * (9 - 3) = 4.0x BLP lift on top of ActiveQuest 3.0x (12.0x total vs 3.0x base)
             double baseWeight = baseHarness.LocationTable.GetLocation("tarkovstreets")!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId]
@@ -918,10 +1050,19 @@ public sealed class BadLuckProtectionTests
         List<QuestCondition> availableForFinish)
     {
         var quest = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
+        string localeKey = $"{questId} name";
         quest.Id = questId;
-        quest.QuestName = questName;
-        quest.Name = questName;
-        quest.Conditions = new QuestConditionTypes { AvailableForFinish = availableForFinish };
+        quest.Name = localeKey;
+        quest.Localization = new Dictionary<string, Dictionary<string, string>>
+        {
+            ["en"] = new Dictionary<string, string> { [localeKey] = questName }
+        };
+        quest.Conditions = new QuestConditionTypes
+        {
+            AvailableForStart = [],
+            AvailableForFinish = availableForFinish,
+            Fail = []
+        };
         return quest;
     }
 
@@ -1009,7 +1150,9 @@ public sealed class BadLuckProtectionTests
 
     private static ProfileActivityService CreateProfileActivityService(Dictionary<MongoId, DateTimeOffset> lastActiveBySession)
     {
-        var service = new ProfileActivityService(new TimeUtil());
+        var service = new ProfileActivityService(
+            new TimeUtil(),
+            (SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
         FieldInfo? field = typeof(ProfileActivityService).GetField("_activeProfiles", BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(field);
         var map = Assert.IsType<ConcurrentDictionary<MongoId, ProfileActivityData>>(field!.GetValue(service));

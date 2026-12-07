@@ -77,8 +77,8 @@ public sealed class ContainerGridAndLifecycleTests
         var customDeadScav = ContainerLootSimulator.ReadContainerGridLimits(customCtx.Environment.TemplateTable, BalanceConstants.StandardDeadScavTemplateId);
         Assert.Equal(4, customDuffle.CellsH);
         Assert.Equal(3, customDuffle.CellsV);
-        Assert.Equal(4, customDeadScav.CellsH);
-        Assert.Equal(4, customDeadScav.CellsV);
+        Assert.Equal(5, customDeadScav.CellsH);
+        Assert.Equal(5, customDeadScav.CellsV);
         Assert.Equal(
             ContainerLootSimulator.ReadContainerGridLimits(vanillaEnv.TemplateTable, BalanceConstants.FilingCabinetDrawerTemplateId),
             ContainerLootSimulator.ReadContainerGridLimits(customCtx.Environment.TemplateTable, BalanceConstants.FilingCabinetDrawerTemplateId));
@@ -86,21 +86,21 @@ public sealed class ContainerGridAndLifecycleTests
             ContainerLootSimulator.ReadContainerGridLimits(vanillaEnv.TemplateTable, customTargetId),
             ContainerLootSimulator.ReadContainerGridLimits(customCtx.Environment.TemplateTable, customTargetId));
 
-        // Verify GetVanillaGridArea / GetPostGridArea across standard containers (2x2 -> 4, 4x3 -> 12, 4x4 -> 16)
+        // Verify GetVanillaGridArea / GetPostGridArea across standard containers (2x2 -> 4, 4x3 -> 12, 5x5 -> 25)
         Assert.Equal(4, balanced.GridFeature.GetVanillaGridArea(BalanceConstants.StandardJacketTemplateId));
         Assert.Equal(4, balanced.GridFeature.GetPostGridArea(BalanceConstants.StandardJacketTemplateId));
         Assert.Equal(12, balanced.GridFeature.GetVanillaGridArea(BalanceConstants.StandardDuffleBagTemplateId));
         Assert.Equal(12, balanced.GridFeature.GetPostGridArea(BalanceConstants.StandardDuffleBagTemplateId));
-        Assert.Equal(16, balanced.GridFeature.GetVanillaGridArea(BalanceConstants.StandardDeadScavTemplateId));
-        Assert.Equal(16, balanced.GridFeature.GetPostGridArea(BalanceConstants.StandardDeadScavTemplateId));
+        Assert.Equal(25, balanced.GridFeature.GetVanillaGridArea(BalanceConstants.StandardDeadScavTemplateId));
+        Assert.Equal(25, balanced.GridFeature.GetPostGridArea(BalanceConstants.StandardDeadScavTemplateId));
 
-        // Custom 3x3 expands Jacket area (4 -> 9) without shrinking Duffle (12 -> 12) or Dead Scav (16 -> 16)
+        // Custom 3x3 expands Jacket area (4 -> 9) without shrinking Duffle (12 -> 12) or Dead Scav (25 -> 25)
         Assert.Equal(4, customCtx.GridFeature.GetVanillaGridArea(BalanceConstants.StandardJacketTemplateId));
         Assert.Equal(9, customCtx.GridFeature.GetPostGridArea(BalanceConstants.StandardJacketTemplateId));
         Assert.Equal(12, customCtx.GridFeature.GetVanillaGridArea(BalanceConstants.StandardDuffleBagTemplateId));
         Assert.Equal(12, customCtx.GridFeature.GetPostGridArea(BalanceConstants.StandardDuffleBagTemplateId));
-        Assert.Equal(16, customCtx.GridFeature.GetVanillaGridArea(BalanceConstants.StandardDeadScavTemplateId));
-        Assert.Equal(16, customCtx.GridFeature.GetPostGridArea(BalanceConstants.StandardDeadScavTemplateId));
+        Assert.Equal(25, customCtx.GridFeature.GetVanillaGridArea(BalanceConstants.StandardDeadScavTemplateId));
+        Assert.Equal(25, customCtx.GridFeature.GetPostGridArea(BalanceConstants.StandardDeadScavTemplateId));
         Assert.Equal(0, customCtx.GridFeature.GetVanillaGridArea(new MongoId("000000000000000000000001")));
         Assert.Equal(0, customCtx.GridFeature.GetPostGridArea(new MongoId("000000000000000000000001")));
 
@@ -146,14 +146,15 @@ public sealed class ContainerGridAndLifecycleTests
         Assert.Equal(12, maniac.GridFeature.GetVanillaGridArea(BalanceConstants.StandardDuffleBagTemplateId));
         Assert.Equal(12, maniac.GridFeature.GetPostGridArea(BalanceConstants.StandardDuffleBagTemplateId));
 
-        // 3. Dead Scavs (4x4, MaxCount 5), Filing Cabinet Drawers (2x2, MaxCount 1), and Safes remain 100% untouched across all remaining templates
+        // 3. Dead Scavs (5x5, MaxCount 8), Filing Cabinet Drawers (2x2, MaxCount 1), and Safes remain 100% untouched across all remaining templates
         foreach (MongoId untouchedId in new[]
                  {
                      BalanceConstants.StandardDeadScavTemplateId,
                      BalanceConstants.LabyrinthDeadScavTemplateId,
                      BalanceConstants.FilingCabinetDrawerTemplateId,
                      BalanceConstants.StandardSafeTemplateId,
-                     BalanceConstants.TerragroupSafeTemplateId
+                     BalanceConstants.TerragroupSafeTemplateId,
+                     BalanceConstants.GroundZeroLiftSafeTemplateId
                  })
         {
             Assert.Equal(
@@ -434,9 +435,9 @@ public sealed class ContainerGridAndLifecycleTests
             [econ, grid],
             TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
 
-        // 499,900: EarlyPlugin hydrates 217 keys and expands 2x2 Jacket -> 3x3
+        // 499,900: EarlyPlugin hydrates 231 keys and expands 2x2 Jacket -> 3x3
         await earlyPlugin.OnLoadAsync(CancellationToken.None);
-        Assert.Equal(217, keyCatalog.Keys.Count);
+        Assert.Equal(231, keyCatalog.Keys.Count);
         Assert.Equal(4, grid.GetVanillaGridArea(BalanceConstants.StandardJacketTemplateId));
         Assert.Equal(9, grid.GetPostGridArea(BalanceConstants.StandardJacketTemplateId));
         Assert.Equal(4, grid.GetVanillaGridArea(BalanceConstants.FilingCabinetDrawerTemplateId));
@@ -500,7 +501,7 @@ public sealed class ContainerGridAndLifecycleTests
         await latePlugin.OnLoadAsync(CancellationToken.None);
 
         // Catalog picked up late modded key + late durability override
-        Assert.Equal(218, keyCatalog.Keys.Count);
+        Assert.Equal(232, keyCatalog.Keys.Count);
         Assert.True(keyCatalog.ById.TryGetValue(lateModdedKeyId, out KeyDescriptor? lateDesc));
         Assert.Equal(KeyRarity.Rare, lateDesc!.Rarity);
         Assert.Equal(12, lateDesc.MaxUses);
@@ -721,6 +722,113 @@ public sealed class ContainerGridAndLifecycleTests
             e => e.Level == "Warning"
                  && e.Message.Contains(dorm314.Name, StringComparison.Ordinal)
                  && e.Message.Contains("all containers", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task NonExtractiveLocations_SandboxStartAndTerminal_ShouldSkipFeatureRegistration_InjectZeroKeys_AndSuppressUnmatchedMapWarnings()
+    {
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
+        var env = snapshot.CreateFreshEnvironment();
+
+        var configProvider = new ConfigProvider(
+            ConfigLoader.Resolve(new KeysInLootConfig
+            {
+                Preset = "Balanced",
+                MapMultipliers = new Dictionary<string, double>
+                {
+                    ["terminal"] = 0.0,
+                    ["sandbox_start"] = 0.0,
+                    ["laboratory_dark"] = 1.5,
+                    ["icebreaker"] = 1.5
+                }
+            }),
+            AppContext.BaseDirectory);
+
+        var itemFilter = new ItemFilterService(env.ItemConfig);
+        var keyCatalog = new KeyCatalog(configProvider, env.TemplateTable, itemFilter, env.QuestConfig, TestLoggerProxy.Create<KeyCatalog>());
+        keyCatalog.Hydrate();
+
+        var grid = new ContainerGridFeature(configProvider, env.TemplateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+        grid.Apply();
+
+        var pipeline = new WeightPipeline([
+            new LevelProgressionFeature(),
+            new HomeMapAffinityFeature(),
+            new OwnedKeyDampeningFeature(env.TemplateTable),
+            new ActiveQuestBoostFeature()
+        ]);
+        var snapshotProvider = new MutableRaidSnapshotProvider();
+        var containerLoot = new ContainerLootFeature(
+            configProvider,
+            keyCatalog,
+            snapshotProvider,
+            pipeline,
+            grid,
+            itemFilter,
+            env.LocationConfig,
+            ContainerLootSimulator.CreateTestSeasonalEventService(),
+            TestLoggerProxy.Create<ContainerLootFeature>());
+        var looseLoot = new LooseLootFeature(
+            configProvider,
+            keyCatalog,
+            snapshotProvider,
+            pipeline,
+            TestLoggerProxy.Create<LooseLootFeature>());
+        var spy = new RecordingLocationFeature(order: 5);
+
+        // Snapshot pristine non-extractive container & loose probabilities before LatePlugin & direct Register calls
+        Location sandboxStart = env.LocationTable.SandboxStart!;
+        Location terminal = env.LocationTable.Terminal!;
+        int baselineSandboxJacketItems = sandboxStart.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.Count();
+        double baselineSandboxLooseProb = sandboxStart.LooseLoot!.Value!.Spawnpoints!.Single().Probability!.Value;
+        int baselineTerminalJacketItems = terminal.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.Count();
+        double baselineTerminalLooseProb = terminal.LooseLoot!.Value!.Spawnpoints!.Single().Probability!.Value;
+
+        var (lateLogger, lateRecorder) = TestLoggerProxy.CreateRecording<KeysInLootLatePlugin>();
+        var latePlugin = new KeysInLootLatePlugin(
+            configProvider,
+            keyCatalog,
+            env.LocationTable,
+            env.LocationConfig,
+            [grid],
+            [spy, containerLoot, looseLoot],
+            lateLogger);
+
+        await latePlugin.OnLoadAsync(CancellationToken.None);
+
+        // 1. LatePlugin skips feature.Register on SandboxStart & Terminal while registering Icebreaker & LaboratoryDark
+        Assert.DoesNotContain(spy.Calls, static c => string.Equals(c.FallbackMapKey, "SandboxStart", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(spy.Calls, static c => string.Equals(c.FallbackMapKey, "Terminal", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(spy.Calls, static c => string.Equals(c.FallbackMapKey, "Icebreaker", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(spy.Calls, static c => string.Equals(c.FallbackMapKey, "LaboratoryDark", StringComparison.OrdinalIgnoreCase));
+
+        // 2. CollectMatchableMapSlugs runs BEFORE skipping Register so mapMultipliers["terminal"] and ["sandbox_start"] emit 0 warnings
+        Assert.DoesNotContain(lateRecorder.Entries, static e => e.Level is "Warning" or "Error");
+
+        // 3. Direct ContainerLootFeature.Register & LooseLootFeature.Register defense-in-depth across casing variants
+        foreach (string sandboxVariant in new[] { "SandboxStart", "Sandbox_start", "sandbox_start" })
+        {
+            containerLoot.Register(sandboxVariant, sandboxStart, sandboxVariant);
+            looseLoot.Register(sandboxVariant, sandboxStart, sandboxVariant);
+        }
+
+        containerLoot.Register("Terminal", terminal, "terminal");
+        looseLoot.Register("Terminal", terminal, "terminal");
+
+        Assert.Equal(
+            baselineSandboxJacketItems,
+            sandboxStart.StaticLoot.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.Count());
+        Assert.Equal(
+            baselineSandboxLooseProb,
+            sandboxStart.LooseLoot.Value!.Spawnpoints!.Single().Probability!.Value,
+            precision: 9);
+        Assert.Equal(
+            baselineTerminalJacketItems,
+            terminal.StaticLoot.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.Count());
+        Assert.Equal(
+            baselineTerminalLooseProb,
+            terminal.LooseLoot.Value!.Spawnpoints!.Single().Probability!.Value,
+            precision: 9);
     }
 
     private sealed class ThrowingStartupFeature(int order) : IStartupFeature

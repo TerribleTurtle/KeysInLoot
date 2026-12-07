@@ -17,7 +17,7 @@ For larger balance or architecture changes, open an issue first so we can align 
 
 - `.NET 10` SDK
 - PowerShell 7 (`pwsh`) for `release.ps1`
-- Optional: a local SPT `4.1.x` installation if you want to run live `SPT_Data` parity tests (strictly read-only)
+- Optional: a local SPT `5.0.x` installation (or `SPT_Data` assets directory) if you want to run live `SPT_Data` parity tests (strictly read-only)
 
 The root solution (`KeysInLoot.slnx`) includes both `KeysInLoot` and `KeysInLoot.Tests`, so `dotnet` commands can target it directly from the repository root.
 

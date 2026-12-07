@@ -140,6 +140,11 @@ public sealed class KeysInLootLatePlugin(
                 MapSlugResolver.CollectMatchableMapSlugs(loadedMapSlugs, resolvedMapId);
                 MapSlugResolver.CollectMatchableMapSlugs(loadedMapSlugs, mapKey);
 
+                if (MapSlugResolver.IsNonExtractiveLocation(location, resolvedMapId, mapKey))
+                {
+                    continue;
+                }
+
                 foreach (ILocationFeature feature in orderedFeatures)
                 {
                     try

@@ -38,8 +38,8 @@
   //   - "Maniac" (Classic 1.7.0 Tribute):
   //       ~1.2 keys per Jacket (118.0/100 on 3x3 Jackets; ~101% barter loot kept via 1-4 item
   //       rolls), ~0.63 per Duffle (63.0/100; ~93% barter kept), ~0.93 per Dead Scav (93.0/100;
-  //       ~91-94% non-key loot kept), ~1 in 18 Drawers (5.5/100), ~1 in 13 Safes (8.0/100).
-  //       Full rare/Marked/Colored-card odds (~4.65% keycards) from Level 1, owned duplicates
+  //       ~90-96% non-key loot kept on 5x5 Dead Scavs), ~1 in 18 Drawers (5.5/100), ~1 in 13 Safes (8.0/100).
+  //       Full rare/Marked/UltraRare-card odds (~6.2% keycards) from Level 1, owned duplicates
   //       kept for cash & Cultist Circle, 3x active quest boost, 1.6x local-map boost, 8x world
   //       spawns (up to 25%).
   //   - "Custom":
@@ -59,10 +59,11 @@
   "maxCombinedKeyMultiplier": 15.0,
 
   // Blocks all cataloged keys & keycards from the Flea Market if you want self-found keys
-  // without turning off the rest of the Flea Market. Default: false.
+  // without turning off the rest of the Flea Market (EFT 1.0 already gates Mechanical Keys
+  // to Level 25, Keycards to Level 30, and Marked keys to Level 35). Default: false.
   "banKeysFromFlea": false,
 
-  // Blocks all cataloged keys & keycards from Fence's shop. Default: false (SPT 4.1.x
+  // Blocks all cataloged keys & keycards from Fence's shop. Default: false (SPT 5.0.x
   // already blocks Keycards on Fence and caps mechanical keys at <= 15,000 RUB).
   "banKeysFromFence": false,
 
@@ -84,7 +85,7 @@
   //   - EFT shares one wishlist across manual Flea/Handbook stars and Hideout auto-wishlist items
   //     (non-key barter items are ignored automatically, and starring > 8 unowned keys tapers the
   //     per-key bonus smoothly so bulk-starring keys never inflates total container or world drops).
-  //   - Respects preset container rules (e.g. Colored Keycards stay Safe/world-only on Hardcore &
+  //   - Respects preset container rules (e.g. UltraRare Keycards stay Safe/world-only on Hardcore &
   //     Balanced, and 1-per-raid world keys stay out of containers) plus mixed-valuable world caps
   //     (Marked keys on mixed spots shift key-vs-key share without replacing GPUs or LedXs).
   // Both settings must not be null (wishlistKeyBoostMultiplier must be >= 1.0).
@@ -98,10 +99,10 @@
   // qualifying copies, finish the quest, or hand the key in mid-quest.
   // Notes:
   //   - Counts Survived/Transit raids and Killed/MIA raids >= 3 minutes (ignores Left/Runner,
-  //     < 3m deaths, FIKA spectators, and Headless hosts); saves per-profile counters in state/.
+  //     < 3m deaths, non-extractive tutorial/Terminal raids, FIKA spectators, and Headless hosts); saves per-profile counters in state/.
   //     Player Scav raids count for your active PMC quests while badLuckIncludeScavRaids is true.
-  //   - Leaves Colored/Storage Keycards & Marked keys out by default (set badLuckIncludeMarkedAndKeycards:
-  //     true to include them); still covers Chekannaya 15 and 1-use progression keys.
+  //   - Leaves UltraRare Keycards (Colored Labs, Storage, Blank RFID, Boreas C-1/C-3) & Marked keys out by default
+  //     (set badLuckIncludeMarkedAndKeycards: true to include them); still covers all 76 other quest keys, including Chekannaya 15 and 1-use progression keys.
   //   - Using PityLoot? Leave enableBadLuckProtection false, or disable key scaling in PityLoot
   //     so the two features don't double-stack.
   // None of these settings may be null.
@@ -133,8 +134,8 @@
   // ownedKeyMultiplier: Decimal 0.0-1.0 (NOT a percentage!):
   //   0.65 = 35% fewer owned duplicates (Balanced), 0.45 = 55% fewer (Casual),
   //   1.0 = off (Hardcore/Maniac), 0.0 = remove owned standard keys.
-  // 1-use keys are always spared. When exemptKeycardsAndLimitedKeys is true, all 13 Keycards,
-  // 29 limited 1..10-use keys, Chekannaya 15, and <=10-use modded keys are spared too.
+  // 1-use keys are always spared. When exemptKeycardsAndLimitedKeys is true, all 18 Keycards,
+  // 30 limited 1..10-use keys, Chekannaya 15, and <=10-use modded keys are spared too (49 curated items).
   "enableOwnedKeyDampening": null,
   "ownedKeyMultiplier": null,
   "exemptKeycardsAndLimitedKeys": null,
@@ -161,18 +162,21 @@
   // ==========================================================================
   // Case-insensitive map multipliers merged over built-in defaults.
   // Customs gets 1.20x (keeps Dorms Jackets slightly above vanilla at 17.5/100 on Balanced)
-  // and paid entry-card maps (Laboratory, Labyrinth) get 1.25x. Set 1.0 to flatten any of them.
+  // and paid entry-card / endgame maps (Laboratory, Labyrinth, Icebreaker) get 1.25x
+  // ("laboratory_dark" and "laboratory_event" inherit "laboratory" unless overridden separately).
+  // Set 1.0 to flatten any of them. Non-extractive maps (sandbox_start, terminal) are skipped automatically.
   //
-  // All 13 built-in map slugs (case-insensitive; EFT internal IDs & modded map IDs also work):
+  // All 15 built-in playable map slugs + seasonal event variants (case-insensitive; EFT internal IDs & modded map IDs also work):
   //   "customs" (bigmap), "factory_day" (factory4_day), "factory_night" (factory4_night),
-  //   "ground_zero" (sandbox), "ground_zero_high" (sandbox_high), "interchange",
-  //   "laboratory", "labyrinth", "lighthouse", "reserve" (rezervbase),
-  //   "shoreline", "streets" (tarkovstreets), "woods"
+  //   "ground_zero" (sandbox), "ground_zero_high" (sandbox_high), "icebreaker", "interchange",
+  //   "laboratory", "laboratory_dark", "labyrinth", "lighthouse", "reserve" (rezervbase),
+  //   "shoreline", "streets" (tarkovstreets), "woods" (plus "factory_event", "laboratory_event")
   // Note: Factory Day/Night and Ground Zero Low/High use separate slugs.
   "mapMultipliers": {
     "customs": 1.20,
     "laboratory": 1.25,
-    "labyrinth": 1.25
+    "labyrinth": 1.25,
+    "icebreaker": 1.25
   },
 
   // Optional multipliers by container family (case-insensitive).
@@ -197,7 +201,7 @@
   // Example: { "5780cf7f2459777de4559322": 25.0 } boosts Dorm room 314 marked key by 25x.
   // Scaling guide (rarer keys need HIGHER multipliers than Common keys in containers):
   //   - Common / Rare keys (or loose world spawns): 2.0 - 10.0 is plenty (100+ floods Jackets).
-  //   - Ultra Rare keys (Marked keys, Colored/Storage Keycards, Ref Hideout & top Streets keys): start 20x rarer, so use 25.0 - 100.0 for containers.
+  //   - Ultra Rare keys (Marked keys, Colored/Storage/Blank RFID/Boreas C-1 & C-3 Keycards, Ref Hideout & top Streets keys): start 20x rarer, so use 25.0 - 100.0 for containers.
   //   Full scaling table: https://github.com/TerribleTurtle/KeysInLoot#exclude-or-boost-specific-keys
   // Applies on top of maxCombinedKeyMultiplier across containers and random world spawns
   // without lowering other keys' odds or inflating rare keys.
@@ -249,7 +253,7 @@
       "safe": 3.5
     },
     // Relative weights by key rarity tier (common -> rare -> superRare -> ultraRare).
-    // "ultraRare" covers the 22 top-tier keys/keycards (Marked keys, Colored/Storage Keycards, Ref Hideout, and top Streets keys).
+    // "ultraRare" covers the 25 top-tier keys/keycards (10 UltraRare Keycards, 7 Marked keys, 4 Ref Hideout keys, and 4 top Streets/Woods keys).
     // "notExist" applies to uncurated modded keys whose vanilla RarityPvE is "NotExist" or unrecognized.
     "tierRatios": {
       "key": {

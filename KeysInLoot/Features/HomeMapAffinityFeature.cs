@@ -26,7 +26,7 @@ public sealed class HomeMapAffinityFeature : IKeyWeightFeature
             return BalanceConstants.NeutralMultiplier;
         }
 
-        return key.HomeMaps.Contains(snapshot.MapId)
+        return MapSlugResolver.MatchesHomeMap(key, snapshot.MapId)
             ? settings.SmartRules.HomeMapBoostMultiplier
             : BalanceConstants.NeutralMultiplier;
     }

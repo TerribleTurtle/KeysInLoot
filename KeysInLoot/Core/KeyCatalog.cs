@@ -7,6 +7,7 @@ using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Spt.Config;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Services.Items;
 
@@ -49,6 +50,7 @@ public sealed class KeyCatalog : IKeyCatalog
     private readonly IConfigProvider _configProvider;
     private readonly TemplateTable _templateTable;
     private readonly ItemFilterService _itemFilterService;
+    private readonly QuestConfig? _questConfig;
     private readonly ISptLogger<KeyCatalog> _logger;
 
     private CatalogSnapshot _snapshot = EmptySnapshot;
@@ -63,12 +65,29 @@ public sealed class KeyCatalog : IKeyCatalog
         IConfigProvider configProvider,
         TemplateTable templateTable,
         ItemFilterService itemFilterService,
+        QuestConfig questConfig,
         ISptLogger<KeyCatalog> logger)
+        : this(
+            configProvider,
+            templateTable,
+            itemFilterService,
+            logger,
+            questConfig ?? throw new ArgumentNullException(nameof(questConfig)))
+    {
+    }
+
+    internal KeyCatalog(
+        IConfigProvider configProvider,
+        TemplateTable templateTable,
+        ItemFilterService itemFilterService,
+        ISptLogger<KeyCatalog> logger,
+        QuestConfig? questConfig = null)
     {
         _configProvider = configProvider;
         _templateTable = templateTable;
         _itemFilterService = itemFilterService;
         _logger = logger;
+        _questConfig = questConfig;
     }
 
     public void Hydrate()
@@ -88,7 +107,9 @@ public sealed class KeyCatalog : IKeyCatalog
         }
 
         var items = _templateTable.Items;
-        Dictionary<MongoId, HashSet<MongoId>> discoveredQuestsByKey = QuestKeyHelper.DiscoverQuestIdsByKey(_templateTable.Quests);
+        Dictionary<MongoId, HashSet<MongoId>> discoveredQuestsByKey = QuestKeyHelper.DiscoverQuestIdsByKey(
+            _templateTable.Quests,
+            _questConfig?.WithheldQuests);
         var descriptors = new List<KeyDescriptor>(curatedById.Count + BalanceConstants.UncuratedModdedKeyCapacitySlack);
 
         foreach (var (id, tpl) in items)
@@ -103,7 +124,10 @@ public sealed class KeyCatalog : IKeyCatalog
                 continue;
             }
 
-            if (tpl.Properties?.QuestItem == true)
+            if (tpl.Properties?.QuestItem == true
+                || tpl.Properties?.IsUnRemovable == true
+                || tpl.Properties?.IsSpecialSlotOnly == true
+                || BalanceConstants.ExcludedVanillaStoryAndCraftedKeyIds.Contains(id))
             {
                 continue;
             }
@@ -129,6 +153,12 @@ public sealed class KeyCatalog : IKeyCatalog
             }
             else
             {
+                if (_itemFilterService.GetItemRewardBlacklist() != null
+                    && _itemFilterService.IsItemRewardBlacklisted(id))
+                {
+                    continue;
+                }
+
                 KeyRarity fallbackRarity = hbPrice >= BalanceConstants.UncuratedModdedUltraRareHandbookThresholdRub
                     ? KeyRarity.UltraRare
                     : ParseVanillaRarityPvE(tpl.Properties?.RarityPvE?.ToString());

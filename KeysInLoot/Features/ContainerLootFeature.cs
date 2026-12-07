@@ -98,7 +98,7 @@ public sealed class ContainerLootFeature : ILocationFeature
 
     public void Register(string mapId, Location location, string? fallbackMapKey = null)
     {
-        if (location.StaticLoot == null)
+        if (location.StaticLoot == null || MapSlugResolver.IsNonExtractiveLocation(location, mapId, fallbackMapKey))
         {
             return;
         }
@@ -279,7 +279,7 @@ public sealed class ContainerLootFeature : ILocationFeature
             maxClampHits = clampHits;
         }
 
-        // Preserve focused native quest-key share floors while unowned (e.g. Customs Dead Scav Unknown key 5.193%),
+        // Preserve focused native quest-key share floors while unowned (e.g. Customs Dead Scav Unknown key 2.398%),
         // even when container/map/global multipliers are 0 so zeroing a container or map never soft-locks quests.
         double vanillaTotalPool = pool.NonKeyWeight + pool.NativeCatalogWeightSum;
         if (pool.NativeCatalogWeights.Count is > 0 and <= BalanceConstants.NativeFocusedQuestPoolMaxCatalogKeys

@@ -44,11 +44,14 @@ public sealed class CoreAndConfigTests
         Assert.Equal("https://github.com/TerribleTurtle/KeysInLoot", meta.Url);
         Assert.Matches(new Regex("^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"), BalanceConstants.ModVersion);
         Assert.Equal(BalanceConstants.ModVersion, meta.Version.ToString());
-        Assert.Equal("~4.1.0", meta.SptVersion.ToString());
-        Assert.True(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.1.0")));
-        Assert.True(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.1.6")));
-        Assert.False(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.0.13")));
-        Assert.False(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.2.0")));
+        Assert.Equal("~5.0.0", meta.SptVersion.ToString());
+        Assert.True(new SPTarkov.Common.Semver.Implementations.SemanticVersioningSemVer().Satisfies(
+            SPTarkov.Server.Core.Utils.ProgramStatics.SPT_VERSION(),
+            meta.SptVersion));
+        Assert.True(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("5.0.0")));
+        Assert.True(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("5.0.3")));
+        Assert.False(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("4.1.6")));
+        Assert.False(meta.SptVersion.IsSatisfied(new SemanticVersioning.Version("5.1.0")));
         Assert.NotNull(meta.Incompatibilities);
         Assert.Contains("com.keyhunter.spt40", meta.Incompatibilities!);
         Assert.DoesNotContain("com.musicmaniac.keysinloot", meta.Incompatibilities!);
@@ -380,7 +383,21 @@ public sealed class CoreAndConfigTests
         Assert.Null(typeof(ContainerLootFeature).GetMethod("CreateFallbackInactiveSeasonalSet", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
         Assert.Null(typeof(ContainerGridFeature).GetMethod("GetVanillaMaxCount", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
         Assert.Null(typeof(ContainerGridFeature).GetMethod("GetPostGridMaxCount", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
-        Assert.Equal(38, ContainerLootSimulator.CreateTestSeasonalEventService().GetInactiveSeasonalEventItems().Count);
+        Assert.Equal(39, ContainerLootSimulator.CreateTestSeasonalEventService().GetInactiveSeasonalEventItems().Count);
+
+        // KeyCatalog, SessionRouteTracker, and RaidLootReceiptFeature SPT 5.0 public DI constructor contracts
+        ConstructorInfo catalogPublicCtor = Assert.Single(typeof(KeyCatalog).GetConstructors());
+        Assert.Equal(5, catalogPublicCtor.GetParameters().Length);
+        Assert.Contains(catalogPublicCtor.GetParameters(), static p => p.ParameterType == typeof(QuestConfig) && !p.HasDefaultValue);
+
+        ConstructorInfo trackerPublicCtor = Assert.Single(typeof(SessionRouteTracker).GetConstructors());
+        Assert.Equal(8, trackerPublicCtor.GetParameters().Length);
+        Assert.Contains(trackerPublicCtor.GetParameters(), static p => p.ParameterType == typeof(LocationTable) && !p.HasDefaultValue);
+
+        ConstructorInfo receiptPublicCtor = Assert.Single(typeof(RaidLootReceiptFeature).GetConstructors());
+        Assert.Equal(7, receiptPublicCtor.GetParameters().Length);
+        Assert.DoesNotContain(receiptPublicCtor.GetParameters(), static p => p.ParameterType == typeof(ProfileActivityService));
+        Assert.Null(typeof(RaidLootReceiptFeature).GetMethod("TryReadScavAdjustmentNote", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance));
     }
 
     [Fact]
@@ -436,19 +453,59 @@ public sealed class CoreAndConfigTests
         // Verify missing SeasonalEventService fails DI activation of ContainerLootFeature instead of silently defaulting to null
         using ServiceProvider missingSeasonalProvider = BuildDiProvider(env, includeRagfairConfig: true, includeSeasonalEventService: false);
         Assert.Throws<InvalidOperationException>(() => missingSeasonalProvider.GetRequiredService<ContainerLootFeature>());
+
+        // Verify missing QuestConfig fails DI activation of KeyCatalog instead of silently defaulting to null
+        using ServiceProvider missingQuestCfgProvider = BuildDiProvider(
+            env,
+            includeRagfairConfig: true,
+            includeSeasonalEventService: true,
+            includeQuestConfig: false);
+        Assert.Throws<InvalidOperationException>(() => missingQuestCfgProvider.GetRequiredService<IKeyCatalog>());
+
+        // Verify missing LocationTable fails DI activation of SessionRouteTracker instead of silently defaulting to null
+        using ServiceProvider missingLocationTableProvider = BuildDiProvider(
+            env,
+            includeRagfairConfig: true,
+            includeSeasonalEventService: true,
+            includeQuestConfig: true,
+            includeLocationTable: false);
+        Assert.Throws<InvalidOperationException>(() => missingLocationTableProvider.GetRequiredService<SessionRouteTracker>());
+
+        // Verify every [Injectable] class in KeysInLoot.dll exposes a single public constructor with zero default parameters
+        foreach (Type type in typeof(ModMetadata).Assembly.GetTypes())
+        {
+            if (type.GetCustomAttributes(inherit: false).Any(static a => a.GetType().Name.StartsWith("Injectable", StringComparison.Ordinal)))
+            {
+                ConstructorInfo publicCtor = Assert.Single(type.GetConstructors(BindingFlags.Public | BindingFlags.Instance));
+                Assert.All(
+                    publicCtor.GetParameters(),
+                    p => Assert.False(p.HasDefaultValue, $"[Injectable] '{type.Name}' parameter '{p.Name}' must not have a default value."));
+            }
+        }
     }
 
     private static ServiceProvider BuildDiProvider(
         InMemorySptEnvironment env,
         bool includeRagfairConfig,
-        bool includeSeasonalEventService)
+        bool includeSeasonalEventService,
+        bool includeQuestConfig = true,
+        bool includeLocationTable = true)
     {
         var services = new ServiceCollection();
         services.AddSingleton(env.TemplateTable);
-        services.AddSingleton(env.LocationTable);
+        if (includeLocationTable)
+        {
+            services.AddSingleton(env.LocationTable);
+        }
+
         services.AddSingleton(env.ItemConfig);
         services.AddSingleton(env.TraderConfig);
         services.AddSingleton(env.LocationConfig);
+        if (includeQuestConfig)
+        {
+            services.AddSingleton(env.QuestConfig);
+        }
+
         if (includeRagfairConfig)
         {
             services.AddSingleton(env.RagfairConfig);
@@ -1093,7 +1150,7 @@ public sealed class CoreAndConfigTests
             var catEmbedded = new KeyCatalog(emptyDirConfig, env1.TemplateTable, new ItemFilterService(env1.ItemConfig), logger1);
             catEmbedded.Hydrate();
 
-            Assert.Equal(217, catEmbedded.Keys.Count);
+            Assert.Equal(231, catEmbedded.Keys.Count);
             Assert.DoesNotContain(recorder1.Entries, e => e.Level == "Warning");
 
             // 2. Disk catalog with unknown root/entry fields and invalid kind/rarity logs warnings
@@ -1135,20 +1192,20 @@ public sealed class CoreAndConfigTests
             Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("keyfob", StringComparison.Ordinal));
             Assert.Contains(recorder2.Entries, e => e.Level == "Warning" && e.Message.Contains("mythic", StringComparison.Ordinal));
 
-            // 2b. Corrupt & wrong-schemaVersion disk catalog -> warns and falls back to embedded 217-key catalog
+            // 2b. Corrupt & wrong-schemaVersion disk catalog -> warns and falls back to embedded 231-key catalog
             File.WriteAllText(diskCatalogPath, "{ malformed catalog", Encoding.UTF8);
             var (loggerCorrupt, recorderCorrupt) = TestLoggerProxy.CreateRecording<KeyCatalog>();
             var catCorrupt = new KeyCatalog(emptyDirConfig, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), loggerCorrupt);
             catCorrupt.Hydrate();
-            Assert.Equal(217, catCorrupt.Keys.Count);
-            Assert.Equal(22, catCorrupt.Keys.Count(k => k.Rarity == KeyRarity.UltraRare));
+            Assert.Equal(231, catCorrupt.Keys.Count);
+            Assert.Equal(25, catCorrupt.Keys.Count(k => k.Rarity == KeyRarity.UltraRare));
             Assert.Contains(recorderCorrupt.Entries, e => e.Level == "Warning" && e.Message.Contains("Malformed", StringComparison.Ordinal));
 
             File.WriteAllText(diskCatalogPath, """{ "schemaVersion": 99, "keys": [] }""", Encoding.UTF8);
             var (loggerBadVer, recorderBadVer) = TestLoggerProxy.CreateRecording<KeyCatalog>();
             var catBadVer = new KeyCatalog(emptyDirConfig, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), loggerBadVer);
             catBadVer.Hydrate();
-            Assert.Equal(217, catBadVer.Keys.Count);
+            Assert.Equal(231, catBadVer.Keys.Count);
             Assert.Contains(recorderBadVer.Entries, e => e.Level == "Warning" && e.Message.Contains("schemaVersion 99", StringComparison.Ordinal));
 
             // 3. 1 RUB puzzle key exclusion + cyclic Parent guard (A -> B -> A, C -> C) + zero warnings on shipped catalog
@@ -1168,7 +1225,7 @@ public sealed class CoreAndConfigTests
             var catGuard = new KeyCatalog(shippedDirConfig, env3.TemplateTable, new ItemFilterService(env3.ItemConfig), logger3);
             catGuard.Hydrate();
 
-            Assert.Equal(217, catGuard.Keys.Count);
+            Assert.Equal(231, catGuard.Keys.Count);
             Assert.False(catGuard.ById.ContainsKey(puzzleKeyId));
             Assert.False(catGuard.ById.ContainsKey(cycleA));
             Assert.False(catGuard.ById.ContainsKey(cycleB));
@@ -1190,12 +1247,12 @@ public sealed class CoreAndConfigTests
         var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
         var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
 
-        Assert.Equal(217, ctx.KeyCatalog.Keys.Count);
-        Assert.Equal(51, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.Common));
-        Assert.Equal(85, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.Rare));
-        Assert.Equal(59, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.SuperRare));
-        Assert.Equal(22, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.UltraRare));
-        Assert.Equal(43, ctx.KeyCatalog.Keys.Count(k => k.ExemptFromDampening));
+        Assert.Equal(231, ctx.KeyCatalog.Keys.Count);
+        Assert.Equal(52, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.Common));
+        Assert.Equal(87, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.Rare));
+        Assert.Equal(67, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.SuperRare));
+        Assert.Equal(25, ctx.KeyCatalog.Keys.Count(k => k.Rarity == KeyRarity.UltraRare));
+        Assert.Equal(49, ctx.KeyCatalog.Keys.Count(k => k.ExemptFromDampening));
 
         // Saving the Mole (TerraGroup science office key) -> Common + Sandbox / Sandbox_high
         var moleKeyId = new MongoId("658199aa38c79576a2569e13");
@@ -1229,7 +1286,7 @@ public sealed class CoreAndConfigTests
         var cat2 = new KeyCatalog(cfg, env2.TemplateTable, new ItemFilterService(env2.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
         cat2.Hydrate();
 
-        Assert.Equal(219, cat2.Keys.Count);
+        Assert.Equal(233, cat2.Keys.Count);
         Assert.Equal(120, cat2.ById[dorm314].MaxUses);
 
         Assert.False(cat2.ById[moddedRareId].IsCurated);
@@ -1252,10 +1309,10 @@ public sealed class CoreAndConfigTests
         var catalog = new KeyCatalog(cfg, env.TemplateTable, new ItemFilterService(env.ItemConfig), logger);
         catalog.Hydrate();
 
-        Assert.Equal(217, catalog.Keys.Count);
+        Assert.Equal(231, catalog.Keys.Count);
         Assert.DoesNotContain(recorder.Entries, e => e.Level == "Warning");
 
-        // Every homeMap slug across all 217 keys must match a known EFT location ID
+        // Every homeMap slug across all 231 keys must match a known EFT location ID
         foreach (KeyDescriptor key in catalog.Keys)
         {
             foreach (string mapSlug in key.HomeMaps)
@@ -1280,7 +1337,9 @@ public sealed class CoreAndConfigTests
             ("59136f6f86f774447a1ed173", []),                                            // Folding car key
             ("5a0f045e86f7745b0f0d0e42", ["Shoreline"]),                                 // Gas station safe key
             ("5d8e15b686f774445103b190", ["Shoreline"]),                                 // HEP station storage room key
-            ("62a09ec84f842e1bd12da3f2", []),                                            // Missam forklift key
+            ("67c031b79320f644db06f456", ["bigmap", "laboratory", "RezervBase", "TarkovStreets"]), // Blank RFID keycard
+            ("69bb3f278af9f360ee010a7a", ["Icebreaker"]),                                // Compartment C-1 keycard
+            ("62987dfc402c7f69bf010923", ["Lighthouse"]),                                // Substation marked key
             ("5ad5d64486f774079b080af8", ["Interchange"]),                               // NecrusPharm pharmacy key
             ("5e42c81886f7742a01529f57", ["Interchange"]),                               // Object #11SR keycard
             ("5e42c83786f7742a021fdf3c", ["Interchange"]),                               // Object #21WS keycard
@@ -1530,7 +1589,7 @@ public sealed class CoreAndConfigTests
             [(1, 150f), (2, 350f), (3, 350f), (4, 150f)],
             maniac.Distribution.DuffleBagsItemCounts!.Select(static x => (x.Count, x.RelativeProbability)));
         Assert.Equal(
-            [(2, 150f), (3, 300f), (4, 300f), (5, 250f)],
+            [(3, 100f), (4, 220f), (5, 300f), (6, 220f), (7, 110f), (8, 50f)],
             maniac.Distribution.DeadScavsItemCounts!.Select(static x => (x.Count, x.RelativeProbability)));
 
         // Container targets & tier ratios
@@ -2245,6 +2304,139 @@ public sealed class CoreAndConfigTests
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public void Spt50_CatalogGuards_WithheldQuests_And_VariantMapRouting_ShouldBlockStoryAndCraftedKeys_PreserveCuratedRewardBlacklistedKeys_AndInheritVariantMaps()
+    {
+        var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
+        var env = snapshot.CreateFreshEnvironment();
+
+        var specialSlotStoryRfidId = new MongoId("67c033719dacd7c19f0f9f46");
+        var unremovableStoryKeyId = new MongoId("67c033fd0610e91bea056998");
+        var uncuratedRewardBlacklistedId = new MongoId("a11111111111111111111111");
+        var uncuratedValidModdedKeyId = new MongoId("a22222222222222222222222");
+        var rustedBloodyKeyId = new MongoId("64d4b23dc1b37504b41ac2b6"); // curated key in static rewardItemBlacklist
+
+        SptDatabaseLoader.RegisterModdedKeyTemplate(
+            env.TemplateTable, specialSlotStoryRfidId, BalanceConstants.KeycardBaseclassId, handbookPrice: 120_000.0, rarityPvE: "Superrare", maxUses: 1, name: "StorySpecialSlotRfid");
+        env.TemplateTable.Items[specialSlotStoryRfidId].Properties.IsSpecialSlotOnly = true;
+
+        SptDatabaseLoader.RegisterModdedKeyTemplate(
+            env.TemplateTable, unremovableStoryKeyId, BalanceConstants.KeyMechanicalBaseclassId, handbookPrice: 80_000.0, rarityPvE: "Rare", maxUses: 1, name: "StoryUnremovableKey");
+        env.TemplateTable.Items[unremovableStoryKeyId].Properties.IsUnRemovable = true;
+
+        foreach (MongoId blockedVanillaId in BalanceConstants.ExcludedVanillaStoryAndCraftedKeyIds)
+        {
+            SptDatabaseLoader.RegisterModdedKeyTemplate(
+                env.TemplateTable, blockedVanillaId, BalanceConstants.KeyMechanicalBaseclassId, handbookPrice: 95_000.0, rarityPvE: "Superrare", maxUses: 10, name: $"Blocked_{blockedVanillaId}");
+        }
+
+        SptDatabaseLoader.RegisterModdedKeyTemplate(
+            env.TemplateTable, uncuratedRewardBlacklistedId, BalanceConstants.KeyMechanicalBaseclassId, handbookPrice: 75_000.0, rarityPvE: "Rare", maxUses: 20, name: "UncuratedRewardBlacklisted");
+        SptDatabaseLoader.RegisterModdedKeyTemplate(
+            env.TemplateTable, uncuratedValidModdedKeyId, BalanceConstants.KeyMechanicalBaseclassId, handbookPrice: 75_000.0, rarityPvE: "Rare", maxUses: 20, name: "UncuratedValidModded");
+
+        env.ItemConfig.RewardItemBlacklist.Add(uncuratedRewardBlacklistedId);
+        env.ItemConfig.RewardItemBlacklist.Add(rustedBloodyKeyId);
+
+        var activeQuestId = new MongoId("b11111111111111111111111");
+        var withheldQuestId = new MongoId("b22222222222222222222222");
+        env.QuestConfig.WithheldQuests.Add(withheldQuestId);
+
+        Quest MakeFindQuest(MongoId qid, MongoId targetKeyId)
+        {
+            var cond = (QuestCondition)RuntimeHelpers.GetUninitializedObject(typeof(QuestCondition));
+            cond.Id = new MongoId();
+            cond.ConditionType = "FindItem";
+            cond.Target = new SPTarkov.Server.Core.Utils.Json.ListOrT<string>([targetKeyId.ToString()], null);
+            var q = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
+            q.Id = qid;
+            q.Name = $"{qid} name";
+            q.Conditions = new QuestConditionTypes { AvailableForStart = [], AvailableForFinish = [cond], Fail = [] };
+            return q;
+        }
+
+        typeof(TemplateTable).GetProperty(nameof(TemplateTable.Quests))!.SetValue(
+            env.TemplateTable,
+            new Dictionary<MongoId, Quest>
+            {
+                [activeQuestId] = MakeFindQuest(activeQuestId, uncuratedValidModdedKeyId),
+                [withheldQuestId] = MakeFindQuest(withheldQuestId, uncuratedValidModdedKeyId)
+            });
+
+        var cfgProvider = new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig()), AppContext.BaseDirectory);
+        var catalog = new KeyCatalog(
+            cfgProvider,
+            env.TemplateTable,
+            new ItemFilterService(env.ItemConfig),
+            env.QuestConfig,
+            TestLoggerProxy.Create<KeyCatalog>());
+        catalog.Hydrate();
+
+        // 1. Story, explicit 9 non-world 5.0 keys, and uncurated reward-blacklisted keys are rejected; curated Rusted bloody & valid modded stay
+        Assert.False(catalog.ById.ContainsKey(specialSlotStoryRfidId));
+        Assert.False(catalog.ById.ContainsKey(unremovableStoryKeyId));
+        foreach (MongoId blockedVanillaId in BalanceConstants.ExcludedVanillaStoryAndCraftedKeyIds)
+        {
+            Assert.False(catalog.ById.ContainsKey(blockedVanillaId));
+        }
+        Assert.False(catalog.ById.ContainsKey(uncuratedRewardBlacklistedId));
+        Assert.True(catalog.ById.ContainsKey(rustedBloodyKeyId));
+        Assert.True(catalog.ById.ContainsKey(uncuratedValidModdedKeyId));
+
+        // 2. Withheld quest is filtered out of discovered QuestIds while active quest is discovered
+        Assert.Contains(activeQuestId, (IEnumerable<MongoId>)catalog.ById[uncuratedValidModdedKeyId].QuestIds);
+        Assert.DoesNotContain(withheldQuestId, (IEnumerable<MongoId>)catalog.ById[uncuratedValidModdedKeyId].QuestIds);
+
+        // 3. Default & variant map multiplier routing (icebreaker 1.25x; laboratory_dark/laboratory_event inherit laboratory without clobbering variant overrides)
+        ResolvedSettings defaults = cfgProvider.Settings;
+        Assert.Equal(1.25, ContainerLootFeature.ResolveMapMultiplier("icebreaker", defaults.MapMultipliers));
+        Assert.Equal(1.25, ContainerLootFeature.ResolveMapMultiplier("Icebreaker", defaults.MapMultipliers));
+        Assert.Equal(1.25, ContainerLootFeature.ResolveMapMultiplier("laboratory_dark", defaults.MapMultipliers));
+        Assert.Equal(1.25, ContainerLootFeature.ResolveMapMultiplier("LaboratoryDark", defaults.MapMultipliers));
+        Assert.Equal(1.25, ContainerLootFeature.ResolveMapMultiplier("laboratory_event", defaults.MapMultipliers));
+        Assert.Equal(1.0, ContainerLootFeature.ResolveMapMultiplier("factory_event", defaults.MapMultipliers));
+
+        ResolvedSettings customParentOnly = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            MapMultipliers = new Dictionary<string, double> { ["laboratory"] = 2.1 }
+        });
+        Assert.Equal(2.1, ContainerLootFeature.ResolveMapMultiplier("laboratory_dark", customParentOnly.MapMultipliers));
+
+        ResolvedSettings customVariantOverride = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            MapMultipliers = new Dictionary<string, double>
+            {
+                ["laboratory"] = 2.1,
+                ["laboratory_dark"] = 0.4
+            }
+        });
+        Assert.Equal(2.1, customVariantOverride.MapMultipliers["laboratory"]);
+        Assert.Equal(0.4, customVariantOverride.MapMultipliers["laboratory_dark"]);
+        Assert.Equal(2.1, ContainerLootFeature.ResolveMapMultiplier("laboratory", customVariantOverride.MapMultipliers));
+        Assert.Equal(0.4, ContainerLootFeature.ResolveMapMultiplier("laboratory_dark", customVariantOverride.MapMultipliers));
+        Assert.Equal(2.1, ContainerLootFeature.ResolveMapMultiplier("laboratory_event", customVariantOverride.MapMultipliers));
+
+        // 4. Variant home-map affinity (laboratory_dark/laboratory_event -> laboratory; factory_event -> factory4_day/factory4_night)
+        KeyDescriptor labsNonEntryKey = catalog.Keys.First(static k => !k.IsMapEntryKey && k.HomeMaps.Contains("laboratory"));
+        KeyDescriptor labsEntryCard = catalog.ById[new MongoId("5c94bbff86f7747ee735c08f")];
+        KeyDescriptor factoryKey = catalog.ById[new MongoId("5448ba0b4bdc2d02308b456c")];
+
+        Assert.True(MapSlugResolver.MatchesHomeMap(labsNonEntryKey, "laboratory_dark"));
+        Assert.True(MapSlugResolver.MatchesHomeMap(labsNonEntryKey, "LaboratoryDark"));
+        Assert.True(MapSlugResolver.MatchesHomeMap(labsNonEntryKey, "laboratory_event"));
+        Assert.False(MapSlugResolver.MatchesHomeMap(labsNonEntryKey, "factory_event"));
+        Assert.False(MapSlugResolver.MatchesHomeMap(labsEntryCard, "laboratory_dark"));
+        Assert.True(MapSlugResolver.MatchesHomeMap(factoryKey, "factory_event"));
+        Assert.True(MapSlugResolver.MatchesHomeMap(factoryKey, "FactoryEvent"));
+        Assert.False(MapSlugResolver.MatchesHomeMap(factoryKey, "laboratory_dark"));
+
+        var homeFeature = new HomeMapAffinityFeature();
+        var jacketTarget = new LootTarget(IsLooseLoot: false, ContainerFamily.Jacket);
+        Assert.Equal(1.6, homeFeature.Evaluate(labsNonEntryKey, jacketTarget, RaidSnapshot.Empty("laboratory_dark"), defaults));
+        Assert.Equal(1.6, homeFeature.Evaluate(factoryKey, jacketTarget, RaidSnapshot.Empty("factory_event"), defaults));
+        Assert.Equal(1.0, homeFeature.Evaluate(labsEntryCard, jacketTarget, RaidSnapshot.Empty("laboratory_dark"), defaults));
     }
 
     private static void AddModdedKeyTemplate(

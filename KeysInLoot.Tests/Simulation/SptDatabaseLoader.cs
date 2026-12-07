@@ -6,6 +6,7 @@ using KeysInLoot.Core;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Eft.Quests;
 using SPTarkov.Server.Core.Models.Spt.Config;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Utils;
@@ -26,7 +27,9 @@ public sealed record ItemMetadata(
     int? CellsH,
     int? CellsV,
     int? MaxCount,
-    int? MaxUses = null);
+    int? MaxUses = null,
+    bool IsUnRemovable = false,
+    bool IsSpecialSlotOnly = false);
 
 public sealed record RawLooseItemEntry(
     string Id,
@@ -48,7 +51,8 @@ public sealed record RawLocationSnapshot(
     string? BaseId,
     bool HasStaticLoot,
     IReadOnlyDictionary<MongoId, RawContainerPool> Containers,
-    IReadOnlyList<RawLooseSpawnpoint> LooseSpawnpoints);
+    IReadOnlyList<RawLooseSpawnpoint> LooseSpawnpoints,
+    bool? SaveItems = null);
 
 public sealed record RawContainerPool(
     IReadOnlyList<(int Count, double RelativeProbability)> ItemCountDistribution,
@@ -65,6 +69,8 @@ public sealed class SptDatabaseSnapshot
     public required IReadOnlyList<ItemMetadata> Items { get; init; }
     public required IReadOnlySet<MongoId> Blacklist { get; init; }
     public required IReadOnlySet<MongoId> LootableItemBlacklist { get; init; }
+    public IReadOnlySet<MongoId> RewardItemBlacklist { get; init; } = new HashSet<MongoId>();
+    public IReadOnlySet<MongoId> WithheldQuests { get; init; } = new HashSet<MongoId>();
     public required IReadOnlySet<MongoId> FenceBlacklist { get; init; }
     public required IReadOnlyDictionary<string, IReadOnlyDictionary<MongoId, int>> LootMaxSpawnLimits { get; init; }
     public required IReadOnlyDictionary<MongoId, RawTraderAssortSnapshot> Traders { get; init; }
@@ -105,6 +111,8 @@ public sealed class SptDatabaseSnapshot
         typeof(TemplateTable).GetProperty("Items")!.SetValue(templateTable, itemsDict);
         typeof(TemplateTable).GetProperty("Prices")!.SetValue(templateTable, pricesDict);
         typeof(TemplateTable).GetProperty("Handbook")!.SetValue(templateTable, handbook);
+        typeof(TemplateTable).GetProperty("Quests")!.SetValue(templateTable, new Dictionary<MongoId, Quest>());
+        typeof(TemplateTable).GetProperty("MainQuestNotes")!.SetValue(templateTable, new List<MainQuestNotes>());
 
         var locationTable = (LocationTable)RuntimeHelpers.GetUninitializedObject(typeof(LocationTable));
         PopulateLocationTable(locationTable, Locations, cacheLooseLoot);
@@ -112,6 +120,9 @@ public sealed class SptDatabaseSnapshot
         var itemConfig = (ItemConfig)RuntimeHelpers.GetUninitializedObject(typeof(ItemConfig));
         typeof(ItemConfig).GetProperty("Blacklist")!.SetValue(itemConfig, new HashSet<MongoId>(Blacklist));
         typeof(ItemConfig).GetProperty("LootableItemBlacklist")!.SetValue(itemConfig, new HashSet<MongoId>(LootableItemBlacklist));
+        typeof(ItemConfig).GetProperty("RewardItemBlacklist")!.SetValue(itemConfig, new HashSet<MongoId>(RewardItemBlacklist));
+        typeof(ItemConfig).GetProperty("RewardItemTypeBlacklist")!.SetValue(itemConfig, new HashSet<MongoId>());
+        typeof(ItemConfig).GetProperty("BossItems")!.SetValue(itemConfig, new HashSet<MongoId>());
 
         var fenceConfig = (FenceConfig)RuntimeHelpers.GetUninitializedObject(typeof(FenceConfig));
         typeof(FenceConfig).GetProperty("Blacklist")!.SetValue(fenceConfig, new HashSet<MongoId>(FenceBlacklist));
@@ -163,6 +174,9 @@ public sealed class SptDatabaseSnapshot
         var ragfairConfig = (RagfairConfig)RuntimeHelpers.GetUninitializedObject(typeof(RagfairConfig));
         typeof(RagfairConfig).GetProperty("Dynamic")!.SetValue(ragfairConfig, dynamicRagfair);
 
+        var questConfig = (QuestConfig)RuntimeHelpers.GetUninitializedObject(typeof(QuestConfig));
+        typeof(QuestConfig).GetProperty(nameof(QuestConfig.WithheldQuests))!.SetValue(questConfig, new HashSet<MongoId>(WithheldQuests));
+
         return new InMemorySptEnvironment(
             SourceLabel,
             templateTable,
@@ -172,7 +186,8 @@ public sealed class SptDatabaseSnapshot
             traderConfig,
             locationConfig,
             ragfairConfig,
-            ItemDimensions);
+            ItemDimensions,
+            questConfig);
     }
 
     private static TemplateItem CreateTemplateItem(ItemMetadata meta)
@@ -185,6 +200,8 @@ public sealed class SptDatabaseSnapshot
         var props = (TemplateItemProperties)RuntimeHelpers.GetUninitializedObject(typeof(TemplateItemProperties));
         typeof(TemplateItemProperties).GetProperty("RarityPvE")!.SetValue(props, meta.RarityPvE);
         typeof(TemplateItemProperties).GetProperty("QuestItem")!.SetValue(props, meta.QuestItem);
+        typeof(TemplateItemProperties).GetProperty(nameof(TemplateItemProperties.IsUnRemovable))!.SetValue(props, meta.IsUnRemovable);
+        typeof(TemplateItemProperties).GetProperty(nameof(TemplateItemProperties.IsSpecialSlotOnly))!.SetValue(props, meta.IsSpecialSlotOnly);
         props.MaximumNumberOfUsage = meta.MaxUses;
         props.CanSellOnRagfair = !string.Equals(meta.Type, "Node", StringComparison.OrdinalIgnoreCase);
 
@@ -243,12 +260,11 @@ public sealed class SptDatabaseSnapshot
             {
                 LocationId = rawSp.LocationId,
                 Probability = rawSp.Probability,
-                Template = new SpawnpointTemplate
-                {
-                    Id = rawSp.TemplateId,
-                    IsAlwaysSpawn = rawSp.IsAlwaysSpawn,
-                    Items = items
-                },
+                Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                    rawSp.TemplateId,
+                    items,
+                    isContainer: false,
+                    isAlwaysSpawn: rawSp.IsAlwaysSpawn),
                 ItemDistribution = dist
             });
         }
@@ -270,10 +286,15 @@ public sealed class SptDatabaseSnapshot
             ["develop"] = nameof(LocationTable.Develop),
             ["factory4_day"] = nameof(LocationTable.Factory4Day),
             ["factory4_night"] = nameof(LocationTable.Factory4Night),
+            ["factory_event"] = nameof(LocationTable.FactoryEvent),
             ["hideout"] = nameof(LocationTable.Hideout),
+            ["icebreaker"] = nameof(LocationTable.Icebreaker),
             ["interchange"] = nameof(LocationTable.Interchange),
             ["laboratory"] = nameof(LocationTable.Laboratory),
+            ["laboratory_dark"] = nameof(LocationTable.LaboratoryDark),
+            ["laboratory_event"] = nameof(LocationTable.LaboratoryEvent),
             ["lighthouse"] = nameof(LocationTable.Lighthouse),
+            ["lighthouse2"] = nameof(LocationTable.Lighthouse2),
             ["privatearea"] = nameof(LocationTable.PrivateArea),
             ["rezervbase"] = nameof(LocationTable.RezervBase),
             ["shoreline"] = nameof(LocationTable.Shoreline),
@@ -281,10 +302,12 @@ public sealed class SptDatabaseSnapshot
             ["tarkovstreets"] = nameof(LocationTable.TarkovStreets),
             ["labyrinth"] = nameof(LocationTable.Labyrinth),
             ["terminal"] = nameof(LocationTable.Terminal),
+            ["terminal_ui"] = nameof(LocationTable.TerminalUi),
             ["town"] = nameof(LocationTable.Town),
             ["woods"] = nameof(LocationTable.Woods),
             ["sandbox"] = nameof(LocationTable.Sandbox),
             ["sandbox_high"] = nameof(LocationTable.SandboxHigh),
+            ["sandbox_start"] = nameof(LocationTable.SandboxStart),
         };
 
         foreach (var (folder, rawLoc) in locations)
@@ -303,6 +326,13 @@ public sealed class SptDatabaseSnapshot
             var loc = (Location)RuntimeHelpers.GetUninitializedObject(typeof(Location));
             var locBase = (LocationBase)RuntimeHelpers.GetUninitializedObject(typeof(LocationBase));
             typeof(LocationBase).GetProperty("Id")!.SetValue(locBase, rawLoc.BaseId);
+            if (rawLoc.SaveItems.HasValue)
+            {
+                locBase.ProfileProgressOptions = new ProfileProgressOptions
+                {
+                    SaveItems = rawLoc.SaveItems.Value
+                };
+            }
             typeof(Location).GetProperty("Base")!.SetValue(loc, locBase);
 
             if (rawLoc.HasStaticLoot)
@@ -348,7 +378,8 @@ public sealed record InMemorySptEnvironment(
     TraderConfig TraderConfig,
     LocationConfig LocationConfig,
     RagfairConfig RagfairConfig,
-    IReadOnlyDictionary<MongoId, (int Width, int Height)> ItemDimensions);
+    IReadOnlyDictionary<MongoId, (int Width, int Height)> ItemDimensions,
+    QuestConfig QuestConfig);
 
 public static class SptDatabaseLoader
 {
@@ -414,19 +445,20 @@ public static class SptDatabaseLoader
                 AddItem(new ItemMetadata(barterId, rootId, "Item", false, "Common", 1, 1, 5_000.0, 7_500.0, null, null, null));
             }
 
-            // 4. Container templates (9 calibrated targets + cash-only SafeBank)
+            // 4. Container templates (10 calibrated targets + cash-only SafeBank)
             AddItem(new ItemMetadata(BalanceConstants.StandardJacketTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 2, 2, 1));
             AddItem(new ItemMetadata(BalanceConstants.LabyrinthJacketTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 2, 2, 1));
             AddItem(new ItemMetadata(BalanceConstants.StandardDuffleBagTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 4, 3, 3));
             AddItem(new ItemMetadata(BalanceConstants.AdvancedDuffleBagTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 4, 3, 4));
-            AddItem(new ItemMetadata(BalanceConstants.StandardDeadScavTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 4, 4, 5));
-            AddItem(new ItemMetadata(BalanceConstants.LabyrinthDeadScavTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 4, 4, 5));
+            AddItem(new ItemMetadata(BalanceConstants.StandardDeadScavTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 5, 5, 8));
+            AddItem(new ItemMetadata(BalanceConstants.LabyrinthDeadScavTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 5, 5, 8));
             AddItem(new ItemMetadata(BalanceConstants.FilingCabinetDrawerTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 2, 2, 1));
             AddItem(new ItemMetadata(BalanceConstants.StandardSafeTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 3, 3, 4));
             AddItem(new ItemMetadata(BalanceConstants.TerragroupSafeTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 3, 3, 4));
+            AddItem(new ItemMetadata(BalanceConstants.GroundZeroLiftSafeTemplateId, rootId, "Item", false, "Common", 1, 1, null, null, 3, 3, 5));
             AddItem(new ItemMetadata(BalanceConstants.ExcludedCashOnlyTellerSafeBankId, rootId, "Item", false, "Common", 1, 1, null, null, 2, 2, 2));
 
-            // 5. Hydrate 217 curated key templates from the mod's own embedded default_key_catalog.jsonc
+            // 5. Hydrate 231 curated key templates from the mod's own embedded default_key_catalog.jsonc
             var shorelineDampenableKeys = new List<MongoId>();
             MongoId? sampleCommonKeyId = null;
 
@@ -538,12 +570,12 @@ public static class SptDatabaseLoader
                 {
                     var dist = BuildBarterDistribution(94.806);
                     dist.Add((unknownKeyId, 5.194));
-                    return new RawContainerPool([(3, 100.0)], dist);
+                    return new RawContainerPool([(4, 440.0), (5, 560.0)], dist);
                 }
 
                 var stdDist = BuildBarterDistribution(96.67);
                 stdDist.Add((fillerCommonKey, 3.33));
-                return new RawContainerPool([(3, 100.0)], stdDist);
+                return new RawContainerPool([(4, 440.0), (5, 560.0)], stdDist);
             }
 
             RawContainerPool BuildDrawerPool() =>
@@ -567,14 +599,16 @@ public static class SptDatabaseLoader
                         (BalanceConstants.EuroTemplateId, 20.0)
                     ]);
 
-            // 6. All 13 playable maps with synthetic static pools & loose spawnpoints
+            // 6. All 15 playable maps + non-extractive sandbox_start & terminal with synthetic static pools & loose spawnpoints
             (string Folder, string BaseId)[] playableMaps =
             [
                 ("bigmap", "bigmap"),
                 ("factory4_day", "factory4_day"),
                 ("factory4_night", "factory4_night"),
+                ("icebreaker", "Icebreaker"),
                 ("interchange", "Interchange"),
                 ("laboratory", "laboratory"),
+                ("laboratory_dark", "laboratory_dark"),
                 ("labyrinth", "Labyrinth"),
                 ("lighthouse", "Lighthouse"),
                 ("rezervbase", "RezervBase"),
@@ -592,6 +626,8 @@ public static class SptDatabaseLoader
                 bool isLabyrinth = string.Equals(folder, "labyrinth", StringComparison.OrdinalIgnoreCase);
                 bool isStreets = string.Equals(folder, "tarkovstreets", StringComparison.OrdinalIgnoreCase);
                 bool isShoreline = string.Equals(folder, "shoreline", StringComparison.OrdinalIgnoreCase);
+                bool isGroundZero = string.Equals(folder, "sandbox", StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(folder, "sandbox_high", StringComparison.OrdinalIgnoreCase);
 
                 var containers = new Dictionary<MongoId, RawContainerPool>
                 {
@@ -603,6 +639,11 @@ public static class SptDatabaseLoader
                     [BalanceConstants.StandardSafeTemplateId] = BuildSafePool(),
                     [BalanceConstants.TerragroupSafeTemplateId] = BuildSafePool()
                 };
+
+                if (isGroundZero)
+                {
+                    containers[BalanceConstants.GroundZeroLiftSafeTemplateId] = BuildSafePool();
+                }
 
                 if (isStreets)
                 {
@@ -662,6 +703,37 @@ public static class SptDatabaseLoader
 
                 locations[folder] = new RawLocationSnapshot(folder, baseId, true, containers, looseSpawnpoints);
             }
+
+            // Non-extractive SPT 5.0 locations (tutorial sandbox_start + SaveItems=false terminal)
+            var nonExtractiveContainers = new Dictionary<MongoId, RawContainerPool>
+            {
+                [BalanceConstants.StandardJacketTemplateId] = BuildJacketPool(isBigmap: false),
+                [BalanceConstants.StandardSafeTemplateId] = BuildSafePool()
+            };
+            var nonExtractiveLoose = new List<RawLooseSpawnpoint>
+            {
+                new(
+                    "synth_nonextractive_key_01",
+                    0.005,
+                    "synth_nonextractive_pure_key_01",
+                    false,
+                    [new RawLooseItemEntry("f40000000000000000000001", dorm206KeyId, null, null, "ck_ne_key")],
+                    [("ck_ne_key", 1.0)])
+            };
+            locations["sandbox_start"] = new RawLocationSnapshot(
+                "sandbox_start",
+                "Sandbox_start",
+                HasStaticLoot: true,
+                nonExtractiveContainers,
+                nonExtractiveLoose,
+                SaveItems: null);
+            locations["terminal"] = new RawLocationSnapshot(
+                "terminal",
+                "Terminal",
+                HasStaticLoot: true,
+                nonExtractiveContainers,
+                nonExtractiveLoose,
+                SaveItems: false);
 
             // 7. Single-copy world-spawn limits (Relaxation, Skybridge, Labs residential)
             var lootLimits = new Dictionary<string, IReadOnlyDictionary<MongoId, int>>(StringComparer.OrdinalIgnoreCase)
@@ -813,7 +885,9 @@ public static class SptDatabaseLoader
                     cellsH,
                     cellsV,
                     maxCount,
-                    tpl.Properties?.MaximumNumberOfUsage));
+                    tpl.Properties?.MaximumNumberOfUsage,
+                    tpl.Properties?.IsUnRemovable == true,
+                    tpl.Properties?.IsSpecialSlotOnly == true));
             }
 
             var lootLimits = new Dictionary<string, IReadOnlyDictionary<MongoId, int>>(StringComparer.OrdinalIgnoreCase);
@@ -874,6 +948,7 @@ public static class SptDatabaseLoader
                 string looseLootPath = System.IO.Path.Combine(dir, "looseLoot.json");
 
                 string? baseId = folderName;
+                bool? saveItems = null;
                 if (File.Exists(basePath))
                 {
                     using var doc = JsonDocument.Parse(File.ReadAllBytes(basePath));
@@ -881,12 +956,20 @@ public static class SptDatabaseLoader
                     {
                         baseId = idEl.GetString();
                     }
+
+                    if (doc.RootElement.TryGetProperty("ProfileProgressOptions", out var ppoEl)
+                        && ppoEl.ValueKind == JsonValueKind.Object
+                        && ppoEl.TryGetProperty("saveItems", out var saveItemsEl)
+                        && saveItemsEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        saveItems = saveItemsEl.GetBoolean();
+                    }
                 }
 
                 if (!File.Exists(staticLootPath))
                 {
                     locations[folderName] = new RawLocationSnapshot(
-                        folderName, baseId, false, new Dictionary<MongoId, RawContainerPool>(), []);
+                        folderName, baseId, false, new Dictionary<MongoId, RawContainerPool>(), [], saveItems);
                     continue;
                 }
 
@@ -938,7 +1021,18 @@ public static class SptDatabaseLoader
                     }
                 }
 
-                locations[folderName] = new RawLocationSnapshot(folderName, baseId, true, containers, looseList);
+                locations[folderName] = new RawLocationSnapshot(folderName, baseId, true, containers, looseList, saveItems);
+            }
+
+            string questConfigPath = System.IO.Path.Combine(fullRoot, "configs", "quest.json");
+            HashSet<MongoId> withheldQuests = [];
+            if (File.Exists(questConfigPath))
+            {
+                var rawQuestConfig = jsonUtil.DeserializeFromFile<QuestConfig>(questConfigPath);
+                if (rawQuestConfig?.WithheldQuests != null)
+                {
+                    withheldQuests = [.. rawQuestConfig.WithheldQuests];
+                }
             }
 
             var snapshot = new SptDatabaseSnapshot
@@ -947,6 +1041,8 @@ public static class SptDatabaseLoader
                 Items = items,
                 Blacklist = (rawItemConfig.Blacklist ?? []).ToHashSet(),
                 LootableItemBlacklist = (rawItemConfig.LootableItemBlacklist ?? []).ToHashSet(),
+                RewardItemBlacklist = (rawItemConfig.RewardItemBlacklist ?? []).ToHashSet(),
+                WithheldQuests = withheldQuests,
                 FenceBlacklist = (rawTraderConfig.Fence?.Blacklist ?? []).ToHashSet(),
                 LootMaxSpawnLimits = lootLimits,
                 Traders = traders,
@@ -1010,6 +1106,26 @@ public static class SptDatabaseLoader
 
         return new JsonUtil(registrators);
     }
+
+    public static SpawnpointTemplate CreateSpawnpointTemplate(
+        string id,
+        IEnumerable<SptLootItem> items,
+        bool isContainer = false,
+        bool isAlwaysSpawn = false,
+        bool isGroupPosition = false) =>
+        new()
+        {
+            Id = id,
+            IsContainer = isContainer,
+            UseGravity = false,
+            RandomRotation = false,
+            Position = default,
+            Rotation = default,
+            IsAlwaysSpawn = isAlwaysSpawn,
+            IsGroupPosition = isGroupPosition,
+            GroupPositions = [],
+            Items = items
+        };
 
     public static void RegisterModdedKeyTemplate(
         TemplateTable table,

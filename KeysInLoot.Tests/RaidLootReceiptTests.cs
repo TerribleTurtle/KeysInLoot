@@ -88,10 +88,9 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                     ConfigLoader.Resolve(new KeysInLootConfig { Enabled = enabled, DebugLogs = debugLogs, Preset = "Balanced" }),
                     AppContext.BaseDirectory);
                 var catalog = new KeyCatalog(cfg, env.TemplateTable, new ItemFilterService(env.ItemConfig), TestLoggerProxy.Create<KeyCatalog>());
-                var activitySvc = new ProfileActivityService(new TimeUtil());
                 var receiptFeature = new RaidLootReceiptFeature(
                     cfg, catalog, env.TemplateTable, env.LocationTable, env.LocationConfig,
-                    new ItemFilterService(env.ItemConfig), activitySvc, TestLoggerProxy.Create<RaidLootReceiptFeature>());
+                    new ItemFilterService(env.ItemConfig), TestLoggerProxy.Create<RaidLootReceiptFeature>());
                 var diagPlugin = new KeysInLootDiagnosticPlugin(cfg, receiptFeature, TestLoggerProxy.Create<KeysInLootDiagnosticPlugin>());
 
                 await diagPlugin.OnLoadAsync(CancellationToken.None);
@@ -123,18 +122,48 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                 string kilDllPath = System.IO.Path.Combine(baseDir, "KeysInLoot.dll");
                 Assembly isolatedKil = alc.LoadFromAssemblyPath(kilDllPath);
 
-                // Emulate SPT ModLoader / DI scanning all types, constructors, methods, and custom attributes
+                // Emulate SPT ModLoader / DI scanning all types, constructors, methods, custom attributes,
+                // and resolving every field/property/parameter/return Type outside HarmonyReceiptBridge
                 foreach (Type t in isolatedKil.GetTypes())
                 {
+                    bool isHarmonyBridge = string.Equals(t.Name, "HarmonyReceiptBridge", StringComparison.Ordinal);
                     _ = t.GetCustomAttributesData().Count;
                     foreach (ConstructorInfo ctor in t.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
                     {
                         _ = ctor.GetCustomAttributesData().Count;
+                        if (!isHarmonyBridge)
+                        {
+                            foreach (ParameterInfo p in ctor.GetParameters())
+                            {
+                                _ = p.ParameterType;
+                            }
+                        }
                     }
 
                     foreach (MethodInfo m in t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
                     {
                         _ = m.GetCustomAttributesData().Count;
+                        if (!isHarmonyBridge)
+                        {
+                            _ = m.ReturnType;
+                            foreach (ParameterInfo p in m.GetParameters())
+                            {
+                                _ = p.ParameterType;
+                            }
+                        }
+                    }
+
+                    if (!isHarmonyBridge)
+                    {
+                        foreach (FieldInfo f in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                        {
+                            _ = f.FieldType;
+                        }
+
+                        foreach (PropertyInfo prop in t.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                        {
+                            _ = prop.PropertyType;
+                        }
                     }
                 }
 
@@ -156,7 +185,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                     culture: null)!;
 
                 Type receiptType = isolatedKil.GetType("KeysInLoot.Diagnostics.RaidLootReceiptFeature", throwOnError: true)!;
-                object isolatedFeature = Activator.CreateInstance(receiptType, [cfgProvider, null, null, null, null, null, null, null])!;
+                object isolatedFeature = Activator.CreateInstance(receiptType, [cfgProvider, null, null, null, null, null, null])!;
                 receiptType.GetMethod("Initialize")!.Invoke(isolatedFeature, []);
 
                 Type diagPluginType = isolatedKil.GetType("KeysInLoot.Diagnostics.KeysInLootDiagnosticPlugin", throwOnError: true)!;
@@ -230,8 +259,13 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             keyCatalog.Hydrate();
             MongoId aquariusQuestId = keyCatalog.ById[dorm206KeyId].QuestIds.First();
             var aquariusQuest = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
-            typeof(Quest).GetProperty(nameof(Quest.Id))!.SetValue(aquariusQuest, aquariusQuestId);
-            typeof(Quest).GetProperty(nameof(Quest.QuestName))!.SetValue(aquariusQuest, "Operation Aquarius - Part 1");
+            string aquariusLocaleKey = $"{aquariusQuestId} name";
+            aquariusQuest.Id = aquariusQuestId;
+            aquariusQuest.Name = aquariusLocaleKey;
+            aquariusQuest.Localization = new Dictionary<string, Dictionary<string, string>>
+            {
+                ["en"] = new Dictionary<string, string> { [aquariusLocaleKey] = "Operation Aquarius - Part 1" }
+            };
             typeof(TemplateTable).GetProperty(nameof(TemplateTable.Quests))!.SetValue(
                 env.TemplateTable,
                 new Dictionary<MongoId, Quest> { [aquariusQuestId] = aquariusQuest });
@@ -322,12 +356,10 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             {
                 StaticWeapons =
                 [
-                    new SpawnpointTemplate
-                    {
-                        Id = "mounted_nsv_weapon_1",
-                        IsContainer = true,
-                        Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa01"), Template = new MongoId("5d52cc5ba4b9367408500062") }]
-                    }
+                    SptDatabaseLoader.CreateSpawnpointTemplate(
+                        "mounted_nsv_weapon_1",
+                        [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa01"), Template = new MongoId("5d52cc5ba4b9367408500062") }],
+                        isContainer: true)
                 ],
                 StaticForced =
                 [
@@ -338,26 +370,20 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                     new StaticContainerData
                     {
                         Probability = 1.0f,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = "jacket_forced_1",
-                            IsContainer = true,
-                            IsAlwaysSpawn = true,
-                            IsGroupPosition = false,
-                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa02"), Template = BalanceConstants.StandardJacketTemplateId }]
-                        }
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            "jacket_forced_1",
+                            [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa02"), Template = BalanceConstants.StandardJacketTemplateId }],
+                            isContainer: true,
+                            isAlwaysSpawn: true)
                     },
                     new StaticContainerData
                     {
                         Probability = 1.0f,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = "deadscav_1",
-                            IsContainer = true,
-                            IsAlwaysSpawn = true,
-                            IsGroupPosition = false,
-                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa03"), Template = BalanceConstants.StandardDeadScavTemplateId }]
-                        }
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            "deadscav_1",
+                            [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa03"), Template = BalanceConstants.StandardDeadScavTemplateId }],
+                            isContainer: true,
+                            isAlwaysSpawn: true)
                     }
                 ]
             };
@@ -375,13 +401,11 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                     {
                         LocationId = $"forced_key_pt_{idx}",
                         Probability = 1.0,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = $"forced_key_tpl_{idx}",
-                            IsContainer = false,
-                            IsAlwaysSpawn = true,
-                            Items = [new SptLootItem { Id = itemMongoId, ComposedKey = $"lk_{idx}", Template = kd.Id }]
-                        },
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            $"forced_key_tpl_{idx}",
+                            [new SptLootItem { Id = itemMongoId, ComposedKey = $"lk_{idx}", Template = kd.Id }],
+                            isContainer: false,
+                            isAlwaysSpawn: true),
                         ItemDistribution =
                         [
                             new LooseLootItemDistribution
@@ -426,7 +450,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
             var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
             var receiptFeature = new RaidLootReceiptFeature(
-                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, receiptLogger);
 
             var earlyPlugin = new KeysInLootEarlyPlugin(cfgProvider, keyCatalog, [econ, grid], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
             var latePlugin = new KeysInLootLatePlugin(cfgProvider, keyCatalog, env.LocationTable, env.LocationConfig, [grid, econ], [contFeature, looseFeature], TestLoggerProxy.Create<KeysInLootLatePlugin>());
@@ -713,12 +737,6 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                 [hostPmcId] = nowUtc
             });
 
-            // Attach a Scav loot adjustment to scavOtherId ONLY, while hostPmcId is a normal 100% PMC raid.
-            activityService.GetProfileActivityRaidData(scavOtherId).RaidAdjustments =
-                new SPTarkov.Server.Core.Models.Spt.Location.RaidChanges { StaticLootPercent = 50, DynamicLootPercent = 60 };
-            activityService.GetProfileActivityRaidData(hostPmcId).RaidAdjustments =
-                new SPTarkov.Server.Core.Models.Spt.Location.RaidChanges { StaticLootPercent = 100, DynamicLootPercent = 100 };
-
             var tracker = new SessionRouteTracker(SptDatabaseLoader.CreateSptJsonUtil(), TestLoggerProxy.Create<SessionRouteTracker>());
             tracker.SetClockForTest(() => nowUtc);
             var snapshotProvider = new RaidSnapshotProvider(saveServer, activityService, tracker, env.TemplateTable, TestLoggerProxy.Create<RaidSnapshotProvider>());
@@ -733,13 +751,11 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             {
                 LocationId = id,
                 Probability = prob,
-                Template = new SpawnpointTemplate
-                {
-                    Id = id,
-                    IsContainer = false,
-                    IsAlwaysSpawn = alwaysSpawn,
-                    Items = [new SptLootItem { Id = new MongoId(), ComposedKey = $"ck_{id}", Template = tpl }]
-                },
+                Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                    id,
+                    [new SptLootItem { Id = new MongoId(), ComposedKey = $"ck_{id}", Template = tpl }],
+                    isContainer: false,
+                    isAlwaysSpawn: alwaysSpawn),
                 ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = $"ck_{id}" }, RelativeProbability = 1.0 }]
             };
 
@@ -747,17 +763,14 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             {
                 LocationId = "mixed_zero_nonkey",
                 Probability = 0.25,
-                Template = new SpawnpointTemplate
-                {
-                    Id = "mixed_zero_nonkey",
-                    IsContainer = false,
-                    IsAlwaysSpawn = false,
-                    Items =
+                Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                    "mixed_zero_nonkey",
                     [
                         new SptLootItem { Id = new MongoId(), ComposedKey = "ck_mixed_k", Template = zeroOwnedKey.Id },
                         new SptLootItem { Id = new MongoId(), ComposedKey = "ck_mixed_nk", Template = nonKeyTpl }
-                    ]
-                },
+                    ],
+                    isContainer: false,
+                    isAlwaysSpawn: false),
                 ItemDistribution =
                 [
                     new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mixed_k" }, RelativeProbability = 1.0 },
@@ -790,7 +803,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             var looseFeature = new LooseLootFeature(cfgProvider, keyCatalog, snapshotProvider, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
             var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
             var receiptFeature = new RaidLootReceiptFeature(
-                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, receiptLogger);
 
             looseFeature.Register("bigmap", env.LocationTable.Bigmap!, "bigmap");
             receiptFeature.Initialize();
@@ -810,23 +823,13 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             EnsureRandomisationConfig(env);
             LocationLootGenerator generator = CreateInMemoryGenerator(env);
 
-            // Trigger Solo raid as hostPmcId (100% PMC loot) while scavOtherId has 50%/60% Scav loot.
+            // Trigger Solo raid as hostPmcId.
             await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap"}""", hostPmcId, "{}", CancellationToken.None);
             _ = generator.GenerateLocationLoot("bigmap");
 
             string hostReceipt = Assert.Single(receiptRecorder.Entries, static e => e.Level == "Info").Message;
-            Assert.DoesNotContain("scavLoot=", hostReceipt, StringComparison.Ordinal);
             Assert.Contains("ClampHits=1", hostReceipt, StringComparison.Ordinal);
             Assert.Contains("3 pure (1 guar, 0 >=cap, 1 boosted/1 damp E:0.60->0.26, 0 omit)", hostReceipt, StringComparison.Ordinal);
-
-            // Now attach a Scav loot adjustment directly to hostPmcId -> receipt MUST attribute it.
-            receiptRecorder.Entries.Clear();
-            activityService.GetProfileActivityRaidData(hostPmcId).RaidAdjustments =
-                new SPTarkov.Server.Core.Models.Spt.Location.RaidChanges { StaticLootPercent = 65, DynamicLootPercent = 100 };
-            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap"}""", hostPmcId, "{}", CancellationToken.None);
-            _ = generator.GenerateLocationLoot("bigmap");
-            string scavReceipt = Assert.Single(receiptRecorder.Entries, static e => e.Level == "Info").Message;
-            Assert.Contains("scavLoot=65%/100%", scavReceipt, StringComparison.Ordinal);
 
             // Verify mixed-spot omission is tracked separately from pure omissions.
             var zeroOwnedCfgProvider = new ConfigProvider(
@@ -865,7 +868,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             var mixedLooseFeature = new LooseLootFeature(zeroOwnedCfgProvider, mixedCatalog, zeroOwnerSnap, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
             var (mixedReceiptLogger, mixedReceiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
             var mixedReceiptFeature = new RaidLootReceiptFeature(
-                zeroOwnedCfgProvider, mixedCatalog, mixedEnv.TemplateTable, mixedEnv.LocationTable, mixedEnv.LocationConfig, new ItemFilterService(mixedEnv.ItemConfig), activityService, mixedReceiptLogger);
+                zeroOwnedCfgProvider, mixedCatalog, mixedEnv.TemplateTable, mixedEnv.LocationTable, mixedEnv.LocationConfig, new ItemFilterService(mixedEnv.ItemConfig), mixedReceiptLogger);
             mixedLooseFeature.Register("bigmap", mixedEnv.LocationTable.Bigmap!, "bigmap");
             mixedReceiptFeature.Initialize();
 
@@ -901,7 +904,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             var boostOffLooseFeature = new LooseLootFeature(boostOffCfg, boostOffCatalog, snapshotProvider, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
             var (boostOffLogger, boostOffRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
             var boostOffReceiptFeature = new RaidLootReceiptFeature(
-                boostOffCfg, boostOffCatalog, boostOffEnv.TemplateTable, boostOffEnv.LocationTable, boostOffEnv.LocationConfig, new ItemFilterService(boostOffEnv.ItemConfig), activityService, boostOffLogger);
+                boostOffCfg, boostOffCatalog, boostOffEnv.TemplateTable, boostOffEnv.LocationTable, boostOffEnv.LocationConfig, new ItemFilterService(boostOffEnv.ItemConfig), boostOffLogger);
             boostOffLooseFeature.Register("bigmap", boostOffEnv.LocationTable.Bigmap!, "bigmap");
             boostOffReceiptFeature.Initialize();
 
@@ -955,16 +958,34 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
                 if (tpl.Properties != null)
                 {
-                    tpl.Properties.StackMaxSize ??= 1;
+                    if (tpl.Properties.StackMaxSize <= 0)
+                    {
+                        tpl.Properties.StackMaxSize = 1;
+                    }
+
                     if (env.ItemDimensions.TryGetValue(id, out var dims))
                     {
-                        tpl.Properties.Width ??= dims.Width;
-                        tpl.Properties.Height ??= dims.Height;
+                        if (tpl.Properties.Width <= 0)
+                        {
+                            tpl.Properties.Width = dims.Width;
+                        }
+
+                        if (tpl.Properties.Height <= 0)
+                        {
+                            tpl.Properties.Height = dims.Height;
+                        }
                     }
                     else
                     {
-                        tpl.Properties.Width ??= 1;
-                        tpl.Properties.Height ??= 1;
+                        if (tpl.Properties.Width <= 0)
+                        {
+                            tpl.Properties.Width = 1;
+                        }
+
+                        if (tpl.Properties.Height <= 0)
+                        {
+                            tpl.Properties.Height = 1;
+                        }
                     }
 
                     if (tpl.Properties.Grids != null)
@@ -1106,7 +1127,9 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
     private static ProfileActivityService CreateActivityService(Dictionary<MongoId, DateTimeOffset> active)
     {
-        var svc = new ProfileActivityService(new TimeUtil());
+        var svc = new ProfileActivityService(
+            new TimeUtil(),
+            (SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
         var map = (ConcurrentDictionary<MongoId, ProfileActivityData>)typeof(ProfileActivityService)
             .GetField("_activeProfiles", BindingFlags.NonPublic | BindingFlags.Instance)!
             .GetValue(svc)!;
@@ -1203,7 +1226,14 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             static int ParseInt(Match m, string group) =>
                 m.Groups[group].Success ? int.Parse(m.Groups[group].Value, CultureInfo.InvariantCulture) : 0;
 
-            foreach (var (mapInput, raids) in new (string Map, int Raids)[] { ("customs", 5), ("tarkovstreets", 3), ("labyrinth", 3) })
+            foreach (var (mapInput, raids) in new (string Map, int Raids)[]
+                     {
+                         ("customs", 5),
+                         ("tarkovstreets", 3),
+                         ("labyrinth", 3),
+                         ("icebreaker", 3),
+                         ("laboratory_dark", 3)
+                     })
             {
                 harness.ClearReceiptLogs();
                 WholeRaidSummaryStats stats = harness.SimulateWholeRaids(mapInput, raids);
@@ -1350,26 +1380,20 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                     new StaticContainerData
                     {
                         Probability = 1.0f,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = "maniac_jacket_1",
-                            IsContainer = true,
-                            IsAlwaysSpawn = true,
-                            IsGroupPosition = false,
-                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa11"), Template = BalanceConstants.StandardJacketTemplateId }]
-                        }
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            "maniac_jacket_1",
+                            [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa11"), Template = BalanceConstants.StandardJacketTemplateId }],
+                            isContainer: true,
+                            isAlwaysSpawn: true)
                     },
                     new StaticContainerData
                     {
                         Probability = 1.0f,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = "maniac_deadscav_1",
-                            IsContainer = true,
-                            IsAlwaysSpawn = true,
-                            IsGroupPosition = false,
-                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa12"), Template = BalanceConstants.StandardDeadScavTemplateId }]
-                        }
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            "maniac_deadscav_1",
+                            [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa12"), Template = BalanceConstants.StandardDeadScavTemplateId }],
+                            isContainer: true,
+                            isAlwaysSpawn: true)
                     }
                 ]
             };
@@ -1406,7 +1430,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
             var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
             var receiptFeature = new RaidLootReceiptFeature(
-                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, receiptLogger);
 
             var earlyPlugin = new KeysInLootEarlyPlugin(cfgProvider, keyCatalog, [econ, grid], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
             var latePlugin = new KeysInLootLatePlugin(cfgProvider, keyCatalog, env.LocationTable, env.LocationConfig, [grid, econ], [contFeature, looseFeature], TestLoggerProxy.Create<KeysInLootLatePlugin>());
@@ -1464,8 +1488,13 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
             MongoId aquariusQuestId = probeCat.ById[dorm206KeyId].QuestIds.First();
             var aquariusQuest = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
-            typeof(Quest).GetProperty(nameof(Quest.Id))!.SetValue(aquariusQuest, aquariusQuestId);
-            typeof(Quest).GetProperty(nameof(Quest.QuestName))!.SetValue(aquariusQuest, "Operation Aquarius - Part 1");
+            string aquariusLocaleKey = $"{aquariusQuestId} name";
+            aquariusQuest.Id = aquariusQuestId;
+            aquariusQuest.Name = aquariusLocaleKey;
+            aquariusQuest.Localization = new Dictionary<string, Dictionary<string, string>>
+            {
+                ["en"] = new Dictionary<string, string> { [aquariusLocaleKey] = "Operation Aquarius - Part 1" }
+            };
             typeof(TemplateTable).GetProperty(nameof(TemplateTable.Quests))!.SetValue(
                 env.TemplateTable,
                 new Dictionary<MongoId, Quest> { [aquariusQuestId] = aquariusQuest });
@@ -1563,26 +1592,20 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                     new StaticContainerData
                     {
                         Probability = 1.0f,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = "ovr_jacket_1",
-                            IsContainer = true,
-                            IsAlwaysSpawn = true,
-                            IsGroupPosition = false,
-                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa21"), Template = BalanceConstants.StandardJacketTemplateId }]
-                        }
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            "ovr_jacket_1",
+                            [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa21"), Template = BalanceConstants.StandardJacketTemplateId }],
+                            isContainer: true,
+                            isAlwaysSpawn: true)
                     },
                     new StaticContainerData
                     {
                         Probability = 1.0f,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = "ovr_deadscav_1",
-                            IsContainer = true,
-                            IsAlwaysSpawn = true,
-                            IsGroupPosition = false,
-                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa22"), Template = BalanceConstants.StandardDeadScavTemplateId }]
-                        }
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            "ovr_deadscav_1",
+                            [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa22"), Template = BalanceConstants.StandardDeadScavTemplateId }],
+                            isContainer: true,
+                            isAlwaysSpawn: true)
                     }
                 ]
             };
@@ -1611,13 +1634,11 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                 {
                     LocationId = $"ovr_forced_pt_{idx}",
                     Probability = 1.0,
-                    Template = new SpawnpointTemplate
-                    {
-                        Id = $"ovr_forced_tpl_{idx}",
-                        IsContainer = false,
-                        IsAlwaysSpawn = true,
-                        Items = [new SptLootItem { Id = new MongoId($"bbbbbbbbbbbbbbbbbbbbbc{idx:X2}"), ComposedKey = $"ovr_lk_{idx}", Template = tpl }]
-                    },
+                    Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                        $"ovr_forced_tpl_{idx}",
+                        [new SptLootItem { Id = new MongoId($"bbbbbbbbbbbbbbbbbbbbbc{idx:X2}"), ComposedKey = $"ovr_lk_{idx}", Template = tpl }],
+                        isContainer: false,
+                        isAlwaysSpawn: true),
                     ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = $"ovr_lk_{idx}" }, RelativeProbability = 1.0 }]
                 })
                 .ToList();
@@ -1647,7 +1668,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
             var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
             var receiptFeature = new RaidLootReceiptFeature(
-                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, receiptLogger);
 
             var earlyPlugin = new KeysInLootEarlyPlugin(cfgProvider, keyCatalog, [econ, grid], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
             var latePlugin = new KeysInLootLatePlugin(
@@ -1914,7 +1935,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
                     if (map == "bigmap")
                     {
-                        Assert.Contains("Floor=[DeadScav: Unknown key 1.30% ACTIVE]", receipt, StringComparison.Ordinal);
+                        Assert.Contains("Floor=[DeadScav: Unknown key 0.60% ACTIVE]", receipt, StringComparison.Ordinal);
                     }
 
                     if (receipt.Contains(", User-1000.00x]", StringComparison.Ordinal))
@@ -1984,9 +2005,9 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             Assert.True(sawUser1000Tag, "Expected at least one spawned key tagged with User-1000.00x across the 5 maps.");
             Assert.True(sawUserZeroTag, "Expected at least one guaranteed/forced excluded key (e.g. Skybridge/Relaxation/Labs residential) tagged with User-0.00x.");
 
-            // Zero LocationLootGenerator warnings or errors across both harnesses
-            Assert.DoesNotContain(harnessOff.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
-            Assert.DoesNotContain(harnessOn.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
+            // Zero non-vanilla-seasonal LocationLootGenerator warnings or errors across both harnesses
+            Assert.DoesNotContain(harnessOff.GeneratorLogEntries, e => e.Level is "Warning" or "Error" && !harnessOff.IsVanillaSeasonalEmptyPoolWarning(e));
+            Assert.DoesNotContain(harnessOn.GeneratorLogEntries, e => e.Level is "Warning" or "Error" && !harnessOn.IsVanillaSeasonalEmptyPoolWarning(e));
             Assert.DoesNotContain(harnessOff.GeneratorLogEntries, static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(harnessOn.GeneratorLogEntries, static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
         }
@@ -2018,11 +2039,9 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             var itemFilter = new ItemFilterService(env.ItemConfig);
             var keyCatalog = new KeyCatalog(cfgProvider, env.TemplateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
             keyCatalog.Hydrate();
-
-            var activityService = new ProfileActivityService(new TimeUtil());
             var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
             var receiptFeature = new RaidLootReceiptFeature(
-                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activityService, receiptLogger);
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, receiptLogger);
 
             // 1. Direct stress-test of AppendSpawnedKeyLines when preamble already occupies 15 lines:
             //    - With 16 spawned templates: shownCount clamps to 25 - 15 - 1 = 9, folding 7 remaining templates into header
@@ -2110,26 +2129,20 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                     new StaticContainerData
                     {
                         Probability = 1.0f,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = "safe_red_1",
-                            IsContainer = true,
-                            IsAlwaysSpawn = true,
-                            IsGroupPosition = false,
-                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa31"), Template = BalanceConstants.StandardSafeTemplateId }]
-                        }
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            "safe_red_1",
+                            [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa31"), Template = BalanceConstants.StandardSafeTemplateId }],
+                            isContainer: true,
+                            isAlwaysSpawn: true)
                     },
                     new StaticContainerData
                     {
                         Probability = 1.0f,
-                        Template = new SpawnpointTemplate
-                        {
-                            Id = "jacket_violet_1",
-                            IsContainer = true,
-                            IsAlwaysSpawn = true,
-                            IsGroupPosition = false,
-                            Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa32"), Template = BalanceConstants.StandardJacketTemplateId }]
-                        }
+                        Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                            "jacket_violet_1",
+                            [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaa32"), Template = BalanceConstants.StandardJacketTemplateId }],
+                            isContainer: true,
+                            isAlwaysSpawn: true)
                     }
                 ]
             };
@@ -2150,13 +2163,11 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                         {
                             LocationId = "relax_pt_1",
                             Probability = 1.0,
-                            Template = new SpawnpointTemplate
-                            {
-                                Id = "relax_tpl_1",
-                                IsContainer = false,
-                                IsAlwaysSpawn = true,
-                                Items = [new SptLootItem { Id = new MongoId("bbbbbbbbbbbbbbbbbbbbbd01"), ComposedKey = "rk_1", Template = relaxationId }]
-                            },
+                            Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                                "relax_tpl_1",
+                                [new SptLootItem { Id = new MongoId("bbbbbbbbbbbbbbbbbbbbbd01"), ComposedKey = "rk_1", Template = relaxationId }],
+                                isContainer: false,
+                                isAlwaysSpawn: true),
                             ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "rk_1" }, RelativeProbability = 1.0 }]
                         }
                     ]
@@ -2175,7 +2186,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                 ContainerLootSimulator.CreateTestSeasonalEventService(), TestLoggerProxy.Create<ContainerLootFeature>());
             var looseFeature = new LooseLootFeature(cfgProvider, keyCatalog, snapProvider, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
             var liveReceiptFeature = new RaidLootReceiptFeature(
-                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, activeSvc, receiptLogger);
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, receiptLogger);
 
             contFeature.Register("tarkovstreets", env.LocationTable.TarkovStreets!, "tarkovstreets");
             looseFeature.Register("tarkovstreets", env.LocationTable.TarkovStreets!, "tarkovstreets");
@@ -2302,6 +2313,190 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public async Task Spt50_StoryQuestReceiptLabels_And_LaboratoryDarkHomeMapReceipt_ShouldResolveParentChapters_RejectRawQuestNameKeys_AndMatchVariantHomeMaps()
+    {
+        RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        try
+        {
+            var snapshot = SptDatabaseLoader.LoadSyntheticFixture();
+            var env = snapshot.CreateFreshEnvironment();
+
+            var cfgProvider = new ConfigProvider(
+                ConfigLoader.Resolve(new KeysInLootConfig
+                {
+                    Enabled = true,
+                    DebugLogs = true,
+                    Preset = "Balanced"
+                }),
+                AppContext.BaseDirectory);
+
+            var itemFilter = new ItemFilterService(env.ItemConfig);
+            var keyCatalog = new KeyCatalog(cfgProvider, env.TemplateTable, itemFilter, env.QuestConfig, TestLoggerProxy.Create<KeyCatalog>());
+            keyCatalog.Hydrate();
+
+            // 1. Nameless EFT 1.0 story chapter task -> resolves parent chapter title via TemplateTable.MainQuestNotes;
+            //    unlocalized orphan task -> falls back to ..{qid[^6..]} (never raw "<qid> name").
+            var storyChapterId = new MongoId("69052e18e680c2d3e3034d3a");
+            var storyTaskId = new MongoId("68f0f55b6310272fc402e2dc");
+            var orphanTaskId = new MongoId("699999999999999999abcdef");
+
+            var chapterTaskCond = (QuestCondition)RuntimeHelpers.GetUninitializedObject(typeof(QuestCondition));
+            chapterTaskCond.Id = new MongoId();
+            chapterTaskCond.ConditionType = "Quest";
+            chapterTaskCond.Target = new SPTarkov.Server.Core.Utils.Json.ListOrT<string>(null, storyTaskId.ToString());
+
+            var chapterQuest = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
+            chapterQuest.Id = storyChapterId;
+            chapterQuest.Name = $"{storyChapterId} name";
+            chapterQuest.Localization = new Dictionary<string, Dictionary<string, string>>
+            {
+                ["en"] = new Dictionary<string, string> { [$"{storyChapterId} name"] = "Accidental Witness" }
+            };
+            chapterQuest.Conditions = new QuestConditionTypes
+            {
+                AvailableForStart = [],
+                AvailableForFinish = [chapterTaskCond],
+                Fail = []
+            };
+
+            var namelessStoryTask = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
+            namelessStoryTask.Id = storyTaskId;
+            namelessStoryTask.Name = $"{storyTaskId} name";
+            namelessStoryTask.Localization = new Dictionary<string, Dictionary<string, string>>
+            {
+                ["en"] = new Dictionary<string, string> { [$"{storyTaskId} name"] = string.Empty }
+            };
+            namelessStoryTask.Conditions = new QuestConditionTypes { AvailableForStart = [], AvailableForFinish = [], Fail = [] };
+
+            var orphanTask = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
+            orphanTask.Id = orphanTaskId;
+            orphanTask.Name = $"{orphanTaskId} name";
+            orphanTask.Localization = new Dictionary<string, Dictionary<string, string>>
+            {
+                ["en"] = new Dictionary<string, string> { [$"{orphanTaskId} name"] = string.Empty }
+            };
+            orphanTask.Conditions = new QuestConditionTypes { AvailableForStart = [], AvailableForFinish = [], Fail = [] };
+
+            typeof(TemplateTable).GetProperty(nameof(TemplateTable.Quests))!.SetValue(
+                env.TemplateTable,
+                new Dictionary<MongoId, Quest>
+                {
+                    [storyChapterId] = chapterQuest,
+                    [storyTaskId] = namelessStoryTask,
+                    [orphanTaskId] = orphanTask
+                });
+            typeof(TemplateTable).GetProperty(nameof(TemplateTable.MainQuestNotes))!.SetValue(
+                env.TemplateTable,
+                new List<SPTarkov.Server.Core.Models.Eft.Quests.MainQuestNotes>
+                {
+                    new() { Id = "68cc0f9ddabf984a73078e49", ChapterId = storyChapterId.ToString() }
+                });
+
+            var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
+            var receiptFeature = new RaidLootReceiptFeature(
+                cfgProvider, keyCatalog, env.TemplateTable, env.LocationTable, env.LocationConfig, itemFilter, receiptLogger);
+
+            var storyKeyDesc = new KeyDescriptor(
+                new MongoId("68e95f4fa4a577e907015787"),
+                "Reshala's bunkhouse key",
+                KeyKind.Key,
+                KeyRarity.SuperRare,
+                20,
+                IsCurated: true,
+                IsMapEntryKey: false,
+                ExemptFromDampening: false,
+                FrozenSet.Create("bigmap"),
+                FrozenSet.Create(storyTaskId));
+            var orphanKeyDesc = storyKeyDesc with
+            {
+                Id = new MongoId("68e95f4fa4a577e907015788"),
+                QuestIds = FrozenSet.Create(orphanTaskId)
+            };
+
+            var storySnap = new RaidSnapshot(
+                "bigmap",
+                22,
+                [new PlayerRaidState(22, FrozenSet.Create(storyTaskId, orphanTaskId), FrozenSet<MongoId>.Empty)]);
+
+            Assert.Equal("Accidental Witness", receiptFeature.ResolveNeededQuestLabel(storyKeyDesc, storySnap));
+            Assert.Equal("..abcdef", receiptFeature.ResolveNeededQuestLabel(orphanKeyDesc, storySnap));
+
+            // 2. Full pre-raid receipt on laboratory_dark inherits mapMult=1.25x, counts Labs home keys, and tags spawned Labs keys with ", Home"
+            KeyDescriptor labsHomeKey = keyCatalog.Keys.First(static k =>
+                !k.IsMapEntryKey && k.Kind == KeyKind.Key && k.HomeMaps.Contains("laboratory"));
+            int expectedLabsHomeCount = keyCatalog.Keys.Count(k =>
+                !cfgProvider.Settings.IsKeyExcluded(k.Id) && MapSlugResolver.MatchesHomeMap(k, "laboratory_dark"));
+            Assert.True(expectedLabsHomeCount > 0);
+
+            Location labDark = env.LocationTable.LaboratoryDark!;
+            env.LocationConfig.StaticLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["laboratory_dark"] = 1.0 };
+            env.LocationConfig.LooseLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["laboratory_dark"] = 1.0 };
+            env.LocationConfig.ContainerRandomisationSettings ??= new ContainerRandomisationSettings
+            {
+                Enabled = false,
+                Maps = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase),
+                ContainerTypesToNotRandomise = []
+            };
+            LooseLoot origLabDarkLoose = labDark.LooseLoot!.Value!;
+            typeof(Location).GetProperty(nameof(Location.LooseLoot))!.SetValue(
+                labDark,
+                new LazyLoad<LooseLoot>(() => origLabDarkLoose with
+                {
+                    SpawnpointCount = new SpawnpointCount { Mean = 0.0, Std = 0.0 },
+                    Spawnpoints = [],
+                    SpawnpointsForced =
+                    [
+                        new Spawnpoint
+                        {
+                            LocationId = "lab_dark_forced_home_1",
+                            Probability = 1.0,
+                            Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                                "lab_dark_forced_tpl_1",
+                                [new SptLootItem { Id = new MongoId("bbbbbbbbbbbbbbbbbbbbbe01"), ComposedKey = "ld_1", Template = labsHomeKey.Id }],
+                                isContainer: false,
+                                isAlwaysSpawn: true),
+                            ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ld_1" }, RelativeProbability = 1.0 }]
+                        }
+                    ]
+                }, false));
+
+            var pipeline = new WeightPipeline([
+                new LevelProgressionFeature(),
+                new HomeMapAffinityFeature(),
+                new OwnedKeyDampeningFeature(env.TemplateTable),
+                new ActiveQuestBoostFeature()
+            ]);
+            var grid = new ContainerGridFeature(cfgProvider, env.TemplateTable, TestLoggerProxy.Create<ContainerGridFeature>());
+            grid.Apply();
+            var snapProvider = new MutableRaidSnapshotProvider();
+            var contFeature = new ContainerLootFeature(
+                cfgProvider, keyCatalog, snapProvider, pipeline, grid, itemFilter, env.LocationConfig,
+                ContainerLootSimulator.CreateTestSeasonalEventService(), TestLoggerProxy.Create<ContainerLootFeature>());
+            var looseFeature = new LooseLootFeature(cfgProvider, keyCatalog, snapProvider, pipeline, TestLoggerProxy.Create<LooseLootFeature>());
+
+            contFeature.Register("laboratory_dark", labDark, "LaboratoryDark");
+            looseFeature.Register("laboratory_dark", labDark, "LaboratoryDark");
+            receiptFeature.Initialize();
+
+            LocationLootGenerator gen = CreateInMemoryGenerator(env);
+            _ = gen.GenerateLocationLoot("laboratory_dark");
+
+            string receipt = Assert.Single(receiptRecorder.Entries, static e => e.Level == "Info").Message;
+            Assert.Contains("mapMult=1.25x", receipt, StringComparison.Ordinal);
+            Assert.Contains(
+                string.Create(CultureInfo.InvariantCulture, $"Home=1.60x ({expectedLabsHomeCount} keys)"),
+                receipt,
+                StringComparison.Ordinal);
+            Assert.Contains($"{labsHomeKey.Name} x1 [Loose-Forced,", receipt, StringComparison.Ordinal);
+            Assert.Contains(", Home]", receipt, StringComparison.Ordinal);
+        }
+        finally
+        {
+            RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        }
+    }
+
     private sealed class ReceiptPurityAuditScope : IDisposable
     {
         private const string HarmonyId = "com.musicmaniac.keysinloot.tests.purity";
@@ -2358,9 +2553,9 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
         public static List<(string? Id, bool? IsContainer, (MongoId Id, MongoId Template, string? ParentId, string? SlotId)[] Items)> SnapshotLoot(
             IEnumerable<SpawnpointTemplate> loot) =>
             loot.Select(static sp => (
-                    sp.Id,
-                    sp.IsContainer,
-                    (sp.Items ?? []).Select(static it => (it.Id, it.Template, it.ParentId, it.SlotId)).ToArray()))
+                    (string?)sp.Id,
+                    (bool?)sp.IsContainer,
+                    (sp.Items ?? []).Select(static it => (it.Id, it.Template, (string?)it.ParentId, (string?)it.SlotId)).ToArray()))
                 .ToList();
 
         public void Dispose()

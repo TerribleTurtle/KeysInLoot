@@ -15,7 +15,7 @@ public static class BalanceConstants
     public const string ModName = "KeysInLoot";
     public const string ModAuthor = "MusicManiac";
     public const string ModVersion = "2.2.0";
-    public const string SptVersionRange = "~4.1.0";
+    public const string SptVersionRange = "~5.0.0";
     public const string ModUrl = "https://github.com/TerribleTurtle/KeysInLoot";
     public const string ModLicense = "MIT";
 
@@ -88,6 +88,7 @@ public static class BalanceConstants
     public static readonly MongoId FilingCabinetDrawerTemplateId = new("578f87b7245977356274f2cd");
     public static readonly MongoId StandardSafeTemplateId = new("578f8782245977354405a1e3");
     public static readonly MongoId TerragroupSafeTemplateId = new("66acff0a1d8e1083b303f5af");
+    public static readonly MongoId GroundZeroLiftSafeTemplateId = new("6a6a4c751cac0620b20ad5fb");
 
     /// <summary>
     /// Streets of Tarkov bank teller cash drawer (<c>SafeBank</c>), intentionally excluded from
@@ -96,7 +97,7 @@ public static class BalanceConstants
     public static readonly MongoId ExcludedCashOnlyTellerSafeBankId = new("64d11702dd0cd96ab82c3280");
 
     /// <summary>
-    /// The 9 vanilla container templates across 5 container families calibrated out of the box.
+    /// The 10 vanilla container templates across 5 container families calibrated out of the box.
     /// </summary>
     public static readonly FrozenDictionary<MongoId, ContainerFamily> TargetContainersByTemplateId =
         new Dictionary<MongoId, ContainerFamily>
@@ -110,6 +111,7 @@ public static class BalanceConstants
             [FilingCabinetDrawerTemplateId] = ContainerFamily.FilingCabinetDrawer,
             [StandardSafeTemplateId] = ContainerFamily.Safe,
             [TerragroupSafeTemplateId] = ContainerFamily.Safe,
+            [GroundZeroLiftSafeTemplateId] = ContainerFamily.Safe,
         }.ToFrozenDictionary();
 
     // =========================================================================
@@ -152,6 +154,23 @@ public static class BalanceConstants
     /// <c>exemptKeycardsAndLimitedKeys</c> is enabled.
     /// </summary>
     public const int UncuratedConsumableExemptionMaxUses = 10;
+
+    /// <summary>
+    /// Explicit non-world SPT 5.0 / EFT 1.0 Terminal-only, Hideout-crafted, and non-Flea quest-reward key template IDs
+    /// unconditionally excluded from <see cref="KeyCatalog"/> alongside <c>IsUnRemovable || IsSpecialSlotOnly</c> story items.
+    /// </summary>
+    public static readonly FrozenSet<MongoId> ExcludedVanillaStoryAndCraftedKeyIds = new HashSet<MongoId>
+    {
+        new("6866ad3853330f9b83064cf9"), // Black Division key (Terminal)
+        new("6866adbe09b973bf45094339"), // Pier door key (Terminal)
+        new("68a4b745b63e97cc5a056a07"), // Armory key (Terminal)
+        new("68c14b734a7e0bada00f8fd4"), // A.P. Green keycard (Hideout-crafted)
+        new("68e7d904aded99fd1a0624f2"), // A.P. Red keycard (Hideout-crafted)
+        new("68e7d984308332889e0b5e71"), // A.P. Blue keycard (Hideout-crafted)
+        new("67bdf0e67c1ef7a648043531"), // Kruglov safe keycard (quest-reward)
+        new("6939948dc2ceb9acd7082eb2"), // Old house toilet key (non-world)
+        new("6a33c17933cff6b88c08902e"), // Admin's key (non-world)
+    }.ToFrozenSet();
 
     // =========================================================================
     // 4. SOLO VS. FIKA CO-OP SESSION SNAPSHOT CONSTANTS
@@ -283,7 +302,7 @@ public static class BalanceConstants
         new("5d80c60f86f77440373c4ece"), // RB-BK marked key
         new("5ede7a8229445733cb4c18e2"), // RB-PKPM marked key
         new("5d80c62a86f7744036212b3f"), // RB-VO marked key
-        new("62987dfc402c7f69bf010923"), // Shared bedroom marked key
+        new("62987dfc402c7f69bf010923"), // Substation marked key
     }.ToFrozenSet();
 
     /// <summary>
@@ -310,7 +329,7 @@ public static class BalanceConstants
 
     /// <summary>
     /// Upper clamp (<c>1e30</c>) on emitted container item weights—comfortably below <see cref="float.MaxValue"/>
-    /// (<c>3.4e38</c>) so casting to <c>float?</c> in SPT 4.1's <c>ItemDistribution</c> never produces <c>Infinity</c>.
+    /// (<c>3.4e38</c>) so casting to <c>float?</c> in SPT 5.0's <c>ItemDistribution</c> never produces <c>Infinity</c>.
     /// </summary>
     public const double MaxEmittedPoolWeight = 1e30;
 
@@ -346,7 +365,7 @@ public static class BalanceConstants
 
     /// <summary>
     /// Minimum vanilla pool share (<c>0.01</c> = 1%) for a native quest key in a focused (<c>&lt;= 2</c>-key) pool
-    /// to retain its native share floor while unowned (Customs <c>Dead Scav</c> <c>Unknown key</c> is <c>5.193%</c>).
+    /// to retain its native share floor while unowned (Customs <c>Dead Scav</c> <c>Unknown key</c> is <c>2.398%</c>).
     /// </summary>
     public const double MinNativeFocusedQuestVanillaShare = 0.01;
 
@@ -393,6 +412,12 @@ public static class BalanceConstants
     /// <summary>Default <c>labyrinth</c> map multiplier (<c>1.25x</c>) rewarding paid Labrys access card entry.</summary>
     public const double DefaultLabyrinthMapMultiplier = 1.25;
 
+    /// <summary>Default <c>icebreaker</c> map multiplier (<c>1.25x</c>) rewarding Boreas story progression.</summary>
+    public const double DefaultIcebreakerMapMultiplier = 1.25;
+
+    /// <summary>Canonical map ID for EFT 1.0's throwaway Ground Zero tutorial (<c>sandbox_start</c>).</summary>
+    public const string TutorialSandboxStartMapId = "sandbox_start";
+
     /// <summary>Built-in default per-map container key multipliers.</summary>
     public static readonly FrozenDictionary<string, double> DefaultMapMultipliers =
         new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
@@ -400,12 +425,13 @@ public static class BalanceConstants
             ["customs"] = DefaultCustomsMapMultiplier,
             ["laboratory"] = DefaultLaboratoryMapMultiplier,
             ["labyrinth"] = DefaultLabyrinthMapMultiplier,
+            ["icebreaker"] = DefaultIcebreakerMapMultiplier,
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Maps EFT internal location IDs / folder names (<c>bigmap</c>, <c>rezervbase</c>, <c>sandbox</c>,
-    /// <c>tarkovstreets</c>, etc.) to user-friendly config slugs so users can write either <c>"bigmap"</c>
-    /// or <c>"customs"</c> inside <c>mapMultipliers</c>.
+    /// <c>tarkovstreets</c>, etc.) 1-to-1 to user-friendly config slugs so users can write either <c>"bigmap"</c>
+    /// or <c>"customs"</c> inside <c>mapMultipliers</c> without collapsing per-variant overrides.
     /// </summary>
     public static readonly FrozenDictionary<string, string> MapIdToFriendlySlug =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -413,8 +439,12 @@ public static class BalanceConstants
             ["bigmap"] = "customs",
             ["factory4_day"] = "factory_day",
             ["factory4_night"] = "factory_night",
+            ["factory_event"] = "factory_event",
+            ["icebreaker"] = "icebreaker",
             ["interchange"] = "interchange",
             ["laboratory"] = "laboratory",
+            ["laboratory_dark"] = "laboratory_dark",
+            ["laboratory_event"] = "laboratory_event",
             ["lighthouse"] = "lighthouse",
             ["rezervbase"] = "reserve",
             ["sandbox"] = "ground_zero",
@@ -423,6 +453,32 @@ public static class BalanceConstants
             ["tarkovstreets"] = "streets",
             ["woods"] = "woods",
             ["labyrinth"] = "labyrinth",
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Parent map slug inherited by map variants when neither the variant ID nor its friendly slug has an
+    /// explicit override in <c>mapMultipliers</c>.
+    /// </summary>
+    public static readonly FrozenDictionary<string, string> MapVariantMultiplierParent =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["laboratory_dark"] = "laboratory",
+            ["laboratory_event"] = "laboratory",
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Parent map IDs matched for home-map affinity when playing on map variants (<c>laboratory_dark</c>,
+    /// <c>laboratory_event</c>, and <c>factory_event</c>).
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> MapVariantHomeMapTargets =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["laboratory_dark"] = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "laboratory" }
+                .ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            ["laboratory_event"] = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "laboratory" }
+                .ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            ["factory_event"] = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "factory4_day", "factory4_night" }
+                .ToFrozenSet(StringComparer.OrdinalIgnoreCase),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -461,15 +517,17 @@ public static class BalanceConstants
     ];
 
     /// <summary>
-    /// <c>Maniac</c> preset Dead Scav item-count distribution (<c>[2: 15%, 3: 30%, 4: 30%, 5: 25%]</c>; <c>E[N] = 3.65</c>)
-    /// on <c>4x4</c> Dead Scavs (<c>MaxCount = 5</c>), keeping <c>~91–94%</c> of vanilla Scav non-key loot alongside <c>93.0/100</c> keys.
+    /// <c>Maniac</c> preset Dead Scav item-count distribution (<c>[3: 10%, 4: 22%, 5: 30%, 6: 22%, 7: 11%, 8: 5%]</c>; <c>E[N] = 5.17</c>)
+    /// on SPT 5.0 <c>5x5</c> Dead Scavs (<c>MaxCount = 8</c>), keeping <c>~93–95%</c> of vanilla Scav non-key loot alongside <c>93.0/100</c> keys.
     /// </summary>
     public static readonly IReadOnlyList<ItemCountWeight> ManiacDeadScavItemCounts =
     [
-        new(Count: 2, RelativeProbability: 150f),
-        new(Count: 3, RelativeProbability: 300f),
-        new(Count: 4, RelativeProbability: 300f),
-        new(Count: 5, RelativeProbability: 250f)
+        new(Count: 3, RelativeProbability: 100f),
+        new(Count: 4, RelativeProbability: 220f),
+        new(Count: 5, RelativeProbability: 300f),
+        new(Count: 6, RelativeProbability: 220f),
+        new(Count: 7, RelativeProbability: 110f),
+        new(Count: 8, RelativeProbability: 50f)
     ];
 
     public static readonly ContainerDistributionSettings VanillaContainerDistribution = new(

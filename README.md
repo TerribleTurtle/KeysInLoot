@@ -1,11 +1,11 @@
 # Keys In Loot (KIL)
 
-![SPT 4.1.x](https://img.shields.io/badge/SPT-4.1.x-2ea043?style=flat-square)
+![SPT 5.0.x](https://img.shields.io/badge/SPT-5.0.x-2ea043?style=flat-square)
 ![FIKA Host Only](https://img.shields.io/badge/FIKA_Co--op-Host_Only-0969da?style=flat-square)
 ![Mid-Wipe Safe](https://img.shields.io/badge/Save_Files-Mid--Wipe_Safe-1f883d?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6e7781?style=flat-square)](LICENSE)
 
-In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static container, each map's Jackets cover only a fraction of the pool, standard Safes drop zero keys, and dozens of loose world spawns sit below 0.3%. Keys In Loot makes all 217 tradable keys and keycards findable across all 13 maps (including Labyrinth) while pacing progression across your wipe. You can also switch to the `Maniac` preset for the classic v1.7.0 3x3 Jacket drop feel.
+In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static container, each map's Jackets cover only a fraction of the pool, standard Safes drop zero keys, and dozens of loose world spawns sit below 0.3%. Keys In Loot makes all 231 tradable keys and keycards findable across all 15 playable maps (including Labyrinth, Icebreaker, and The Lab Dark) while keeping EFT 1.0 non-Flea story, Terminal, and Hideout-crafted keys out of random loot pools. You can also switch to the `Maniac` preset for the classic v1.7.0 3x3 Jacket drop feel.
 
 ## What it does
 
@@ -32,7 +32,7 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
    ```
 4. Start the server and confirm this line in the console:
    ```text
-   [KeysInLoot] Ready v2.2.0 (preset: Balanced, catalog: 217 keys/keycards across 13 locations).
+   [KeysInLoot] Ready v2.2.0 (preset: Balanced, catalog: 231 keys/keycards across 17 locations).
    ```
 
 > [!NOTE]
@@ -54,9 +54,9 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
 
 How the presets differ:
 
-- Level scaling keeps total keys per 100 containers flat from Level 1 onward, while rare keys, Marked keys, and keycards ramp up to full drop rates by the level listed above (`Maniac` gives full odds immediately at Level 1).
+- Level scaling keeps total keys per 100 containers flat from Level 1 onward, while rare keys, Marked keys, and keycards ramp up to full drop rates by the level listed above (`Maniac` gives full odds immediately at Level 1)—bridging self-found key progression ahead of EFT 1.0's native Flea Market locks (Level 25 for mechanical keys, Level 30 for keycards, and Level 35 for Marked keys).
 - `Balanced` and `Casual` cut repeat drops of standard multi-use keys in your stash while sparing keycards, 1-use keys, and rare limited-use keys. `Hardcore` and `Maniac` leave duplicates on for Therapist sales and Cultist Circle sacrifices; current-map doors get boosted on every preset (2.2x Hardcore, 1.6x Balanced and Maniac, 3x Casual), as do active unowned quest keys (2x Hardcore, 3x Balanced and Maniac, 4x Casual; stops once a quest finishes or you turn in a handover key mid-quest).
-- `Casual` adds a 28% chance of 2-item Jacket rolls on the standard 2x2 grid and unlocks all 7 rare 10-use keycards (Colored Labs cards plus TerraGroup Storage Room) in all containers. `Maniac` is a classic 1.7.0 tribute: it expands Jackets to 3x3 and uses multi-item rolls across Jackets, Duffle Bags, and Dead Scavs so its ~1.2 keys per Jacket (~4.65% keycards and ~4% top-tier rare/Marked keys) keep 91% to 101% of standard barter loot while leaving Drawers at ~1 in 18.
+- `Casual` adds a 28% chance of 2-item Jacket rolls on the standard 2x2 grid and unlocks all 10 UltraRare keycards (Colored Labs cards, TerraGroup Storage, Blank RFID, and Boreas Compartment C-1/C-3) in all containers. `Maniac` is a classic 1.7.0 tribute: it expands Jackets to 3x3 and uses multi-item rolls across Jackets, Duffle Bags, and 5x5 Dead Scavs so its ~1.2 keys per Jacket (~6.2% keycards and ~4% top-tier rare/Marked keys) keep 90% to 101% of standard barter loot while leaving Drawers at ~1 in 18.
 - Loose world spawns multiply ultra-low odds (3x Hardcore, 4x Balanced, 8x Casual and Maniac) up to a saturation cap (15% Hardcore and Balanced, 25% Casual and Maniac). A 0.06% spot moves to 0.18% on Hardcore, 0.24% on Balanced, and 0.47% on Casual and Maniac. Spots already at or above the cap are never boosted higher, though early-level scaling and duplicate reduction still apply to non-guaranteed spots.
 
 ## Common tweaks (`config.jsonc`)
@@ -71,11 +71,11 @@ Everyday settings sit at the top of `config.jsonc` and work on every preset (put
 | `banKeysFromFlea` / `banKeysFromFence` | `false` | Blocks all cataloged keys and keycards from the Flea Market or Fence for self-found runs without disabling the rest of the Flea. |
 | `enableWishlistKeyBoost` / `wishlistKeyBoostMultiplier` | `false` / `2.5` | Boosts unowned keys and keycards starred on your in-game EFT Wishlist (pauses once owned, wakes back up at 2 or fewer uses, and tapers past 8 keys). |
 | `enableBadLuckProtection` / `badLuck*` | `false` | Ramps odds for active quest keys after 3 dry raids (+0.5x per raid up to 5.0x; see options below). |
-| `mapMultipliers` | `customs: 1.20`, `laboratory: 1.25`, `labyrinth: 1.25` | Per-map container multipliers using map slugs, EFT internal IDs, or modded map IDs. |
+| `mapMultipliers` | `customs: 1.20`, `laboratory: 1.25`, `labyrinth: 1.25`, `icebreaker: 1.25` | Per-map container multipliers using map slugs, EFT internal IDs, or modded map IDs (`laboratory_dark` inherits `laboratory` unless overridden). |
 | `excludedKeys` / `keyMultipliers` | `[]` / `{}` | Exclude specific keys or scale their odds (`0.0` to `1000.0`) across containers and random world spawns. |
 | `debugLogs` | `false` | Logs a short per-raid loot receipt (session mode, active rules, container/loose stats, and spawned keys). |
 
-Open `config.jsonc` for inline comments and editor autocomplete covering all 13 map slugs, per-container multipliers, per-key overrides, smart-rule overrides, and `Custom` mode.
+Open `config.jsonc` for inline comments and editor autocomplete covering all 15 playable map slugs (plus seasonal event variants), per-container multipliers, per-key overrides, smart-rule overrides, and `Custom` mode.
 
 ### Focus your in-game Wishlist keys (optional)
 
@@ -87,7 +87,7 @@ If you'd rather star target keys in-game instead of copying 24-character IDs by 
 
 Any cataloged key or keycard on your EFT Wishlist (including Marked keys) gets boosted by `wishlistKeyBoostMultiplier` (2.5x default) until you own a usable copy. The boost pauses once you have one, then wakes back up if a multi-use key drops to 2 uses left.
 
-Because EFT shares one wishlist across Flea, Handbook, and Hideout items, non-key barter items are ignored. Starring more than 8 unowned keys tapers each bonus down so a huge wishlist won't flood containers or drown out your FIKA squadmates' picks. Preset limits still apply: Colored Keycards stay in Safes and world spawns on `Hardcore` and `Balanced`, single-copy (1-per-raid) world keys stay out of containers, and mixed valuable spots shift key-to-key odds without replacing GPUs or LedXs.
+Because EFT shares one wishlist across Flea, Handbook, and Hideout items, non-key barter items are ignored. Starring more than 8 unowned keys tapers each bonus down so a huge wishlist won't flood containers or drown out your FIKA squadmates' picks. Preset limits still apply: UltraRare Keycards stay in Safes and world spawns on `Hardcore` and `Balanced`, single-copy (1-per-raid) world keys stay out of containers, and mixed valuable spots shift key-to-key odds without replacing GPUs or LedXs.
 
 ### Active Quest Bad-Luck Protection (optional)
 
@@ -99,9 +99,9 @@ If a quest key refuses to drop across several raids, turn on Bad-Luck Protection
 
 After 3 eligible dry raids without getting the key (`badLuckGraceRaids`), each dry raid after that adds +0.5x (`badLuckStepPerRaid`) up to 5.0x (`badLuckMaxMultiplier`). Boosted keys also get a higher combined multiplier cap (at least 30x instead of 15x) so stacked quest, wishlist, and bad-luck boosts don't get clipped early. Dry-raid counters persist across server restarts in `state/bad_luck_state.json`, and nothing is written while it's off.
 
-- What counts: Survived and Transit raids always count. Killed and MIA raids count once you spend at least 3 minutes in raid (Left, Runner, quick deaths, FIKA spectators, and Headless hosts are ignored). Player Scav raids count toward your active PMC quests by default (`badLuckIncludeScavRaids: true`).
+- What counts: Survived and Transit raids always count. Killed and MIA raids count once you spend at least 3 minutes in raid (Left, Runner, quick deaths, non-extractive Ground Zero tutorial or Terminal raids, FIKA spectators, and Headless hosts are ignored). Player Scav raids count toward your active PMC quests by default (`badLuckIncludeScavRaids: true`).
 - What resets a streak: Extracting a Found-in-Raid copy, shipping one via BTR or Transit, dying with a newly found copy in your secure container (for quests that don't require Found-in-Raid), already owning enough copies before raid start, finishing the quest, or handing the key in mid-quest.
-- Marked keys & Keycards: Colored and Storage Keycards plus all 7 Marked keys stay excluded by default (`badLuckIncludeMarkedAndKeycards: false`). All 67 other quest keys stay covered, including *Chekannaya 15* and 1-use progression keys (*Rusted bloody*, *Car dealership closed*, *Labrys*, and *Labs access*).
+- Marked keys & Keycards: All 10 UltraRare Keycards (Colored Labs, TerraGroup Storage, Blank RFID, and Boreas Compartment C-1/C-3) plus all 7 Marked keys stay excluded by default (`badLuckIncludeMarkedAndKeycards: false`). All 76 other quest keys stay covered, including *Chekannaya 15* and 1-use progression keys (*Rusted bloody*, *Car dealership closed*, *Labrys*, and *Labs access*).
 - FIKA co-op: Uses the highest dry streak among squadmates who need the key. The boost pauses (without wiping personal streaks) if another active teammate owns a usable copy, unless the player who needs it still has an incomplete Found-in-Raid quest condition.
 
 ### Exclude or boost specific keys
@@ -117,17 +117,17 @@ Open `data/key_catalog.jsonc`, find the key by name, and copy its 24-character `
 
 Overrides work on every preset without shifting other keys' odds or touching 100% guaranteed world spawns. Use values below `1.0` to make a key rarer, `0.0` to exclude it, or values above `1.0` to boost it; boosts cannot unlock keys in containers where your preset blocks them (for example, Colored Keycards outside Safes on `Hardcore` or `Balanced`).
 
-Because all 217 keys share the pool and rare tiers start much lower, the same multiplier affects Common keys, Marked keys, and world spawns differently (typical 1.0x map Jacket on `Balanced`, Level 22+):
+Because all 231 keys share the pool and rare tiers start much lower, the same multiplier affects Common keys, Marked keys, and world spawns differently (typical 1.0x map Jacket on `Balanced`, Level 22+):
 
 | Multiplier | Common key (typical Jacket) | Marked / Ultra Rare key (typical Jacket) | 0.30% world spawn (15% cap) |
 | :---: | :---: | :---: | :---: |
-| `1.0` *(default)* | ~1 in 740 (0.14%) | ~1 in 14,800 (0.007%) | 1.1% |
-| `5.0` | ~1 in 150 (0.67%) | ~1 in 2,960 (0.03%) | 4.4% |
-| `25.0` | ~1 in 30 (3.3%) | ~1 in 590 (0.17%) | 10.1% |
-| `100.0` | ~1 in 8 (11.9%) | ~1 in 150 (0.67%) | 13.4% |
-| `1000.0` *(max)* | ~3 in 5 (58%) | ~1 in 16 (6.3%) | 14.8% |
+| `1.0` *(default)* | ~1 in 760 (0.13%) | ~1 in 15,100 (0.007%) | 1.1% |
+| `5.0` | ~1 in 155 (0.65%) | ~1 in 3,030 (0.03%) | 4.4% |
+| `25.0` | ~1 in 32 (3.2%) | ~1 in 610 (0.16%) | 10.1% |
+| `100.0` | ~1 in 9 (11.4%) | ~1 in 155 (0.65%) | 13.4% |
+| `1000.0` *(max)* | ~3 in 5 (57%) | ~1 in 16 (6.1%) | 14.8% |
 
-Keys on their own home map drop roughly 1.6x more often (and slightly higher on Customs, Labs, and Labyrinth). Rarer keys need higher multipliers than Common keys in containers: use `2.0` to `10.0` for Common or Rare keys and loose world spawns, or `25.0` to `100.0` for a Marked key or keycard (which start 20x rarer). Avoid stacking `100+` boosts on Common keys unless you want them taking over Jackets (containers always keep at least 5% non-key loot even at `1000.0`).
+Keys on their own home map drop roughly 1.6x more often (and slightly higher on Customs, Labs, Labyrinth, and Icebreaker). Rarer keys need higher multipliers than Common keys in containers: use `2.0` to `10.0` for Common or Rare keys and loose world spawns, or `25.0` to `100.0` for a Marked key or keycard (which start 20x rarer). Avoid stacking `100+` boosts on Common keys unless you want them taking over Jackets (containers always keep at least 5% non-key loot even at `1000.0`).
 
 ### Keep your settings across updates (`config.user.jsonc`)
 
@@ -146,7 +146,7 @@ Restart the server and look for `[KeysInLoot] Applied user overrides from config
 
 How overrides merge (comments and trailing commas work; `configVersion` is optional and must be `4` if included; omit `"$schema"` so editors don't flag omitted base fields):
 
-- Nested objects (`mapMultipliers`, `containerMultipliers`, `keyMultipliers`, `custom`) merge key by key, so adding `"woods": 1.5` keeps Customs, Labs, and Labyrinth at their defaults. Set a key ID to `null` in `keyMultipliers` to clear a base entry; use `1.0` instead of `null` in `mapMultipliers` or `containerMultipliers`.
+- Nested objects (`mapMultipliers`, `containerMultipliers`, `keyMultipliers`, `custom`) merge key by key, so adding `"woods": 1.5` keeps Customs, Labs, Labyrinth, and Icebreaker at their defaults. Set a key ID to `null` in `keyMultipliers` to clear a base entry; use `1.0` instead of `null` in `mapMultipliers` or `containerMultipliers`.
 - Arrays like `excludedKeys` replace the base list wholesale (use `"excludedKeys": []` to clear base exclusions).
 - Setting a Section 3 smart-rule option (like `enableLevelScaling` or `ownedKeyMultiplier`) to `null` resets it to your active preset's default. Section 1 and Section 2 settings need explicit values, not `null`.
 
@@ -167,7 +167,7 @@ If `config.user.jsonc` has a syntax or type error, the server logs a warning, le
 Yes. Loot pools change in memory per raid and never write custom data to your profile. If you enable optional Bad-Luck Protection, dry-raid counters are stored separately inside the mod folder at `state/bad_luck_state.json` (nothing is written while it's off).
 
 ### Does this replace GPU, LedX, or barter loot?
-Mixed valuable world spawns (Giving Tree, Marked Rooms) keep 100% of their non-key share. In containers, `Casual` and `Maniac` add extra item rolls to stay additive (`Maniac` keeps 91% to 101% of vanilla non-key loot across Jackets, Duffle Bags, and Dead Scavs while leaving Drawers ~94.5% non-key and Safes ~97.3% valuables); `Hardcore` and `Balanced` keep vanilla roll counts, so added keys replace a small fraction of standard draws (mostly in non-Customs Jackets).
+Mixed valuable world spawns (Giving Tree, Marked Rooms) keep 100% of their non-key share. In containers, `Casual` and `Maniac` add extra item rolls to stay additive (`Maniac` keeps 90% to 101% of vanilla non-key loot across Jackets, Duffle Bags, and 5x5 Dead Scavs while leaving Drawers ~94.5% non-key and Safes ~97.3% valuables); `Hardcore` and `Balanced` keep vanilla roll counts, so added keys replace a small fraction of standard draws (mostly in non-Customs Jackets).
 
 ### What if I make a typo in `config.jsonc` or `config.user.jsonc`?
 Your files stay untouched on disk. If `config.jsonc` can't be parsed, the server logs a startup warning and falls back to `Balanced` defaults; if `config.user.jsonc` has an error, it falls back to `config.jsonc`.
@@ -177,11 +177,11 @@ Set `"debugLogs": true` for a compact server log summary per raid, or use the [B
 
 ## Credits, license, and deeper docs
 
-Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot) for creating the original [*Keys In Loot (KIL)*](https://sp-mod.com/mod/1248/keys-in-loot-kil) mod and showing how much better SPT feels when keys turn up naturally in raid, and to Solethia for the SPT 3.11 per-location and rarity-tier work that preceded this SPT 4.1 release.
+Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot) for creating the original [*Keys In Loot (KIL)*](https://sp-mod.com/mod/1248/keys-in-loot-kil) mod and showing how much better SPT feels when keys turn up naturally in raid, and to Solethia for the SPT 3.11 per-location and rarity-tier work that preceded the SPT 4.1 and 5.0 releases.
 
 Licensed under the [MIT License](LICENSE). This is an unofficial SPT mod and is not affiliated with or endorsed by Battlestate Games.
 
-If you'd like to support ongoing SPT 4.1 updates and maintenance, tips are always optional on [Ko-fi](https://ko-fi.com/terribleturtles).
+If you'd like to support ongoing SPT 5.0 updates and maintenance, tips are always optional on [Ko-fi](https://ko-fi.com/terribleturtles).
 
 - [How It Works & Math Reference](docs/how-it-works.md): full preset parameter matrix, calibration formulas, worked world-spawn table, FIKA session rules, `Custom` mode, and debug receipt details.
 - [Building, Testing & Releasing](CONTRIBUTING.md): `.NET 10` build/test commands, live `SPT_Data` parity checks, and release automation.
