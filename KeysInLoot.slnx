@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="KeysInLoot.Tests/KeysInLoot.Tests.csproj" />
+  <Project Path="KeysInLoot/KeysInLoot.csproj" />
+</Solution>
