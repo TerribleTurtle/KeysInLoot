@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.0.0-pre.1]
+
+> **Pre-Release · SPT `5.0` Bleeding Edge (`5.0.0-pre.*`, `.NET 10`) · Server-Only · Not for SPT `4.1.x`**
+> Extract `KeysInLoot-3.0.0-pre.1.zip` directly into your SPT `5.0` root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
+> **On SPT `4.1.x`?** Stay on [`2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) — this pre-release targets `SPT ~5.0.0` and will not load on `4.1.x`.
+
+Early preview build migrating Keys In Loot to SPT `5.0` Bleeding Edge (compiled against `SPTushonka.*` `5.0.0-pre.202612031808`) for Escape from Tarkov `1.0` / Unity 6 testing ahead of the stable `3.0.0` release.
+
+### What's New
+- Full SPT `5.0` & EFT `1.0` support: Targets `SPT ~5.0.0` across 231 curated keys and keycards (52 Common, 87 Rare, 67 SuperRare, 25 UltraRare; 18 keycards including Safe-only *Blank RFID*; 78 quest keys / 76 default Bad-Luck Protection), removes deleted/deprecated 4.1 keys, and syncs renamed and updated EFT `1.0` quest keys.
+- New containers & maps: Adds the Ground Zero Lift Safe (10 target containers total), adds `icebreaker` (`1.25x` default map multiplier), routes seasonal/dark Labs and Factory variants (`laboratory_dark`, `laboratory_event`, `factory_event`) to inherit parent home-map and multiplier defaults without overriding explicit per-variant config, and retunes `Maniac` Dead Scavs for SPT `5.0`'s expanded `5x5` grids.
+- Story & non-extractive raid protection: Blocks EFT `1.0` special-slot story keycards, Terminal-only keys, crafted A.P. keycards, and withheld quests from random loot pools, skips loot injection and Bad-Luck streak updates on `sandbox_start` tutorial and `SaveItems = false` Terminal raids, and resolves EFT `1.0` story chapter names cleanly in `debugLogs` raid receipts.
+
+### Notes for Bleeding Edge Testers
+- Pre-release scope: Built and verified against SPT `5.0.0-pre.202612031808` and SPT `5.0` `SPT_Data` whole-raid simulations; late upstream BE changes before SPT `5.0.0` stable may require an updated build. FIKA `5.0` co-op verification is pending FIKA's `5.0` release.
+- Existing `config.user.jsonc` files carry over cleanly: `configVersion` stays `4`, so your preset, multipliers, wishlist/bad-luck settings, and per-key overrides still work without rewriting your config. Note that SPT `5.0` introduces native Flea level locks (Lvl 25 keys, Lvl 30 keycards, Lvl 35 Marked keys), while `banKeysFromFlea` and `banKeysFromFence` remain `false` by default.
+
+See the [README](https://github.com/TerribleTurtle/KeysInLoot/blob/feat/spt-5.0/README.md) for SPT `5.0` setup details, or [How It Works](https://github.com/TerribleTurtle/KeysInLoot/blob/feat/spt-5.0/docs/how-it-works.md) for the full preset and calibration reference.
+
 ## [2.2.0]
 
 > **SPT `4.1.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**

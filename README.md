@@ -18,7 +18,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
 ## Install
 
 1. Stop your SPT server.
-2. Download `KeysInLoot-2.2.0.zip` from [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) or [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases).
+2. Download `KeysInLoot-3.0.0-pre.1.zip` from [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) or [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases).
 3. Extract the archive into your SPT root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`):
    ```text
    <SPT_Root>/
@@ -32,7 +32,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
    ```
 4. Start the server and confirm this line in the console:
    ```text
-   [KeysInLoot] Ready v2.2.0 (preset: Balanced, catalog: 231 keys/keycards across 17 locations).
+   [KeysInLoot] Ready v3.0.0-pre.1 (preset: Balanced, catalog: 231 keys/keycards across 17 locations).
    ```
 
 > [!NOTE]

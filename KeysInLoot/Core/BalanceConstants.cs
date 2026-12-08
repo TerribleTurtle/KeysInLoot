@@ -14,7 +14,7 @@ public static class BalanceConstants
     public const string ModGuid = "com.musicmaniac.keysinloot";
     public const string ModName = "KeysInLoot";
     public const string ModAuthor = "MusicManiac";
-    public const string ModVersion = "2.2.0";
+    public const string ModVersion = "3.0.0-pre.1";
     public const string SptVersionRange = "~5.0.0";
     public const string ModUrl = "https://github.com/TerribleTurtle/KeysInLoot";
     public const string ModLicense = "MIT";
