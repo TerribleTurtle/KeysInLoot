@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using KeysInLoot.Core;
 using KeysInLoot.Features;
 using KeysInLoot.Tests.Simulation;
@@ -2485,7 +2486,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
         var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");              // Common, quest key on Customs
         var dorm110KeyId = new MongoId("59136e1e86f774432f15d133");              // Common, Customs Dorms key
         var backupHideoutKeyId = new MongoId("6398fd8ad3de3849057f5128");        // 1-use, Common, Streets StaticForced (SportBag)
-        var rustedBloodyKeyId = new MongoId("64d4b23dc1b37504b41ac2b6");         // 1-use, UltraRare, Streets blood_key pure non-always spot (0.03313)
+        var rustedBloodyKeyId = new MongoId("64d4b23dc1b37504b41ac2b6");         // 1-use, UltraRare, Streets blood_key pure non-always spot (>= 0.03)
         var dormOverseerKeyId = new MongoId("664d4b0103ef2c61246afb56");         // SuperRare, Shoreline 4 IsAlwaysSpawn spots
         var labsAccessCardId = new MongoId("5c94bbff86f7747ee735c08f");          // 1-use, SuperRare keycard, IsMapEntryKey + Customs Mixed extra_rare
         var redKeycardId = new MongoId("5c1d0efb86f7744baf2e7b7b");              // UltraRare keycard, Shoreline & Labs pure loose + Customs Mixed extra_rare + Safe-only on Balanced
@@ -2667,6 +2668,36 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             return sp?.Probability;
         }
 
+        static double ReadVanillaLooseSpotProbability(string dataRoot, string map, string templateIdPrefix)
+        {
+            string looseLootPath = System.IO.Path.Combine(dataRoot, "database", "locations", map, "looseLoot.json");
+            using FileStream fs = File.OpenRead(looseLootPath);
+            using JsonDocument doc = JsonDocument.Parse(fs);
+            foreach (JsonElement sp in doc.RootElement.GetProperty("spawnpoints").EnumerateArray())
+            {
+                if (!sp.TryGetProperty("template", out JsonElement tpl))
+                {
+                    continue;
+                }
+
+                if (tpl.TryGetProperty("IsAlwaysSpawn", out JsonElement always) && always.ValueKind == JsonValueKind.True)
+                {
+                    continue;
+                }
+
+                if (tpl.TryGetProperty("Id", out JsonElement idProp)
+                    && idProp.GetString()?.StartsWith(templateIdPrefix, StringComparison.Ordinal) == true)
+                {
+                    return sp.GetProperty("probability").GetDouble();
+                }
+            }
+
+            throw new InvalidOperationException($"Vanilla loose spawnpoint starting with '{templateIdPrefix}' not found in {looseLootPath}.");
+        }
+
+        double vanillaBloodKeyProb = ReadVanillaLooseSpotProbability(sptDataPath, "tarkovstreets", "blood_key [");
+        Assert.InRange(vanillaBloodKeyProb, 0.030, 0.040); // Precondition: vanilla Streets blood_key >= 0.03 cap (0.03038 in SPT 5.0.0-pre.202612152000)
+
         void LogScenarioMapRates(string scenario, string mapLabel, WholeRaidSummaryStats s)
         {
             double jacketPer100 = s.FamilyStats["Jacket"].RandomPer100;
@@ -2733,7 +2764,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             double? maybeBaseBloodKey = FindLooseSpotProbability(baseline, "tarkovstreets", "blood_key [");
             Assert.NotNull(maybeBaseBloodKey);
             baseBloodKeyProb = maybeBaseBloodKey!.Value;
-            Assert.True(baseBloodKeyProb > 0.075); // Baseline (cap=0.15) boosted 0.03313 -> ~0.088
+            Assert.True(baseBloodKeyProb > 0.075); // Baseline (cap=0.15) boosted vanilla >=0.03 spot above 0.075
 
             baseMixedPools = InspectCustomsMixedExtraRarePools(baseline, bitcoinTemplateId, redKeycardId, labsAccessCardId, object21WsCardId);
             Assert.Equal(7, baseMixedPools.Count);
@@ -2853,12 +2884,12 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
                 presetName: "Balanced",
                 configure: cfg =>
                 {
-                    cfg.MaxLooseKeyProbability = 0.03; // Puts Streets blood_key 0.03313 >= cap
+                    cfg.MaxLooseKeyProbability = 0.03; // Puts Streets blood_key (vanilla >= 0.03) at or above cap
                     cfg.KeyMultipliers = new Dictionary<string, double?>
                     {
                         [machineryKeyId.ToString()] = 0.10,          // 5-use exempt owned -> 0.10x (not blocked by exemption)
                         [labsAccessCardId.ToString()] = 0.10,        // 1-use owned -> 0.10x
-                        [rustedBloodyKeyId.ToString()] = 0.10,       // Streets >=cap spot: 4.0 * 0.10 = 0.40x -> dampens 0.03313 -> 0.01325!
+                        [rustedBloodyKeyId.ToString()] = 0.10,       // Streets >=cap spot: 4.0 * 0.10 = 0.40x -> dampens vanilla prob by exact 0.40x
                         [dormOverseerKeyId.ToString()] = 0.10,       // 0.10x
                         [unknownKeyId.ToString()] = 0.25,            // Customs Dead Scav floor scales to 0.25 * vanillaShare (~0.60%)
                         [dorm206KeyId.ToString()] = 0.25,            // 0.25x
@@ -2883,7 +2914,7 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             double? maybeSubOneBloodKey = FindLooseSpotProbability(subOneHarness, "tarkovstreets", "blood_key [");
             Assert.NotNull(maybeSubOneBloodKey);
             subOneBloodKeyProb = maybeSubOneBloodKey!.Value;
-            Assert.InRange(subOneBloodKeyProb, 0.0131, 0.0134); // SubOne (cap=0.03, 4.0*0.10=0.40x) dampened 0.03313 -> ~0.01325
+            Assert.Equal(vanillaBloodKeyProb * (4.0 * 0.10), subOneBloodKeyProb, precision: 6); // SubOne (cap=0.03, 4.0*0.10=0.40x) dampens vanilla >=cap spot exactly 0.40x
 
             var subOneMixedPools = InspectCustomsMixedExtraRarePools(subOneHarness, bitcoinTemplateId, redKeycardId, labsAccessCardId, object21WsCardId);
             for (int i = 0; i < baseMixedPools.Count; i++)
@@ -2940,11 +2971,11 @@ public sealed class ContainerAndLooseSimulationTests(ITestOutputHelper output)
             Assert.Equal(0.0, GetStaticPoolWeight(boost10xHarness, "bigmap", BalanceConstants.StandardJacketTemplateId, redKeycardId)); // Balanced non-Safe = 0!
             Assert.Equal(baseLabJacketSecretPuzzleW, GetStaticPoolWeight(boost10xHarness, "labyrinth", BalanceConstants.LabyrinthJacketTemplateId, puzzleSecretExtractId), precision: 6);
 
-            // Streets >=cap pure spot (vanilla 0.03313 >= cap 0.03) stays strictly untouched even at 10x,
+            // Streets >=cap pure spot (vanilla >= cap 0.03) stays strictly untouched even at 10x,
             // and subOne (0.40x effective) equals exact 0.40x of that untouched vanilla probability!
             double? boost10xBloodKeyProb = FindLooseSpotProbability(boost10xHarness, "tarkovstreets", "blood_key [");
             Assert.NotNull(boost10xBloodKeyProb);
-            Assert.InRange(boost10xBloodKeyProb!.Value, 0.0330, 0.0333);
+            Assert.Equal(vanillaBloodKeyProb, boost10xBloodKeyProb!.Value, precision: 6);
             Assert.True(boost10xBloodKeyProb.Value < baseBloodKeyProb);
             Assert.Equal(boost10xBloodKeyProb.Value * (4.0 * 0.10), subOneBloodKeyProb, precision: 6);
 
