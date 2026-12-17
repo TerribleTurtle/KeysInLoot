@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.0.0-pre.2]
+
+> **Pre-Release · SPT `5.0` Bleeding Edge (`5.0.0-pre.*`, `.NET 10`) · Server-Only · Not for SPT `4.1.x`**
+> Extract `KeysInLoot-3.0.0-pre.2.zip` directly into your SPT `5.0` root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
+> **On SPT `4.1.x`?** Stay on [`2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) — this pre-release targets `SPT ~5.0.0` and will not load on `4.1.x`.
+
+Updated SPT `5.0` Bleeding Edge preview build compiled and verified against `SPTushonka.*` `5.0.0-pre.202612152000` ahead of the stable `3.0.0` release.
+
+### Changes
+- SPT `5.0` BE package sync: Rebuilt against `SPTushonka.*` `5.0.0-pre.202612152000` and verified across all 231 curated keys/keycards, 10 target containers, 15 playable maps, and updated Dec 15 `SPT_Data` loot dumps.
+- Live test parity: Updated the Streets *Rusted bloody key* loose-loot matrix assertions to verify exact dampening and cap-invariance directly against live `SPT_Data` probabilities.
+
+### Notes for Bleeding Edge Testers
+- Drop-in update from `3.0.0-pre.1`: `configVersion` stays `4`, so existing `config.user.jsonc` files carry over untouched. FIKA `5.0` co-op verification remains pending FIKA's `5.0` release.
+
+See the [README](https://github.com/TerribleTurtle/KeysInLoot/blob/feat/spt-5.0/README.md) for SPT `5.0` setup details, or [How It Works](https://github.com/TerribleTurtle/KeysInLoot/blob/feat/spt-5.0/docs/how-it-works.md) for the full preset and calibration reference.
+
 ## [3.0.0-pre.1]
 
 > **Pre-Release · SPT `5.0` Bleeding Edge (`5.0.0-pre.*`, `.NET 10`) · Server-Only · Not for SPT `4.1.x`**
