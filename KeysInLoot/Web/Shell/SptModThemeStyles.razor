@@ -150,6 +150,10 @@
     }
 
     .spt-mod-preset-card {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
         text-align: left;
         cursor: pointer;
         width: 100%;
@@ -288,5 +292,46 @@
     .spt-mod-tag.is-ultra {
         border-color: rgba(245, 158, 11, 0.6);
         color: #fbbf24;
+    }
+
+    .mud-tabs.mud-tabs-rounded.spt-mod-tabs,
+    .mud-tabs.mud-tabs-rounded.spt-mod-tabs .mud-tabs-tabbar {
+        border-radius: var(--spt-radius, 8px);
+    }
+
+    .spt-mod-tabs .mud-tabs-tabbar {
+        background: rgba(9, 9, 11, 0.72);
+        border: 1px solid var(--spt-border, #27272a);
+    }
+
+    .spt-mod-tabs .mud-tab {
+        color: var(--spt-text-muted, #a1a1aa);
+    }
+
+    .spt-mod-tabs .mud-tab:hover {
+        color: var(--spt-text, #f8fafc);
+    }
+
+    .spt-mod-tabs .mud-tab.mud-tab-active {
+        color: var(--spt-accent, #facc15);
+    }
+
+    .spt-mod-tabs .mud-tab.mud-tab-active:hover {
+        background-color: rgba(250, 204, 21, 0.1);
+    }
+
+    .spt-mod-tabs .mud-tab-slider {
+        background-color: var(--spt-accent, #facc15);
+    }
+
+    .spt-mod-action-bar .spt-mod-save-btn:not(:disabled):not(.mud-button-disabled) {
+        color: #09090b;
+        font-weight: 800;
+    }
+
+    .mud-snackbar.mud-alert-filled-warning,
+    .mud-snackbar.mud-alert-filled-warning .mud-snackbar-content-message,
+    .mud-snackbar.mud-alert-filled-warning .mud-icon-root {
+        color: #09090b;
     }
 </style>

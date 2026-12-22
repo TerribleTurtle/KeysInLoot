@@ -2,7 +2,7 @@
 
 <MudPaper Elevation="0" Class="spt-panel spt-mod-section">
     <div class="spt-mod-section-header">
-        <div>
+        <div style="flex: 1 1 320px; min-width: 0;">
             <div class="spt-mod-section-title-group">
                 @if (!string.IsNullOrWhiteSpace(Icon))
                 {
@@ -21,7 +21,7 @@
         </div>
         @if (HeaderEnd != null)
         {
-            <div>@HeaderEnd</div>
+            <div style="flex: 0 0 auto;">@HeaderEnd</div>
         }
     </div>
 

@@ -53,6 +53,7 @@
             <MudButton Variant="Variant.Filled"
                        Color="Color.Warning"
                        Size="Size.Small"
+                       Class="spt-mod-save-btn"
                        Disabled="@(IsBusy || (!HasUnsavedChanges && !HasSyncDrift))"
                        StartIcon="@Icons.Material.Filled.Save"
                        OnClick="OnSave">

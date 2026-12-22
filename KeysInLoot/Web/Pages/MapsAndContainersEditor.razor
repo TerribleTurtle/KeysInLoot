@@ -63,13 +63,13 @@
 
                 <MudItem xs="12" sm="6" md="4">
                     <div class="spt-mod-key-row @(modified ? "is-modified" : string.Empty)">
-                        <div>
-                            <div style="font-weight: 800; font-size: 0.9rem;">@map.Label</div>
-                            <div class="spt-mono spt-muted" style="font-size: 0.72rem;">
+                        <div style="flex: 1 1 120px; min-width: 0;">
+                            <div style="font-weight: 800; font-size: 0.9rem; overflow-wrap: anywhere;">@map.Label</div>
+                            <div class="spt-mono spt-muted" style="font-size: 0.72rem; overflow-wrap: anywhere;">
                                 @map.Slug · default @defaultVal.ToString("0.0#", CultureInfo.InvariantCulture)x
                             </div>
                         </div>
-                        <div class="d-flex align-center gap-1">
+                        <div class="d-flex align-center gap-1" style="flex: 0 0 auto;">
                             <MudNumericField T="double"
                                              Value="@current"
                                              ValueChanged="val => OnMapMultiplierChanged.InvokeAsync((map.Slug, val))"
@@ -87,7 +87,7 @@
                                     <MudIconButton Icon="@(canRemove ? Icons.Material.Filled.Close : Icons.Material.Filled.RestartAlt)"
                                                    Size="Size.Small"
                                                    Variant="Variant.Outlined"
-                                                   aria-label="Reset map multiplier"
+                                                   aria-label="@(canRemove ? "Remove custom map" : "Reset map multiplier")"
                                                    OnClick="() => OnMapMultiplierReset.InvokeAsync(map.Slug)" />
                                 </MudTooltip>
                             }
@@ -98,12 +98,14 @@
         </MudGrid>
 
         <div class="d-flex flex-wrap align-center gap-2 mt-4 pt-3" style="border-top: 1px solid rgba(39, 39, 42, 0.65);">
-            <MudTextField T="string"
-                          @bind-Value="_newMapId"
-                          Placeholder="Add custom or modded map ID (e.g. modded_bunker)"
-                          Variant="Variant.Outlined"
-                          Margin="Margin.Dense"
-                          Style="flex: 1 1 240px;" />
+            <div style="flex: 1 1 240px; min-width: min(100%, 200px);">
+                <MudTextField T="string"
+                              @bind-Value="_newMapId"
+                              Placeholder="Add custom or modded map ID (e.g. modded_bunker)"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              FullWidth="true" />
+            </div>
             <MudNumericField T="double"
                              @bind-Value="_newMapMultiplier"
                              Variant="Variant.Outlined"
