@@ -23,10 +23,11 @@ The root solution (`KeysInLoot.slnx`) includes both `KeysInLoot` and `KeysInLoot
 
 ## Project structure
 
-- `KeysInLoot/KeysInLootPlugin.cs`: Mod metadata plus early (`499900`) and post-load (`1000000`) SPT startup plugins.
+- `KeysInLoot/KeysInLootPlugin.cs`: Mod metadata (`IModMetadata` + `IModBlazorMetadata`) plus early (`499900`) and post-load (`1000000`) SPT startup plugins.
 - `KeysInLoot/Core/`: Centralized constants (`BalanceConstants.cs`), key catalog hydration (`KeyCatalog.cs`), config loading/resolution/validation (`ConfigLoader.cs`, `ConfigLoader.Resolution.cs`, `ConfigLoader.Validation.cs`, `ConfigModels.cs`), raid snapshots and solo/FIKA route tracking (`RaidSnapshot.cs`, `RaidSnapshotProvider.cs`, `SessionRouteTracker.cs`, `SessionRoutePayloadParser.cs`), Bad-Luck Protection state and raid-end evaluation (`BadLuckStateStore.cs`, `BadLuckRaidOutcomeEvaluator.cs`), and the 3-stage `WeightPipeline.cs`.
 - `KeysInLoot/Features/`: Container calibration (`ContainerLootFeature.cs`, `ContainerGridFeature.cs`), loose world spawns (`LooseLootFeature.cs`), economy blacklists (`EconomyFeature.cs`), and smart weight rules (`LevelProgressionFeature.cs`, `HomeMapAffinityFeature.cs`, `OwnedKeyDampeningFeature.cs`, `ActiveQuestBoostFeature.cs`, `WishlistKeyBoostFeature.cs`, `QuestBadLuckFeature.cs`).
 - `KeysInLoot/Diagnostics/`: Opt-in `debugLogs` pre-raid loot receipt lifecycle and isolated Harmony bridge (`RaidLootReceiptFeature.cs`), receipt summary/rule/resolution partials (`RaidLootReceiptFeature.Summary.cs`, `RaidLootReceiptFeature.RulesAndKeys.cs`, `RaidLootReceiptFeature.Resolution.cs`), and thread-scoped telemetry (`RaidReceiptContext.cs`).
+- `KeysInLoot/Web/`: SPT Server Information Center (SIC) integration compiled into `KeysInLoot.dll` via `Microsoft.NET.Sdk.Razor` (`SPTushonka.Server.Web` compile-time only with `PrivateAssets="all"` and `ExcludeAssets="runtime"`): decoupled reusable SIC shell (`Web/Shell/`), 3-tab Blazor config page (`Web/Pages/`), comment-preserving `config.user.jsonc` persistence and atomic runtime reload (`KeysInLootConfigService.cs`), and built-in `/configs` registration (`KeysInLootConfigEditorProvider.cs`).
 
 ## Build and test
 

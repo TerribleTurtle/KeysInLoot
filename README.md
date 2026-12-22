@@ -17,6 +17,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
 - Protected key spawns: Focused vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, even at 0x global or map multipliers (unless you explicitly exclude that key). Single-copy (1-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so a container roll never eats their world spawn.
 - Solo and FIKA co-op: Install on the server only. Solo raids isolate your profile automatically; FIKA co-op raids (including Headless hosts and transits) combine all active players in your squad.
 - Optional key-hunting helpers (off by default): Focus unowned keys starred on your in-game EFT Wishlist (with an 8-key cap) or ramp odds for stubborn active quest keys across dry raids while leaving Marked keys and UltraRare Keycards untouched by default.
+- Server Information Center (SIC) web UI: Open **KeysInLoot** (`/keys-in-loot`) from SPT's web dashboard (or edit raw JSON under `/configs` → **Mods**) to switch presets, tweak rules, search keys by name, and apply changes live on your next raid. Saves minimal overrides to `config.user.jsonc` without touching `config.jsonc` comments, and badges startup-only options that require a restart.
 
 ## Install (SPT `5.0.x`)
 
@@ -43,7 +44,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
 
 ## Pick a preset
 
-`Balanced` is active by default and fits most playthroughs out of the box. Change `"preset"` in `config.jsonc` (or `config.user.jsonc`) and restart the server to switch.
+`Balanced` is active by default and fits most playthroughs out of the box. Switch presets live in the **SPT Server Information Center** (`/keys-in-loot`)—or change `"preset"` in `config.user.jsonc` / `config.jsonc` and restart the server. Switching to or from `Casual` or `Maniac` also updates container grid/item-count caps on the next server restart.
 
 | Preset | Jackets | Drawers / Duffles / Safes / Scavs | Full rare odds by | Owned duplicates |
 | :--- | :---: | :---: | :---: | :---: |
@@ -62,9 +63,9 @@ How the presets differ:
 - `Casual` adds a 28% chance of 2-item Jacket rolls on the standard 2x2 grid and unlocks all 10 UltraRare keycards (Colored Labs cards, TerraGroup Storage, Blank RFID, and Boreas Compartment C-1/C-3) in all containers. `Maniac` is a classic 1.7.0 tribute: it expands Jackets to 3x3 and uses multi-item rolls across Jackets, Duffle Bags, and 5x5 Dead Scavs so its ~1.2 keys per Jacket (~6.2% keycards and ~4% top-tier rare/Marked keys) keep 90% to 101% of standard barter loot while leaving Drawers at ~1 in 18.
 - Loose world spawns multiply ultra-low odds (3x Hardcore, 4x Balanced, 8x Casual and Maniac) up to a saturation cap (15% Hardcore and Balanced, 25% Casual and Maniac). A 0.06% spot moves to 0.18% on Hardcore, 0.24% on Balanced, and 0.47% on Casual and Maniac. Spots already at or above the cap are never boosted higher, though early-level scaling and duplicate reduction still apply to non-guaranteed spots.
 
-## Common tweaks (`config.jsonc`)
+## Common tweaks (SIC web UI or `config.jsonc`)
 
-Everyday settings sit at the top of `config.jsonc` and work on every preset (put your edits in `config.user.jsonc` if you want them to survive mod updates):
+Use the **KeysInLoot** page (`/keys-in-loot`) in SPT's Server Information Center to adjust presets, smart rules, maps, containers, and per-key overrides live (with **Restart required** badges on startup-only Flea/Fence and container-grid options), or edit `config.user.jsonc` / `config.jsonc` directly:
 
 | Setting | Default | What it does |
 | :--- | :---: | :--- |
@@ -109,7 +110,9 @@ After 3 eligible dry raids without getting the key (`badLuckGraceRaids`), each d
 
 ### Exclude or boost specific keys
 
-Open `data/key_catalog.jsonc`, find the key by name, and copy its 24-character `"id"` field (not `"questIds"`):
+The easiest way is the **Key Overrides** tab in SPT's Server Information Center (`/keys-in-loot`), where you can search every vanilla and modded key by name, map, rarity, or ID to exclude or multiply it live.
+
+If you prefer editing files by hand, open `data/key_catalog.jsonc`, find the key by name, and copy its 24-character `"id"` field (not `"questIds"`):
 
 ```jsonc
 "excludedKeys": ["5914578086f774123569ffa4"], // Dorm room 108 key
@@ -134,7 +137,7 @@ Keys on their own home map drop roughly 1.6x more often (and slightly higher on 
 
 ### Keep your settings across updates (`config.user.jsonc`)
 
-Extracting a new release zip overwrites `config.jsonc`. To keep your tweaks across updates, create a new file at `SPT_Runtime/user/mods/KeysInLoot/config.user.jsonc` (on Windows, make sure Notepad doesn't save it as `config.user.jsonc.txt`) with only the settings you want to change:
+Extracting a new release zip overwrites `config.jsonc`. Saving from SPT's Server Information Center (`/keys-in-loot` or `/configs` → **Mods**) automatically writes only your changed overrides to `SPT_Runtime/user/mods/KeysInLoot/config.user.jsonc` while leaving `config.jsonc` comments untouched. You can also create or edit `config.user.jsonc` by hand (on Windows, make sure Notepad doesn't save it as `config.user.jsonc.txt`):
 
 ```jsonc
 {

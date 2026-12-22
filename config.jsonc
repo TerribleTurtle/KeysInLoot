@@ -14,7 +14,9 @@
   //       { "enableWishlistKeyBoost": true, "enableBadLuckProtection": true }
   //   - Only Section 3 options (Smart Dynamic Rules) use null to inherit your active
   //     preset's built-in default. Section 1 and Section 2 toggles/numbers must not be null.
-  //   - Save the file and restart the SPT server for changes to take effect.
+  //   - You can also tune settings live in SPT's Server Information Center (/keys-in-loot),
+  //     which saves overrides to config.user.jsonc without touching this file's comments;
+  //     manual file edits take effect after restarting the SPT server.
   //
   // Set "enabled" to false to disable the mod without deleting it.
   "enabled": true,
