@@ -9,10 +9,11 @@ using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Spt.Config;
 using SPTarkov.Server.Core.Models.Spt.Mod;
 using SPTarkov.Server.Core.Models.Spt.Tables;
+using SPTarkov.Server.Web;
 
 namespace KeysInLoot;
 
-public record ModMetadata : IModMetadata
+public record ModMetadata : IModMetadata, IModBlazorMetadata
 {
     public string ModGuid { get; init; } = BalanceConstants.ModGuid;
     public string Name { get; init; } = BalanceConstants.ModName;
@@ -25,6 +26,9 @@ public record ModMetadata : IModMetadata
     public bool HasPrepatcher { get; init; }
     public string License { get; init; } = BalanceConstants.ModLicense;
     public List<string>? Contributors { get; init; } = [.. BalanceConstants.ModContributors];
+    public string? WWWRootUrl { get; init; }
+    public string? HomePage { get; init; } = BalanceConstants.SicHomePageRoute;
+    public string? HomePageDescription { get; init; } = BalanceConstants.SicHomePageDescription;
 }
 
 /// <summary>

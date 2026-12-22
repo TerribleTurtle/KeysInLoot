@@ -30,6 +30,7 @@ public interface IKeyCatalog
     bool IsHydrated { get; }
     IReadOnlyList<KeyDescriptor> Keys { get; }
     FrozenDictionary<MongoId, KeyDescriptor> ById { get; }
+    IReadOnlyList<KeyDescriptor> GetKeysOrCuratedFallback();
     void Hydrate();
 }
 
@@ -55,11 +56,40 @@ public sealed class KeyCatalog : IKeyCatalog
 
     private CatalogSnapshot _snapshot = EmptySnapshot;
     private Dictionary<MongoId, KeyDescriptor>? _curatedById;
+    private IReadOnlyList<KeyDescriptor>? _curatedFallbackList;
     private volatile bool _isHydrated;
 
     public bool IsHydrated => _isHydrated;
     public IReadOnlyList<KeyDescriptor> Keys => Volatile.Read(ref _snapshot).Keys;
     public FrozenDictionary<MongoId, KeyDescriptor> ById => Volatile.Read(ref _snapshot).ById;
+
+    public IReadOnlyList<KeyDescriptor> GetKeysOrCuratedFallback()
+    {
+        if (_isHydrated)
+        {
+            CatalogSnapshot current = Volatile.Read(ref _snapshot);
+            if (current.Keys.Count > 0)
+            {
+                return current.Keys;
+            }
+        }
+
+        IReadOnlyList<KeyDescriptor>? cached = Volatile.Read(ref _curatedFallbackList);
+        if (cached != null)
+        {
+            return cached;
+        }
+
+        Dictionary<MongoId, KeyDescriptor> curated = Volatile.Read(ref _curatedById)
+            ?? LoadCuratedEntries(_configProvider.ModDirectory, _logger);
+        Volatile.Write(ref _curatedById, curated);
+        List<KeyDescriptor> ordered = curated.Values
+            .OrderBy(static k => k.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static k => k.Id.ToString(), StringComparer.Ordinal)
+            .ToList();
+        Volatile.Write(ref _curatedFallbackList, ordered);
+        return ordered;
+    }
 
     public KeyCatalog(
         IConfigProvider configProvider,
@@ -92,7 +122,9 @@ public sealed class KeyCatalog : IKeyCatalog
 
     public void Hydrate()
     {
-        Dictionary<MongoId, KeyDescriptor> curatedById = _curatedById ??= LoadCuratedEntries(_configProvider.ModDirectory, _logger);
+        Dictionary<MongoId, KeyDescriptor> curatedById = Volatile.Read(ref _curatedById)
+            ?? LoadCuratedEntries(_configProvider.ModDirectory, _logger);
+        Volatile.Write(ref _curatedById, curatedById);
 
         var liveHandbookPrices = new Dictionary<MongoId, double>();
         if (_templateTable.Handbook?.Items != null)

@@ -1,0 +1,65 @@
+@namespace KeysInLoot.Web.Shell
+
+<div class="d-flex align-center gap-2">
+    <MudNumericField T="double?"
+                     Value="@Value"
+                     ValueChanged="HandleChangedAsync"
+                     Variant="Variant.Outlined"
+                     Margin="Margin.Dense"
+                     Min="@Min"
+                     Max="@Max"
+                     Step="@Step"
+                     Placeholder="@PlaceholderText"
+                     HideSpinButtons="false"
+                     Style="width: 145px;"
+                     Adornment="@(!string.IsNullOrWhiteSpace(Suffix) ? Adornment.End : Adornment.None)"
+                     AdornmentText="@Suffix" />
+
+    @if (Value.HasValue)
+    {
+        <MudTooltip Text="Revert to active preset default">
+            <MudIconButton Icon="@Icons.Material.Filled.RestartAlt"
+                           Size="Size.Small"
+                           Color="Color.Default"
+                           Variant="Variant.Outlined"
+                           aria-label="Use preset default"
+                           OnClick="ClearAsync" />
+        </MudTooltip>
+    }
+    else
+    {
+        <MudText Typo="Typo.caption" Class="spt-muted" Style="min-width: 72px;">
+            Preset: @InheritedDisplay
+        </MudText>
+    }
+</div>
+
+@code {
+    [Parameter] public double? Value { get; set; }
+    [Parameter] public EventCallback<double?> ValueChanged { get; set; }
+    [Parameter] public double InheritedValue { get; set; }
+    [Parameter] public double Min { get; set; }
+    [Parameter] public double Max { get; set; } = 1000.0;
+    [Parameter] public double Step { get; set; } = 0.1;
+    [Parameter] public string? Suffix { get; set; }
+    [Parameter] public string Format { get; set; } = "0.##";
+
+    private string InheritedDisplay =>
+        string.Concat(InheritedValue.ToString(Format, CultureInfo.InvariantCulture), Suffix ?? string.Empty);
+
+    private string PlaceholderText =>
+        InheritedValue.ToString(Format, CultureInfo.InvariantCulture);
+
+    private Task HandleChangedAsync(double? next)
+    {
+        if (next.HasValue && (double.IsNaN(next.Value) || double.IsInfinity(next.Value)))
+        {
+            return Task.CompletedTask;
+        }
+
+        double? clamped = next.HasValue ? Math.Clamp(next.Value, Min, Max) : null;
+        return ValueChanged.InvokeAsync(clamped);
+    }
+
+    private Task ClearAsync() => ValueChanged.InvokeAsync(null);
+}

@@ -1,0 +1,31 @@
+@namespace KeysInLoot.Web.Shell
+
+<div class="spt-mod-nullable-pills" role="group" aria-label="@AriaLabel">
+    <button type="button"
+            class="spt-mod-nullable-pill @(Value is null ? "is-active" : string.Empty)"
+            @onclick="() => SetValueAsync(null)">
+        @InheritedLabel
+    </button>
+    <button type="button"
+            class="spt-mod-nullable-pill @(Value == true ? "is-active-on" : string.Empty)"
+            @onclick="() => SetValueAsync(true)">
+        On
+    </button>
+    <button type="button"
+            class="spt-mod-nullable-pill @(Value == false ? "is-active-off" : string.Empty)"
+            @onclick="() => SetValueAsync(false)">
+        Off
+    </button>
+</div>
+
+@code {
+    [Parameter] public bool? Value { get; set; }
+    [Parameter] public EventCallback<bool?> ValueChanged { get; set; }
+    [Parameter] public bool InheritedValue { get; set; }
+    [Parameter] public string AriaLabel { get; set; } = "Toggle setting";
+
+    private string InheritedLabel => InheritedValue ? "Preset (On)" : "Preset (Off)";
+
+    private Task SetValueAsync(bool? next) =>
+        Value == next ? Task.CompletedTask : ValueChanged.InvokeAsync(next);
+}
