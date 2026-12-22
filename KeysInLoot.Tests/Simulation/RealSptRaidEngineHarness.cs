@@ -182,6 +182,8 @@ public sealed class RealSptRaidEngineHarness
     private readonly TestLoggerProxy _receiptLoggerRecorder;
     private readonly TestLoggerProxy _containerLoggerRecorder;
     private readonly TestLoggerProxy _looseLoggerRecorder;
+    private readonly FrozenSet<string> _vanillaSeasonalEmptyPoolWarnings;
+    private readonly FrozenSet<string> _vanillaMissingStaticsContainerErrors;
 
     public KeyCatalog KeyCatalog { get; }
     public MutableRaidSnapshotProvider SnapshotProvider { get; }
@@ -192,6 +194,12 @@ public sealed class RealSptRaidEngineHarness
     public IReadOnlyList<(string Level, string Message)> ReceiptLogEntries => _receiptLoggerRecorder.Entries;
     public IReadOnlyList<(string Level, string Message)> ContainerLogEntries => _containerLoggerRecorder.Entries;
     public IReadOnlyList<(string Level, string Message)> LooseLogEntries => _looseLoggerRecorder.Entries;
+
+    public bool IsVanillaSeasonalEmptyPoolWarning((string Level, string Message) entry) =>
+        entry.Level == "Warning" && _vanillaSeasonalEmptyPoolWarnings.Contains(entry.Message);
+
+    public bool IsVanillaMissingStaticsContainerError((string Level, string Message) entry) =>
+        entry.Level == "Error" && _vanillaMissingStaticsContainerErrors.Contains(entry.Message);
 
     public void ClearGeneratorLogs() => _generatorLoggerRecorder.Entries.Clear();
     public void ClearReceiptLogs()
@@ -218,7 +226,9 @@ public sealed class RealSptRaidEngineHarness
         TestLoggerProxy generatorLoggerRecorder,
         TestLoggerProxy receiptLoggerRecorder,
         TestLoggerProxy containerLoggerRecorder,
-        TestLoggerProxy looseLoggerRecorder)
+        TestLoggerProxy looseLoggerRecorder,
+        FrozenSet<string> vanillaSeasonalEmptyPoolWarnings,
+        FrozenSet<string> vanillaMissingStaticsContainerErrors)
     {
         _generator = generator;
         _locationTable = locationTable;
@@ -237,6 +247,8 @@ public sealed class RealSptRaidEngineHarness
         _receiptLoggerRecorder = receiptLoggerRecorder;
         _containerLoggerRecorder = containerLoggerRecorder;
         _looseLoggerRecorder = looseLoggerRecorder;
+        _vanillaSeasonalEmptyPoolWarnings = vanillaSeasonalEmptyPoolWarnings;
+        _vanillaMissingStaticsContainerErrors = vanillaMissingStaticsContainerErrors;
     }
 
     public static async Task<RealSptRaidEngineHarness> CreateAsync(
@@ -271,6 +283,12 @@ public sealed class RealSptRaidEngineHarness
             System.IO.Path.Combine(root, "configs", "seasonalevents.json"))!;
         var localeCfg = jsonUtil.DeserializeFromFile<LocaleConfig>(
             System.IO.Path.Combine(root, "configs", "locale.json"))!;
+        QuestConfig? questCfg = null;
+        string questCfgFile = System.IO.Path.Combine(root, "configs", "quest.json");
+        if (File.Exists(questCfgFile))
+        {
+            questCfg = jsonUtil.DeserializeFromFile<QuestConfig>(questCfgFile);
+        }
 
         var templateTable = (TemplateTable)RuntimeHelpers.GetUninitializedObject(typeof(TemplateTable));
         typeof(TemplateTable).GetProperty("Items")!.SetValue(templateTable, items);
@@ -291,24 +309,44 @@ public sealed class RealSptRaidEngineHarness
             }
         }
 
+        string mainQuestNotesFile = System.IO.Path.Combine(root, "database", "templates", "mainQuestNotes.json");
+        if (File.Exists(mainQuestNotesFile))
+        {
+            try
+            {
+                var notes = jsonUtil.DeserializeFromFile<List<SPTarkov.Server.Core.Models.Eft.Quests.MainQuestNotes>>(mainQuestNotesFile);
+                typeof(TemplateTable).GetProperty("MainQuestNotes")!.SetValue(templateTable, notes);
+            }
+            catch
+            {
+                // Optional story chapter metadata for diagnostic receipts
+            }
+        }
+
         var locationTable = (LocationTable)RuntimeHelpers.GetUninitializedObject(typeof(LocationTable));
         var staticAmmoByMap = new Dictionary<string, Dictionary<string, IEnumerable<StaticAmmoDetails>>>(StringComparer.OrdinalIgnoreCase);
         var mapMetadataByFolder = new Dictionary<string, RealRaidMapStaticMetadata>(StringComparer.OrdinalIgnoreCase);
         var mapAliasToFolder = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var rawLooseByMap = new List<LooseLoot>(18);
+        var rawStaticMaps = new List<(StaticContainer? Statics, StaticContainerDetails StaticContainers)>(18);
 
         var mapProps = new (string Folder, string PropName)[]
         {
             ("bigmap", nameof(LocationTable.Bigmap)),
             ("factory4_day", nameof(LocationTable.Factory4Day)),
             ("factory4_night", nameof(LocationTable.Factory4Night)),
+            ("icebreaker", nameof(LocationTable.Icebreaker)),
             ("interchange", nameof(LocationTable.Interchange)),
             ("laboratory", nameof(LocationTable.Laboratory)),
+            ("laboratory_dark", nameof(LocationTable.LaboratoryDark)),
             ("lighthouse", nameof(LocationTable.Lighthouse)),
             ("rezervbase", nameof(LocationTable.RezervBase)),
             ("sandbox", nameof(LocationTable.Sandbox)),
             ("sandbox_high", nameof(LocationTable.SandboxHigh)),
+            ("sandbox_start", nameof(LocationTable.SandboxStart)),
             ("shoreline", nameof(LocationTable.Shoreline)),
             ("tarkovstreets", nameof(LocationTable.TarkovStreets)),
+            ("terminal", nameof(LocationTable.Terminal)),
             ("woods", nameof(LocationTable.Woods)),
             ("labyrinth", nameof(LocationTable.Labyrinth)),
         };
@@ -316,16 +354,21 @@ public sealed class RealSptRaidEngineHarness
         foreach (var (folder, propName) in mapProps)
         {
             string mapDir = System.IO.Path.Combine(root, "database", "locations", folder);
+            if (!Directory.Exists(mapDir) || !File.Exists(System.IO.Path.Combine(mapDir, "staticLoot.json")))
+            {
+                continue;
+            }
             var loc = (Location)RuntimeHelpers.GetUninitializedObject(typeof(Location));
             var locBase = jsonUtil.DeserializeFromFile<LocationBase>(System.IO.Path.Combine(mapDir, "base.json"))!;
             var ammo = jsonUtil.DeserializeFromFile<Dictionary<string, IEnumerable<StaticAmmoDetails>>>(
                 System.IO.Path.Combine(mapDir, "staticAmmo.json")) ?? new();
             staticAmmoByMap[folder] = ammo;
 
+            StaticContainer? statics = null;
             string staticsFile = System.IO.Path.Combine(mapDir, "statics.json");
             if (File.Exists(staticsFile))
             {
-                var statics = jsonUtil.DeserializeFromFile<StaticContainer>(staticsFile);
+                statics = jsonUtil.DeserializeFromFile<StaticContainer>(staticsFile);
                 typeof(Location).GetProperty("Statics")!.SetValue(loc, statics);
             }
 
@@ -335,6 +378,8 @@ public sealed class RealSptRaidEngineHarness
                 System.IO.Path.Combine(mapDir, "staticContainers.json"))!;
             var rawLooseLoot = jsonUtil.DeserializeFromFile<LooseLoot>(
                 System.IO.Path.Combine(mapDir, "looseLoot.json"))!;
+            rawLooseByMap.Add(rawLooseLoot);
+            rawStaticMaps.Add((statics, rawStaticCont));
 
             mapMetadataByFolder[folder] = BuildMapStaticMetadata(folder, locBase.Id, rawStaticCont, rawLooseLoot);
             mapAliasToFolder[folder] = folder;
@@ -372,14 +417,62 @@ public sealed class RealSptRaidEngineHarness
         typeof(LocaleTable).GetProperty("Languages")!.SetValue(localeTable, new Dictionary<string, string> { ["en"] = "English" });
 
         var localeSvc = new LocaleService(ValueSafeNoOpProxy.Create<ISptLogger<LocaleService>>(), localeTable, localeCfg);
-        var serverLocSvc = new InMemoryServerLocalisationService(rand, localeSvc, jsonUtil);
+        var serverLocSvc = new InMemoryServerLocalisationService(rand, localeSvc, jsonUtil, root);
         var itemFilter = new ItemFilterService(itemCfg);
-        var seasonalSvc = new SeasonalEventService(
-            ValueSafeNoOpProxy.Create<ISptLogger<SeasonalEventService>>(),
-            localeTable, globalTable, null!, locationTable, null!, null!, serverLocSvc,
-            null!, null!, locCfg, null!, seasonalCfg, null!, rand);
+        var seasonalSvc = ContainerLootSimulator.CreateTestSeasonalEventService(seasonalCfg);
 
-        // Execute real KeysInLoot v2.0.0 EarlyPlugin + LatePlugin
+        // Index exact pre-mod vanilla seasonal container loose spawnpoints (e.g. 'Pumpkin with sweets' roots with candy child items)
+        // that SPT 5.0's LocationLootGenerator warns on when out of season, without masking any key or non-seasonal spawnpoint.
+        HashSet<MongoId> inactiveSeasonalIds = seasonalSvc.GetInactiveSeasonalEventItems();
+        var vanillaSeasonalWarnings = new HashSet<string>(StringComparer.Ordinal);
+        foreach (LooseLoot rawLoose in rawLooseByMap)
+        {
+            if (rawLoose.Spawnpoints == null)
+            {
+                continue;
+            }
+
+            foreach (Spawnpoint sp in rawLoose.Spawnpoints)
+            {
+                SptLootItem[] remaining = (sp.Template?.Items ?? [])
+                    .Where(it => !itemFilter.IsLootableItemBlacklisted(it.Template) && !inactiveSeasonalIds.Contains(it.Template))
+                    .ToArray();
+                if (remaining.Length == 0)
+                {
+                    continue;
+                }
+
+                HashSet<string?> validCks = remaining.Select(static it => it.ComposedKey).ToHashSet(StringComparer.Ordinal);
+                bool anyDistMatch = (sp.ItemDistribution ?? []).Any(d => validCks.Contains(d.ComposedKey?.Key));
+                if (!anyDistMatch)
+                {
+                    vanillaSeasonalWarnings.Add(serverLocSvc.GetText("location-loot_pool_is_empty_skipping", sp.Template?.Id ?? string.Empty));
+                }
+            }
+        }
+
+        // Index exact pre-mod vanilla staticContainers entries whose IDs are absent from vanilla statics.json
+        // (e.g. laboratory_dark DesignStuff containers), without masking any mod-introduced generator error.
+        var vanillaMissingStaticsErrors = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (rawStatics, rawContDetails) in rawStaticMaps)
+        {
+            if (rawStatics?.Containers == null || rawContDetails.StaticContainers == null)
+            {
+                continue;
+            }
+
+            foreach (StaticContainerData cont in rawContDetails.StaticContainers)
+            {
+                string? contId = cont.Template?.Id;
+                if (!string.IsNullOrEmpty(contId) && !rawStatics.Containers.ContainsKey(contId))
+                {
+                    vanillaMissingStaticsErrors.Add(
+                        serverLocSvc.GetText("location-unable_to_find_container_in_statics_json", contId));
+                }
+            }
+        }
+
+        // Execute real KeysInLoot EarlyPlugin + LatePlugin
         var rawConfig = new KeysInLootConfig
         {
             ConfigVersion = BalanceConstants.CurrentConfigVersion,
@@ -389,7 +482,9 @@ public sealed class RealSptRaidEngineHarness
         configure?.Invoke(rawConfig);
         var configProvider = new ConfigProvider(ConfigLoader.Resolve(rawConfig), AppContext.BaseDirectory);
 
-        var keyCatalog = new KeyCatalog(configProvider, templateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
+        var keyCatalog = questCfg != null
+            ? new KeyCatalog(configProvider, templateTable, itemFilter, questCfg, TestLoggerProxy.Create<KeyCatalog>())
+            : new KeyCatalog(configProvider, templateTable, itemFilter, TestLoggerProxy.Create<KeyCatalog>());
         var snapshotProvider = new MutableRaidSnapshotProvider();
         if (snapshotFactory != null)
         {
@@ -425,10 +520,9 @@ public sealed class RealSptRaidEngineHarness
         var looseLootFeature = new LooseLootFeature(
             configProvider, keyCatalog, effectiveSnapshotProvider, weightPipeline, looseLogger);
 
-        var profileActivityService = new SPTarkov.Server.Core.Services.Profile.ProfileActivityService(new TimeUtil());
         var (receiptLogger, receiptRecorder) = TestLoggerProxy.CreateRecording<RaidLootReceiptFeature>();
         var receiptFeature = new RaidLootReceiptFeature(
-            configProvider, keyCatalog, templateTable, locationTable, locCfg, itemFilter, profileActivityService, receiptLogger);
+            configProvider, keyCatalog, templateTable, locationTable, locCfg, itemFilter, receiptLogger);
 
         var earlyPlugin = new KeysInLootEarlyPlugin(
             configProvider, keyCatalog, [economyFeature, gridFeature], TestLoggerProxy.Create<KeysInLootEarlyPlugin>());
@@ -495,7 +589,9 @@ public sealed class RealSptRaidEngineHarness
             genRecorder,
             receiptRecorder,
             containerRecorder,
-            looseRecorder);
+            looseRecorder,
+            vanillaSeasonalWarnings.ToFrozenSet(StringComparer.Ordinal),
+            vanillaMissingStaticsErrors.ToFrozenSet(StringComparer.Ordinal));
     }
 
     public WholeRaidSummaryStats SimulateWholeRaids(
@@ -1034,8 +1130,7 @@ public sealed class RealSptRaidEngineHarness
                     _ => RealRaidRarityBucket.Common
                 };
 
-            bool isHomeMap = !kd.IsMapEntryKey
-                             && (kd.HomeMaps.Contains(mapMeta.BaseLocationId) || kd.HomeMaps.Contains(mapMeta.FolderName));
+            bool isHomeMap = MapSlugResolver.MatchesHomeMap(kd, mapMeta.BaseLocationId, mapMeta.FolderName);
 
             classified = new ClassifiedKey(
                 TemplateId: tplId,
@@ -1208,12 +1303,26 @@ public sealed class RealSptRaidEngineHarness
         }
     }
 
-    private sealed class InMemoryServerLocalisationService(RandomUtil rand, LocaleService localeSvc, JsonUtil jsonUtil)
-        : ServerLocalisationService(ValueSafeNoOpProxy.Create<ISptLogger<ServerLocalisationService>>(), rand, localeSvc, jsonUtil, null!)
+    private sealed class InMemoryServerLocalisationService : ServerLocalisationService
     {
+        public InMemoryServerLocalisationService(RandomUtil rand, LocaleService localeSvc, JsonUtil jsonUtil, string sptDataRoot)
+            : base(ValueSafeNoOpProxy.Create<ISptLogger<ServerLocalisationService>>(), rand, localeSvc, jsonUtil, null!)
+        {
+            string serverEnLocalePath = System.IO.Path.Combine(sptDataRoot, "database", "locales", "server", "en.json");
+            Dictionary<string, string> serverEn = File.Exists(serverEnLocalePath)
+                ? (jsonUtil.DeserializeFromFile<Dictionary<string, string>>(serverEnLocalePath) ?? new Dictionary<string, string>())
+                : new Dictionary<string, string>();
+            LoadedLocales["en"] = new LazyLoad<Dictionary<string, string>>(() => serverEn, true);
+            LocalesHydrated = true;
+        }
+
         protected override void LoadLocales()
         {
-            LoadedLocales["en"] = new LazyLoad<Dictionary<string, string>>(() => new Dictionary<string, string>(), true);
+            if (!LoadedLocales.ContainsKey("en"))
+            {
+                LoadedLocales["en"] = new LazyLoad<Dictionary<string, string>>(() => new Dictionary<string, string>(), true);
+            }
+
             LocalesHydrated = true;
         }
     }

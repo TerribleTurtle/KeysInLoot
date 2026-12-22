@@ -48,7 +48,7 @@ public sealed class LooseLootFeature : ILocationFeature
 
     public void Register(string mapId, Location location, string? fallbackMapKey = null)
     {
-        if (location.LooseLoot == null)
+        if (location.LooseLoot == null || MapSlugResolver.IsNonExtractiveLocation(location, mapId, fallbackMapKey))
         {
             return;
         }

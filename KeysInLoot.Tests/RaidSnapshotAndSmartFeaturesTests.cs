@@ -1496,6 +1496,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         services.AddSingleton(env.ItemConfig);
         services.AddSingleton(env.TraderConfig);
         services.AddSingleton(env.LocationConfig);
+        services.AddSingleton(env.QuestConfig);
         services.AddSingleton(env.RagfairConfig);
         services.AddSingleton(new ItemFilterService(env.ItemConfig));
         services.AddSingleton(SptDatabaseLoader.CreateSptJsonUtil());
@@ -1612,24 +1613,20 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
                 {
                     LocationId = "loc_unknown_zero",
                     Probability = 0.20,
-                    Template = new SpawnpointTemplate
-                    {
-                        Id = "sp_unknown_zero",
-                        IsAlwaysSpawn = false,
-                        Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaaa1"), Template = unknownKeyId, ComposedKey = "ck_u" }]
-                    },
+                    Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                        "sp_unknown_zero",
+                        [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaaa1"), Template = unknownKeyId, ComposedKey = "ck_u" }],
+                        isAlwaysSpawn: false),
                     ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_u" }, RelativeProbability = 1.0 }]
                 },
                 new Spawnpoint
                 {
                     LocationId = "loc_std1_spared",
                     Probability = 0.20,
-                    Template = new SpawnpointTemplate
-                    {
-                        Id = "sp_std1_spared",
-                        IsAlwaysSpawn = false,
-                        Items = [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaaa2"), Template = standard40KeyId, ComposedKey = "ck_s" }]
-                    },
+                    Template = SptDatabaseLoader.CreateSpawnpointTemplate(
+                        "sp_std1_spared",
+                        [new SptLootItem { Id = new MongoId("aaaaaaaaaaaaaaaaaaaaaaa2"), Template = standard40KeyId, ComposedKey = "ck_s" }],
+                        isAlwaysSpawn: false),
                     ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_s" }, RelativeProbability = 1.0 }]
                 }
             ]
@@ -2032,7 +2029,6 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             env.LocationTable,
             env.LocationConfig,
             new ItemFilterService(env.ItemConfig),
-            activitySvc,
             TestLoggerProxy.Create<RaidLootReceiptFeature>());
         Assert.Equal(string.Empty, receiptFeature.ResolveNeededQuestLabel(keyCatalog.ById[dorm303Id], raidSnap));
         Assert.Equal("Trust Regain", receiptFeature.ResolveNeededQuestLabel(keyCatalog.ById[zb014Id], raidSnap));
@@ -2047,19 +2043,22 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
             {
                 Id = BalanceConstants.KeyRootBaseclassId,
                 Parent = new MongoId("54009119af1c881c07000029"),
-                Type = "Node"
+                Type = "Node",
+                Properties = new TemplateItemProperties()
             },
             [BalanceConstants.KeyMechanicalBaseclassId] = new TemplateItem
             {
                 Id = BalanceConstants.KeyMechanicalBaseclassId,
                 Parent = BalanceConstants.KeyRootBaseclassId,
-                Type = "Node"
+                Type = "Node",
+                Properties = new TemplateItemProperties()
             },
             [BalanceConstants.KeycardBaseclassId] = new TemplateItem
             {
                 Id = BalanceConstants.KeycardBaseclassId,
                 Parent = BalanceConstants.KeyRootBaseclassId,
-                Type = "Node"
+                Type = "Node",
+                Properties = new TemplateItemProperties()
             }
         };
 
@@ -2099,10 +2098,19 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         List<QuestCondition> availableForFinish)
     {
         var quest = (Quest)RuntimeHelpers.GetUninitializedObject(typeof(Quest));
+        string localeKey = $"{questId} name";
         quest.Id = questId;
-        quest.QuestName = questName;
-        quest.Name = questName;
-        quest.Conditions = new QuestConditionTypes { AvailableForFinish = availableForFinish };
+        quest.Name = localeKey;
+        quest.Localization = new Dictionary<string, Dictionary<string, string>>
+        {
+            ["en"] = new Dictionary<string, string> { [localeKey] = questName }
+        };
+        quest.Conditions = new QuestConditionTypes
+        {
+            AvailableForStart = [],
+            AvailableForFinish = availableForFinish,
+            Fail = []
+        };
         return quest;
     }
 
@@ -2184,7 +2192,9 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
 
     private static ProfileActivityService CreateProfileActivityService(Dictionary<MongoId, DateTimeOffset> lastActiveBySession)
     {
-        var service = new ProfileActivityService(new TimeUtil());
+        var service = new ProfileActivityService(
+            new TimeUtil(),
+            (SaveServer)RuntimeHelpers.GetUninitializedObject(typeof(SaveServer)));
         FieldInfo? field = typeof(ProfileActivityService).GetField("_activeProfiles", BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(field);
         var map = Assert.IsType<ConcurrentDictionary<MongoId, ProfileActivityData>>(field!.GetValue(service));

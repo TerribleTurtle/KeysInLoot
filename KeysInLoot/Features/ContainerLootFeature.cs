@@ -15,7 +15,7 @@ namespace KeysInLoot.Features;
 
 /// <summary>
 /// Registers raid-time <c>Location.StaticLoot.AddTransformer</c> callbacks that inject self-calibrating
-/// <c>float?</c> key weights across the 9 vanilla container templates (plus optional <c>customContainerTargets</c>),
+/// <c>float?</c> key weights across the 10 vanilla container templates (plus optional <c>customContainerTargets</c>),
 /// calibrating against post-level mass <c>M1</c> and <c>CellsH * CellsV</c> grid areas, preserving focused native
 /// quest-key floors while unowned across cached pools, and enforcing the global <c>cap=1</c> world-key guard.
 /// </summary>
@@ -98,7 +98,7 @@ public sealed class ContainerLootFeature : ILocationFeature
 
     public void Register(string mapId, Location location, string? fallbackMapKey = null)
     {
-        if (location.StaticLoot == null)
+        if (location.StaticLoot == null || MapSlugResolver.IsNonExtractiveLocation(location, mapId, fallbackMapKey))
         {
             return;
         }
@@ -279,7 +279,7 @@ public sealed class ContainerLootFeature : ILocationFeature
             maxClampHits = clampHits;
         }
 
-        // Preserve focused native quest-key share floors while unowned (e.g. Customs Dead Scav Unknown key 5.193%),
+        // Preserve focused native quest-key share floors while unowned (e.g. Customs Dead Scav Unknown key 2.398%),
         // even when container/map/global multipliers are 0 so zeroing a container or map never soft-locks quests.
         double vanillaTotalPool = pool.NonKeyWeight + pool.NativeCatalogWeightSum;
         if (pool.NativeCatalogWeights.Count is > 0 and <= BalanceConstants.NativeFocusedQuestPoolMaxCatalogKeys

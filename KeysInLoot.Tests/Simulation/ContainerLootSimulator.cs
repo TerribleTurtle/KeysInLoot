@@ -7,6 +7,7 @@ using SPTarkov.Common.Models.Logging;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Spt.Config;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Services.Items;
 using SPTarkov.Server.Core.Services.Server;
@@ -71,8 +72,10 @@ public static class ContainerLootSimulator
         ("bigmap", "customs"),
         ("factory4_day", "factory_day"),
         ("factory4_night", "factory_night"),
+        ("icebreaker", "icebreaker"),
         ("interchange", "interchange"),
         ("laboratory", "laboratory"),
+        ("laboratory_dark", "laboratory_dark"),
         ("lighthouse", "lighthouse"),
         ("rezervbase", "reserve"),
         ("sandbox", "ground_zero"),
@@ -83,10 +86,26 @@ public static class ContainerLootSimulator
         ("labyrinth", "labyrinth")
     ];
 
-    public static SeasonalEventService CreateTestSeasonalEventService() =>
-        new(
-            null!, null!, null!, null!, null!, null!, null!, null!,
-            null!, null!, null!, null!, null!, null!, null!);
+    public static SeasonalEventService CreateTestSeasonalEventService(SeasonalEventConfig? seasonalConfig = null)
+    {
+        ConstructorInfo ctor = typeof(SeasonalEventService).GetConstructors()[0];
+        ParameterInfo[] parameters = ctor.GetParameters();
+        var args = new object?[parameters.Length];
+        for (int i = 0; i < parameters.Length; i++)
+        {
+            Type pType = parameters[i].ParameterType;
+            if (pType == typeof(SeasonalEventConfig) && seasonalConfig != null)
+            {
+                args[i] = seasonalConfig;
+            }
+            else if (pType.IsGenericType && pType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            {
+                args[i] = Array.CreateInstance(pType.GetGenericArguments()[0], 0);
+            }
+        }
+
+        return (SeasonalEventService)ctor.Invoke(args);
+    }
 
     private static HashSet<MongoId> BuildInactiveSeasonalSet() =>
         CreateTestSeasonalEventService().GetInactiveSeasonalEventItems();
@@ -414,14 +433,20 @@ public static class ContainerLootSimulator
             ["bigmap"] = () => table.Bigmap,
             ["factory4_day"] = () => table.Factory4Day,
             ["factory4_night"] = () => table.Factory4Night,
+            ["factory_event"] = () => table.FactoryEvent,
+            ["icebreaker"] = () => table.Icebreaker,
             ["interchange"] = () => table.Interchange,
             ["laboratory"] = () => table.Laboratory,
+            ["laboratory_dark"] = () => table.LaboratoryDark,
+            ["laboratory_event"] = () => table.LaboratoryEvent,
             ["lighthouse"] = () => table.Lighthouse,
             ["rezervbase"] = () => table.RezervBase,
             ["sandbox"] = () => table.Sandbox,
             ["sandbox_high"] = () => table.SandboxHigh,
+            ["sandbox_start"] = () => table.SandboxStart,
             ["shoreline"] = () => table.Shoreline,
             ["tarkovstreets"] = () => table.TarkovStreets,
+            ["terminal"] = () => table.Terminal,
             ["woods"] = () => table.Woods,
             ["labyrinth"] = () => table.Labyrinth,
         };

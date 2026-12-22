@@ -106,7 +106,7 @@
         "null"
       ],
       "default": null,
-      "description": "1-use keys are always spared from anti-duplicate reduction. When true, also spares all 43 curated keycards and limited-use/top-tier keys (all 13 Keycards, 29 1..10-use keys, and Chekannaya 15), uncurated Keycards, and <=10-use modded keys."
+      "description": "1-use keys are always spared from anti-duplicate reduction. When true, also spares all 49 curated keycards and limited-use/top-tier items (all 18 Keycards, 30 1..10-use keys, and Chekannaya 15), uncurated Keycards, and <=10-use modded keys."
     },
     "exemptJackpotKeysFromDampening": {
       "type": [
@@ -212,7 +212,7 @@
     "badLuckIncludeMarkedAndKeycards": {
       "type": "boolean",
       "default": false,
-      "description": "When false (default), Colored/Storage UltraRare Keycards and all 7 Marked keys are excluded from Bad-Luck Protection (Chekannaya 15 and 1-use quest progression keys remain covered). Set true to include Marked keys and Colored/Storage Keycards."
+      "description": "When false (default), all 10 UltraRare Keycards (Colored Labs, TerraGroup Storage, Blank RFID, and Boreas Compartment C-1/C-3) and all 7 Marked keys are excluded from Bad-Luck Protection (all 76 other quest keys, including Chekannaya 15 and 1-use quest progression keys, remain covered). Set true to include Marked keys and UltraRare Keycards."
     },
     "badLuckIncludeJackpotKeys": {
       "type": "boolean",
@@ -224,7 +224,7 @@
         "object",
         "null"
       ],
-      "description": "Case-insensitive per-map container key multipliers merged over built-in defaults (customs: 1.20, laboratory: 1.25, labyrinth: 1.25). Built-in slugs: customs (bigmap), factory_day (factory4_day), factory_night (factory4_night), ground_zero (sandbox), ground_zero_high (sandbox_high), interchange, laboratory, labyrinth, lighthouse, reserve (rezervbase), shoreline, streets (tarkovstreets), woods, plus any modded map IDs.",
+      "description": "Case-insensitive per-map container key multipliers merged over built-in defaults (customs: 1.20, laboratory: 1.25, labyrinth: 1.25, icebreaker: 1.25; laboratory_dark and laboratory_event inherit laboratory unless explicitly overridden). Built-in slugs: customs (bigmap), factory_day (factory4_day), factory_night (factory4_night), factory_event, ground_zero (sandbox), ground_zero_high (sandbox_high), icebreaker, interchange, laboratory, laboratory_dark, laboratory_event, labyrinth, lighthouse, reserve (rezervbase), shoreline, streets (tarkovstreets), woods, plus any modded map IDs.",
       "additionalProperties": {
         "type": "number",
         "minimum": 0.0

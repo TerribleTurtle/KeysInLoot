@@ -63,7 +63,10 @@ public static class QuestKeyHelper
     /// Scans <c>TemplateTable.Quests</c> <c>AvailableForFinish</c> conditions (<c>FindItem</c> or <c>HandoverItem</c>,
     /// never <c>SellItemToTrader</c>) and returns a mapping of <c>KeyTemplateId -> QuestIds</c>.
     /// </summary>
-    public static Dictionary<MongoId, HashSet<MongoId>> DiscoverQuestIdsByKey(Dictionary<MongoId, Quest>? quests)
+    public static Dictionary<MongoId, HashSet<MongoId>> DiscoverQuestIdsByKey(
+        Dictionary<MongoId, Quest>? quests,
+        IReadOnlySet<MongoId>? withheldQuestIds = null,
+        IReadOnlySet<MongoId>? retiredQuestIds = null)
     {
         var discovered = new Dictionary<MongoId, HashSet<MongoId>>();
         if (quests is not { Count: > 0 })
@@ -74,6 +77,12 @@ public static class QuestKeyHelper
         var targetIds = new List<MongoId>(4);
         foreach (var (questId, quest) in quests)
         {
+            if ((withheldQuestIds != null && withheldQuestIds.Contains(questId))
+                || (retiredQuestIds != null && retiredQuestIds.Contains(questId)))
+            {
+                continue;
+            }
+
             List<QuestCondition>? finishConditions = quest?.Conditions?.AvailableForFinish;
             if (finishConditions is not { Count: > 0 })
             {
