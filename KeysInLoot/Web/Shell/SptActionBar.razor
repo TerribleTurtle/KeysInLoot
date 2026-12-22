@@ -22,13 +22,19 @@
                 </MudChip>
             }
 
+            @if (ShowRestartHintOnSave && HasUnsavedChanges)
+            {
+                <SptRestartBadge Label="Restart needed on save"
+                                 Tooltip="Your unsaved changes include startup-only settings. Save and restart the SPT server for them to take effect." />
+            }
+
             @if (!string.IsNullOrWhiteSpace(StatusText))
             {
-                <MudText Typo="Typo.caption" Class="spt-muted">@StatusText</MudText>
+                <MudText Typo="Typo.caption" Class="spt-muted spt-mod-action-bar-status">@StatusText</MudText>
             }
         </div>
 
-        <div class="d-flex align-center flex-wrap gap-2">
+        <div class="d-flex align-center flex-wrap gap-2 spt-mod-action-bar-actions">
             @if (ShowReset)
             {
                 <MudButton Variant="Variant.Outlined"
@@ -42,7 +48,8 @@
             }
 
             <MudButton Variant="Variant.Outlined"
-                       Color="Color.Secondary"
+                       Color="Color.Default"
+                       Class="spt-mod-neutral-btn"
                        Size="Size.Small"
                        Disabled="@(IsBusy || !HasUnsavedChanges)"
                        StartIcon="@Icons.Material.Filled.Undo"
@@ -73,6 +80,7 @@
     [Parameter] public bool IsBusy { get; set; }
     [Parameter] public bool ShowReset { get; set; } = true;
     [Parameter] public bool CanReset { get; set; } = true;
+    [Parameter] public bool ShowRestartHintOnSave { get; set; }
     [Parameter] public string SaveLabel { get; set; } = "Save & Apply Live";
     [Parameter] public string ResetLabel { get; set; } = "Reset Overrides";
     [Parameter] public string? StatusText { get; set; }

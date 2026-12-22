@@ -7,7 +7,7 @@
     <div class="spt-container">
         <MudStack Spacing="4">
             <MudPaper Elevation="0" Class="spt-panel spt-mod-header">
-                <div style="flex: 1 1 360px;">
+                <div style="flex: 1 1 360px; min-width: 0;">
                     @if (!string.IsNullOrWhiteSpace(Kicker))
                     {
                         <div class="spt-kicker mb-1" style="font-size: 0.72rem;">@Kicker</div>
@@ -49,7 +49,7 @@
 
             @if (RestartReasons is { Count: > 0 })
             {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="spt-panel">
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="spt-mod-alert spt-mod-alert-warning">
                     <MudText Typo="Typo.subtitle2" Style="font-weight: 800;">Server restart needed for startup-only changes</MudText>
                     <ul class="mt-1 mb-0 pl-4" style="font-size: 0.84rem;">
                         @foreach (string reason in RestartReasons)
@@ -63,12 +63,12 @@
             @ChildContent
         </MudStack>
     </div>
-</div>
 
-@if (Footer != null)
-{
-    @Footer
-}
+    @if (Footer != null)
+    {
+        @Footer
+    }
+</div>
 
 @code {
     [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
