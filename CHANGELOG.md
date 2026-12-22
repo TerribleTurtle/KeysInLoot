@@ -3,15 +3,15 @@
 ## [3.0.0]
 
 > **SPT `5.0.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Official SPT `5.0` Release**
-> Extract `KeysInLoot-3.0.0.zip` directly into your SPT `5.0` root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
+> Extract `KeysInLoot-3.0.0.zip` directly into your SPT `5.0` root folder (the folder containing `SPT_Runtime/`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
 > **On SPT `4.1.x`?** Stay on [`2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) — `3.0.0` targets `SPT ~5.0.0` and will not load on `4.1.x`.
 
-Official SPT `5.0.0` release (Escape from Tarkov `1.0` / Unity 6) compiled against stable `SPTushonka.*` `5.0.0` packages, with all 231 tradable keys and keycards curated, 10 target containers, 15 playable maps, and guards for EFT `1.0` story items, retired quests, and non-extractive raids.
+Official SPT `5.0.0` release (Unity 6) compiled against stable `SPTushonka.*` `5.0.0` packages, with all 231 tradable keys and keycards curated, 10 target containers, 15 playable maps, and guards for SPT `5.0` story items, retired quests, and non-extractive raids.
 
 ### What's New
-- Full SPT `5.0.x` & EFT `1.0` support: Targets `SPT ~5.0.0` across 231 curated keys and keycards (52 Common, 87 Rare, 67 SuperRare, 25 UltraRare; 18 keycards including Safe-only *Blank RFID*; 78 quest keys / 76 default Bad-Luck Protection), removes deleted/deprecated 4.1 keys, and syncs renamed and updated EFT `1.0` quest keys.
+- Full SPT `5.0.x` support: Targets `SPT ~5.0.0` across 231 curated keys and keycards (52 Common, 87 Rare, 67 SuperRare, 25 UltraRare; 18 keycards including Safe-only *Blank RFID*; 78 quest keys / 76 default Bad-Luck Protection), removes deleted/deprecated 4.1 keys, and syncs renamed and updated SPT `5.0` quest keys.
 - New containers & maps: Adds the Ground Zero Lift Safe (10 target containers total), adds `icebreaker` (`1.25x` default map multiplier), routes seasonal/dark Labs and Factory variants (`laboratory_dark`, `laboratory_event`, `factory_event`) to inherit parent home-map and multiplier defaults without overriding explicit per-variant config, and retunes `Maniac` Dead Scavs for SPT `5.0`'s expanded `5x5` grids.
-- Story, retired-quest, & non-extractive raid protection: Blocks EFT `1.0` special-slot story keycards, Terminal-only keys, crafted A.P. keycards, and withheld/retired quests from random loot pools; skips loot injection, Bad-Luck streak updates, and `debugLogs` raid receipts on `sandbox_start` tutorial and `SaveItems = false` Terminal raids; and resolves EFT `1.0` story chapter names cleanly in `debugLogs` raid receipts.
+- Story, retired-quest, & non-extractive raid protection: Blocks SPT `5.0` special-slot story keycards, Terminal-only keys, crafted A.P. keycards, and withheld/retired quests from random loot pools; skips loot injection, Bad-Luck streak updates, and `debugLogs` raid receipts on `sandbox_start` tutorial and `SaveItems = false` Terminal raids; and resolves SPT `5.0` story chapter names cleanly in `debugLogs` raid receipts.
 
 ### Upgrading from 2.x (SPT 4.1.x) or 3.0.0 Pre-Releases
 - Requires SPT `5.0.x`: SPT `4.1.x` users should stay on [`2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0); SPT `5.0.x` requires `3.0.0`.
