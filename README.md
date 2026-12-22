@@ -13,12 +13,12 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
 - Lifted world key spawns: Static world spawns below 0.3% rise along a smooth curve toward each preset's cap. Generous spawns are never boosted higher, and mixed GPU or LedX spots keep 100% of their non-key drop share.
 - Protected key spawns: Focused vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, even at 0x global or map multipliers (unless you explicitly exclude that key). Single-copy (1-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so a container roll never eats their world spawn.
 - Solo and FIKA co-op: Install on the server only. Solo raids isolate your profile automatically; FIKA co-op raids (including Headless hosts and transits) combine all active players in your squad.
-- Optional key-hunting helpers (off by default): Focus unowned keys starred on your in-game EFT Wishlist (with an 8-key cap) or ramp odds for stubborn active quest keys across dry raids while leaving Marked keys and Colored Keycards untouched by default.
+- Optional key-hunting helpers (off by default): Focus unowned keys starred on your in-game EFT Wishlist (with an 8-key cap) or ramp odds for stubborn active quest keys across dry raids while leaving Marked keys and UltraRare Keycards untouched by default.
 
 ## Install
 
 1. Stop your SPT server.
-2. Download `KeysInLoot-3.0.0-pre.2.zip` from [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) or [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases).
+2. Download `KeysInLoot-3.0.0.zip` from [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) or [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases).
 3. Extract the archive into your SPT root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`):
    ```text
    <SPT_Root>/
@@ -32,7 +32,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
    ```
 4. Start the server and confirm this line in the console:
    ```text
-   [KeysInLoot] Ready v3.0.0-pre.2 (preset: Balanced, catalog: 231 keys/keycards across 17 locations).
+   [KeysInLoot] Ready v3.0.0 (preset: Balanced, catalog: 231 keys/keycards across 17 locations).
    ```
 
 > [!NOTE]
@@ -115,7 +115,7 @@ Open `data/key_catalog.jsonc`, find the key by name, and copy its 24-character `
 }
 ```
 
-Overrides work on every preset without shifting other keys' odds or touching 100% guaranteed world spawns. Use values below `1.0` to make a key rarer, `0.0` to exclude it, or values above `1.0` to boost it; boosts cannot unlock keys in containers where your preset blocks them (for example, Colored Keycards outside Safes on `Hardcore` or `Balanced`).
+Overrides work on every preset without shifting other keys' odds or touching 100% guaranteed world spawns. Use values below `1.0` to make a key rarer, `0.0` to exclude it, or values above `1.0` to boost it; boosts cannot unlock keys in containers where your preset blocks them (for example, UltraRare Keycards outside Safes on `Hardcore` or `Balanced`).
 
 Because all 231 keys share the pool and rare tiers start much lower, the same multiplier affects Common keys, Marked keys, and world spawns differently (typical 1.0x map Jacket on `Balanced`, Level 22+):
 

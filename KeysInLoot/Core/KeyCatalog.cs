@@ -109,7 +109,8 @@ public sealed class KeyCatalog : IKeyCatalog
         var items = _templateTable.Items;
         Dictionary<MongoId, HashSet<MongoId>> discoveredQuestsByKey = QuestKeyHelper.DiscoverQuestIdsByKey(
             _templateTable.Quests,
-            _questConfig?.WithheldQuests);
+            _questConfig?.WithheldQuests,
+            _questConfig?.RetiredQuests);
         var descriptors = new List<KeyDescriptor>(curatedById.Count + BalanceConstants.UncuratedModdedKeyCapacitySlack);
 
         foreach (var (id, tpl) in items)

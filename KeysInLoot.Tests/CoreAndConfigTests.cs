@@ -2342,7 +2342,9 @@ public sealed class CoreAndConfigTests
 
         var activeQuestId = new MongoId("b11111111111111111111111");
         var withheldQuestId = new MongoId("b22222222222222222222222");
+        var retiredQuestId = new MongoId("b33333333333333333333333");
         env.QuestConfig.WithheldQuests.Add(withheldQuestId);
+        env.QuestConfig.RetiredQuests.Add(retiredQuestId);
 
         Quest MakeFindQuest(MongoId qid, MongoId targetKeyId)
         {
@@ -2362,7 +2364,8 @@ public sealed class CoreAndConfigTests
             new Dictionary<MongoId, Quest>
             {
                 [activeQuestId] = MakeFindQuest(activeQuestId, uncuratedValidModdedKeyId),
-                [withheldQuestId] = MakeFindQuest(withheldQuestId, uncuratedValidModdedKeyId)
+                [withheldQuestId] = MakeFindQuest(withheldQuestId, uncuratedValidModdedKeyId),
+                [retiredQuestId] = MakeFindQuest(retiredQuestId, uncuratedValidModdedKeyId)
             });
 
         var cfgProvider = new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig()), AppContext.BaseDirectory);
@@ -2385,9 +2388,10 @@ public sealed class CoreAndConfigTests
         Assert.True(catalog.ById.ContainsKey(rustedBloodyKeyId));
         Assert.True(catalog.ById.ContainsKey(uncuratedValidModdedKeyId));
 
-        // 2. Withheld quest is filtered out of discovered QuestIds while active quest is discovered
+        // 2. Withheld and retired quests are filtered out of discovered QuestIds while active quest is discovered
         Assert.Contains(activeQuestId, (IEnumerable<MongoId>)catalog.ById[uncuratedValidModdedKeyId].QuestIds);
         Assert.DoesNotContain(withheldQuestId, (IEnumerable<MongoId>)catalog.ById[uncuratedValidModdedKeyId].QuestIds);
+        Assert.DoesNotContain(retiredQuestId, (IEnumerable<MongoId>)catalog.ById[uncuratedValidModdedKeyId].QuestIds);
 
         // 3. Default & variant map multiplier routing (icebreaker 1.25x; laboratory_dark/laboratory_event inherit laboratory without clobbering variant overrides)
         ResolvedSettings defaults = cfgProvider.Settings;

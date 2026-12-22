@@ -101,7 +101,8 @@ public sealed partial class RaidLootReceiptFeature(
 
         foreach (var (mapKey, loc) in locations)
         {
-            if (loc?.StaticContainers == null)
+            if (loc?.StaticContainers == null
+                || MapSlugResolver.IsNonExtractiveLocation(loc, loc.Base?.Id, mapKey))
             {
                 continue;
             }
@@ -167,7 +168,7 @@ public sealed partial class RaidLootReceiptFeature(
             }
 
             RaidLootReceiptFeature? feature = TryResolveActiveFeature(__instance);
-            if (feature == null)
+            if (feature == null || feature.IsNonExtractiveLocationId(locationId))
             {
                 return;
             }

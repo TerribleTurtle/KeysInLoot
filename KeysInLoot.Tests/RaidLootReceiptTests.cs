@@ -2430,8 +2430,8 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             Assert.True(expectedLabsHomeCount > 0);
 
             Location labDark = env.LocationTable.LaboratoryDark!;
-            env.LocationConfig.StaticLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["laboratory_dark"] = 1.0 };
-            env.LocationConfig.LooseLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["laboratory_dark"] = 1.0 };
+            env.LocationConfig.StaticLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["default"] = 1.0, ["laboratory_dark"] = 1.0 };
+            env.LocationConfig.LooseLootMultiplier ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["default"] = 1.0, ["laboratory_dark"] = 1.0 };
             env.LocationConfig.ContainerRandomisationSettings ??= new ContainerRandomisationSettings
             {
                 Enabled = false,
@@ -2490,6 +2490,12 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
                 StringComparison.Ordinal);
             Assert.Contains($"{labsHomeKey.Name} x1 [Loose-Forced,", receipt, StringComparison.Ordinal);
             Assert.Contains(", Home]", receipt, StringComparison.Ordinal);
+
+            // 3. Non-extractive maps (sandbox_start tutorial & SaveItems == false terminal) emit zero pre-raid receipts
+            int infoCountBeforeNonExtractive = receiptRecorder.Entries.Count(static e => e.Level == "Info");
+            _ = gen.GenerateLocationLoot("sandbox_start");
+            _ = gen.GenerateLocationLoot("terminal");
+            Assert.Equal(infoCountBeforeNonExtractive, receiptRecorder.Entries.Count(static e => e.Level == "Info"));
         }
         finally
         {

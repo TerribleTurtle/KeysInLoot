@@ -65,7 +65,8 @@ public static class QuestKeyHelper
     /// </summary>
     public static Dictionary<MongoId, HashSet<MongoId>> DiscoverQuestIdsByKey(
         Dictionary<MongoId, Quest>? quests,
-        IReadOnlySet<MongoId>? withheldQuestIds = null)
+        IReadOnlySet<MongoId>? withheldQuestIds = null,
+        IReadOnlySet<MongoId>? retiredQuestIds = null)
     {
         var discovered = new Dictionary<MongoId, HashSet<MongoId>>();
         if (quests is not { Count: > 0 })
@@ -76,7 +77,8 @@ public static class QuestKeyHelper
         var targetIds = new List<MongoId>(4);
         foreach (var (questId, quest) in quests)
         {
-            if (withheldQuestIds != null && withheldQuestIds.Contains(questId))
+            if ((withheldQuestIds != null && withheldQuestIds.Contains(questId))
+                || (retiredQuestIds != null && retiredQuestIds.Contains(questId)))
             {
                 continue;
             }

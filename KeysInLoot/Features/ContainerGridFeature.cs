@@ -60,7 +60,7 @@ public sealed class ContainerGridFeature : IStartupFeature, IPostLoadFeature, IC
         var postAreas = new Dictionary<MongoId, int>();
         _resizedByMod.Clear();
 
-        // Snapshot all 9 built-in target containers + any CustomContainerTargets
+        // Snapshot all 10 built-in target containers + any CustomContainerTargets
         foreach (var (cid, family) in BalanceConstants.TargetContainersByTemplateId)
         {
             if (!_templateTable.Items.TryGetValue(cid, out TemplateItem? tpl))

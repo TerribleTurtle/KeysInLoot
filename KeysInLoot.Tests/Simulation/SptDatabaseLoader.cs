@@ -71,6 +71,7 @@ public sealed class SptDatabaseSnapshot
     public required IReadOnlySet<MongoId> LootableItemBlacklist { get; init; }
     public IReadOnlySet<MongoId> RewardItemBlacklist { get; init; } = new HashSet<MongoId>();
     public IReadOnlySet<MongoId> WithheldQuests { get; init; } = new HashSet<MongoId>();
+    public IReadOnlySet<MongoId> RetiredQuests { get; init; } = new HashSet<MongoId>();
     public required IReadOnlySet<MongoId> FenceBlacklist { get; init; }
     public required IReadOnlyDictionary<string, IReadOnlyDictionary<MongoId, int>> LootMaxSpawnLimits { get; init; }
     public required IReadOnlyDictionary<MongoId, RawTraderAssortSnapshot> Traders { get; init; }
@@ -176,6 +177,7 @@ public sealed class SptDatabaseSnapshot
 
         var questConfig = (QuestConfig)RuntimeHelpers.GetUninitializedObject(typeof(QuestConfig));
         typeof(QuestConfig).GetProperty(nameof(QuestConfig.WithheldQuests))!.SetValue(questConfig, new HashSet<MongoId>(WithheldQuests));
+        typeof(QuestConfig).GetProperty(nameof(QuestConfig.RetiredQuests))!.SetValue(questConfig, new HashSet<MongoId>(RetiredQuests));
 
         return new InMemorySptEnvironment(
             SourceLabel,
@@ -271,6 +273,8 @@ public sealed class SptDatabaseSnapshot
 
         return new LooseLoot
         {
+            SpawnpointCount = new SpawnpointCount { Mean = 0.0, Std = 0.0 },
+            SpawnpointsForced = [],
             Spawnpoints = spawnpoints
         };
     }
@@ -1026,12 +1030,18 @@ public static class SptDatabaseLoader
 
             string questConfigPath = System.IO.Path.Combine(fullRoot, "configs", "quest.json");
             HashSet<MongoId> withheldQuests = [];
+            HashSet<MongoId> retiredQuests = [];
             if (File.Exists(questConfigPath))
             {
                 var rawQuestConfig = jsonUtil.DeserializeFromFile<QuestConfig>(questConfigPath);
                 if (rawQuestConfig?.WithheldQuests != null)
                 {
                     withheldQuests = [.. rawQuestConfig.WithheldQuests];
+                }
+
+                if (rawQuestConfig?.RetiredQuests != null)
+                {
+                    retiredQuests = [.. rawQuestConfig.RetiredQuests];
                 }
             }
 
@@ -1043,6 +1053,7 @@ public static class SptDatabaseLoader
                 LootableItemBlacklist = (rawItemConfig.LootableItemBlacklist ?? []).ToHashSet(),
                 RewardItemBlacklist = (rawItemConfig.RewardItemBlacklist ?? []).ToHashSet(),
                 WithheldQuests = withheldQuests,
+                RetiredQuests = retiredQuests,
                 FenceBlacklist = (rawTraderConfig.Fence?.Blacklist ?? []).ToHashSet(),
                 LootMaxSpawnLimits = lootLimits,
                 Traders = traders,

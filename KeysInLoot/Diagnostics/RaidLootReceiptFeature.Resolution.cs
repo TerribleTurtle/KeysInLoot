@@ -57,9 +57,16 @@ public sealed partial class RaidLootReceiptFeature
         if (quest.Localization != null
             && TryGetEnglishLocaleMap(quest.Localization, out Dictionary<string, string> enMap))
         {
-            if ((enMap.TryGetValue(localeNameKey, out string? localized)
-                 || (!string.IsNullOrWhiteSpace(quest.Name) && enMap.TryGetValue(quest.Name, out localized)))
-                && !string.IsNullOrWhiteSpace(localized))
+            string? localized = null;
+            if (!enMap.TryGetValue(localeNameKey, out localized) || string.IsNullOrWhiteSpace(localized))
+            {
+                if (!string.IsNullOrWhiteSpace(quest.Name))
+                {
+                    enMap.TryGetValue(quest.Name, out localized);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(localized))
             {
                 string sanitized = SanitizeSingleLine(localized);
                 if (!string.IsNullOrWhiteSpace(sanitized) && !IsRawQuestNameKey(qid, sanitized))
@@ -203,26 +210,72 @@ public sealed partial class RaidLootReceiptFeature
         tally.Add(sourceLabel, isLoose);
     }
 
+    private bool IsNonExtractiveLocationId(string locationId)
+    {
+        if (MapSlugResolver.IsTutorialMapId(locationId))
+        {
+            return true;
+        }
+
+        if (TryResolveLocationWithoutLazyLoad(locationId, out string? matchedKey, out Location? loc))
+        {
+            return MapSlugResolver.IsNonExtractiveLocation(loc, locationId, matchedKey);
+        }
+
+        return false;
+    }
+
     private string ResolveMapIdWithoutLazyLoad(string locationId)
+    {
+        if (TryResolveLocationWithoutLazyLoad(locationId, out string? matchedKey, out Location? loc))
+        {
+            return !string.IsNullOrWhiteSpace(loc?.Base?.Id) ? loc.Base.Id : matchedKey!;
+        }
+
+        return locationId;
+    }
+
+    private bool TryResolveLocationWithoutLazyLoad(
+        string locationId,
+        out string? matchedKey,
+        out Location? location)
     {
         Dictionary<string, Location>? dict = locationTable?.GetDictionary();
         if (dict != null)
         {
-            if (dict.TryGetValue(locationId, out Location? loc) && !string.IsNullOrWhiteSpace(loc?.Base?.Id))
+            if (dict.TryGetValue(locationId, out Location? direct) && direct != null)
             {
-                return loc.Base.Id;
+                matchedKey = locationId;
+                location = direct;
+                return true;
             }
 
+            string normalizedTarget = MapSlugResolver.NormalizeLocationId(locationId);
             foreach (var (key, candidate) in dict)
             {
-                if (string.Equals(key, locationId, StringComparison.OrdinalIgnoreCase))
+                if (candidate == null)
                 {
-                    return !string.IsNullOrWhiteSpace(candidate?.Base?.Id) ? candidate.Base.Id : key;
+                    continue;
+                }
+
+                if (string.Equals(key, locationId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(MapSlugResolver.NormalizeLocationId(key), normalizedTarget, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrWhiteSpace(candidate.Base?.Id)
+                        && string.Equals(
+                            MapSlugResolver.NormalizeLocationId(candidate.Base.Id),
+                            normalizedTarget,
+                            StringComparison.OrdinalIgnoreCase)))
+                {
+                    matchedKey = key;
+                    location = candidate;
+                    return true;
                 }
             }
         }
 
-        return locationId;
+        matchedKey = null;
+        location = null;
+        return false;
     }
 
     private int CountLiveSingleCopyWorldCaps() =>

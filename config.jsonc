@@ -33,7 +33,7 @@
   //   - "Casual" (Higher Drop Rates):
   //       ~1 in 4 Jackets (28.0/100; adds a 28% chance for 2-item Jacket rolls), ~1 in 11
   //       Drawers (9.5/100), ~1 in 13 Duffles & Safes (8.0/100), ~1 in 17 Dead Scavs (6.0/100).
-  //       Colored Keycards unlocked in all containers, full odds at Level 16, 55% fewer owned
+  //       UltraRare Keycards unlocked in all containers, full odds at Level 16, 55% fewer owned
   //       duplicates, 4x active quest boost, 3x local-map boost, 8x world spawns (up to 25%).
   //   - "Maniac" (Classic 1.7.0 Tribute):
   //       ~1.2 keys per Jacket (118.0/100 on 3x3 Jackets; ~101% barter loot kept via 1-4 item
@@ -206,7 +206,7 @@
   // Applies on top of maxCombinedKeyMultiplier across containers and random world spawns
   // without lowering other keys' odds or inflating rare keys.
   // Note: Boosts cannot add keys to containers where your preset does not allow them (such as
-  // Common keys in Safes or Colored Keycards outside Safes on Hardcore/Balanced) or override 1-per-raid caps.
+  // Common keys in Safes or UltraRare Keycards outside Safes on Hardcore/Balanced) or override 1-per-raid caps.
   "keyMultipliers": {},
 
   // ==========================================================================
