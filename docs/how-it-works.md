@@ -1,6 +1,6 @@
 # How Keys In Loot Works (Math & Reference)
 
-This guide covers the tuning constants, container calibration math, loose world-spawn curve, FIKA session tracking, and advanced config options behind Keys In Loot. For installation and everyday settings, see [README.md](../README.md).
+This guide covers the SPT `5.0.x` (`v3.0.0+`) tuning constants, container calibration math, loose world-spawn curve, FIKA `3.0.0` session tracking, and advanced config options behind Keys In Loot (SPT `4.1.x` users should use `v2.2.0`). For installation and everyday settings, see [README.md](../README.md).
 
 All constants, thresholds, container template IDs, currency IDs, and built-in preset definitions live in [`KeysInLoot/Core/BalanceConstants.cs`](../KeysInLoot/Core/BalanceConstants.cs).
 
