@@ -2,7 +2,7 @@
 
 ## [3.0.0]
 
-> **SPT `5.0.x` (`.NET 10`) · Server-Only *(FIKA `3.0.0` Host Only)* · Official SPT `5.0` Release**
+> **SPT `5.0.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Official SPT `5.0` Release**
 > Extract `KeysInLoot-3.0.0.zip` directly into your SPT `5.0` root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
 > **On SPT `4.1.x`?** Stay on [`2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) — `3.0.0` targets `SPT ~5.0.0` and will not load on `4.1.x`.
 
@@ -16,7 +16,6 @@ Official SPT `5.0.0` release (Escape from Tarkov `1.0` / Unity 6) compiled again
 ### Upgrading from 2.x (SPT 4.1.x) or 3.0.0 Pre-Releases
 - Requires SPT `5.0.x`: SPT `4.1.x` users should stay on [`2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0); SPT `5.0.x` requires `3.0.0`.
 - Drop-in config compatibility: `configVersion` stays `4`, so existing `config.user.jsonc` files (presets, multipliers, opt-in Wishlist Key Focus, opt-in Bad-Luck Protection, and per-key overrides) carry over untouched. Note that SPT `5.0` introduces native Flea level locks (Lvl 25 keys, Lvl 30 keycards, Lvl 35 Marked keys), while `banKeysFromFlea` and `banKeysFromFence` remain `false` by default.
-- FIKA `3.0.0` co-op: Server host only; verified against FIKA Server `3.0.0` for SPT `5.0.0` with unchanged route, spectator, transit, and Headless host hooks.
 
 See the [README](https://github.com/TerribleTurtle/KeysInLoot#readme) for setup examples and helper details, or [How It Works](https://github.com/TerribleTurtle/KeysInLoot/blob/main/docs/how-it-works.md) for the full preset and calibration reference.
 

@@ -2,11 +2,11 @@
 
 ![SPT 5.0.x](https://img.shields.io/badge/SPT-5.0.x-2ea043?style=flat-square)
 ![SPT 4.1.x Legacy](https://img.shields.io/badge/SPT_4.1.x-v2.2.0-57606a?style=flat-square)
-![FIKA 3.0.0 Host Only](https://img.shields.io/badge/FIKA_3.0.0-Host_Only-0969da?style=flat-square)
+![FIKA Host Only](https://img.shields.io/badge/FIKA_Co--op-Host_Only-0969da?style=flat-square)
 ![Mid-Wipe Safe](https://img.shields.io/badge/Save_Files-Mid--Wipe_Safe-1f883d?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6e7781?style=flat-square)](LICENSE)
 
-> **SPT `5.0.x` Server Mod (`v3.0.0` · FIKA `3.0.0` Host Only).** Still on **SPT `4.1.x`**? Download [`v2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) from [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases) or the **Versions** tab on [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) (SPT `3.11` `v1.7.0` is also under **Versions** on The Forge).
+> **SPT `5.0.x` Server Mod (`v3.0.0`).** Still on **SPT `4.1.x`**? Download [`v2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) from [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases) or the **Versions** tab on [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) (SPT `3.11` `v1.7.0` is also under **Versions** on The Forge).
 
 In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static container, each map's Jackets cover only a fraction of the pool, standard Safes drop zero keys, and dozens of loose world spawns sit below 0.3%. Built for SPT `5.0.x` (EFT `1.0`), Keys In Loot makes all 231 tradable keys and keycards findable across all 15 playable maps (including Labyrinth, Icebreaker, and The Lab Dark) while keeping EFT 1.0 non-Flea story, Terminal, and Hideout-crafted keys out of random loot pools. You can also switch to the `Maniac` preset for the classic v1.7.0 3x3 Jacket drop feel.
 
@@ -39,7 +39,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
    ```
 
 > [!NOTE]
-> FIKA `3.0.0` Co-op: Install on the SPT server host only. Player clients and Headless machines don't need this mod.
+> FIKA Co-op: Install on the SPT server host only. Player clients and Headless machines don't need this mod.
 
 ## Pick a preset
 
