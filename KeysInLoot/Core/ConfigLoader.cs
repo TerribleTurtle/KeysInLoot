@@ -11,19 +11,24 @@ namespace KeysInLoot.Core;
 public interface IConfigProvider
 {
     ResolvedSettings Settings { get; }
+    ResolvedSettings StartupSettings { get; }
     string ModDirectory { get; }
+    void UpdateSettings(ResolvedSettings nextSettings);
 }
 
 /// <summary>
 /// Loads, validates, and resolves <c>config.jsonc</c> (<c>configVersion: 4</c>) plus optional
 /// <c>config.user.jsonc</c> overrides merged at the JSON DOM layer, writing the embedded default
 /// only when <c>config.jsonc</c> is missing, leaving malformed or unsupported files untouched on disk,
-/// and warning on unrecognized <c>[JsonExtensionData]</c> keys.
+/// warning on unrecognized <c>[JsonExtensionData]</c> keys, and supporting atomic runtime settings swaps.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public sealed class ConfigProvider : IConfigProvider
 {
-    public ResolvedSettings Settings { get; }
+    private ResolvedSettings _settings;
+
+    public ResolvedSettings Settings => Volatile.Read(ref _settings);
+    public ResolvedSettings StartupSettings { get; }
     public string ModDirectory { get; }
 
     public ConfigProvider(ISptLogger<ConfigProvider> logger)
@@ -32,28 +37,38 @@ public sealed class ConfigProvider : IConfigProvider
         {
             string? asmDir = System.IO.Path.GetDirectoryName(typeof(ConfigProvider).Assembly.Location);
             ModDirectory = !string.IsNullOrWhiteSpace(asmDir) ? asmDir : AppContext.BaseDirectory;
-            Settings = ConfigLoader.Load(ModDirectory, logger);
+            _settings = ConfigLoader.Load(ModDirectory, logger);
         }
         catch (Exception ex)
         {
             ModDirectory ??= AppContext.BaseDirectory;
             logger?.Error(
                 $"[KeysInLoot] Unhandled error initializing ConfigProvider ({ex.Message}); falling back to default Balanced settings.");
-            Settings = ConfigLoader.Resolve(new KeysInLootConfig(), logger);
+            _settings = ConfigLoader.Resolve(new KeysInLootConfig(), logger);
         }
+
+        StartupSettings = _settings;
     }
 
     internal ConfigProvider(ResolvedSettings settings, string modDirectory)
     {
-        Settings = settings;
+        ArgumentNullException.ThrowIfNull(settings);
+        _settings = settings;
+        StartupSettings = settings;
         ModDirectory = modDirectory;
+    }
+
+    public void UpdateSettings(ResolvedSettings nextSettings)
+    {
+        ArgumentNullException.ThrowIfNull(nextSettings);
+        Volatile.Write(ref _settings, nextSettings);
     }
 }
 
 public static partial class ConfigLoader
 {
-    private const string BaseConfigFileName = "config.jsonc";
-    private const string UserConfigFileName = "config.user.jsonc";
+    public const string BaseConfigFileName = "config.jsonc";
+    public const string UserConfigFileName = "config.user.jsonc";
 
     public static readonly JsonSerializerOptions JsoncOptions = new()
     {
@@ -72,6 +87,25 @@ public static partial class ConfigLoader
         string modDirectory,
         ISptLogger<ConfigProvider>? logger = null)
     {
+        KeysInLootConfig effectiveConfig = LoadEffectiveRawConfig(modDirectory, logger);
+        return Resolve(effectiveConfig, logger);
+    }
+
+    public static KeysInLootConfig LoadBaseRawConfig(
+        string modDirectory,
+        ISptLogger<ConfigProvider>? logger = null)
+    {
+        string configPath = System.IO.Path.Combine(modDirectory, BaseConfigFileName);
+        string defaultText = ReadEmbeddedDefaultConfig();
+        (_, KeysInLootConfig baseConfig) = LoadBaseConfig(configPath, defaultText, logger);
+        baseConfig.ConfigVersion ??= BalanceConstants.CurrentConfigVersion;
+        return baseConfig;
+    }
+
+    public static KeysInLootConfig LoadEffectiveRawConfig(
+        string modDirectory,
+        ISptLogger<ConfigProvider>? logger = null)
+    {
         string configPath = System.IO.Path.Combine(modDirectory, BaseConfigFileName);
         string userConfigPath = System.IO.Path.Combine(modDirectory, UserConfigFileName);
         string defaultText = ReadEmbeddedDefaultConfig();
@@ -80,8 +114,49 @@ public static partial class ConfigLoader
         KeysInLootConfig effectiveConfig = File.Exists(userConfigPath)
             ? TryApplyUserOverrides(baseText, baseConfig, userConfigPath, logger)
             : baseConfig;
+        effectiveConfig.ConfigVersion ??= BalanceConstants.CurrentConfigVersion;
+        return effectiveConfig;
+    }
 
-        return Resolve(effectiveConfig, logger);
+    internal static JsonObject? TryParseNormalizedUserConfigObject(
+        string modDirectory,
+        ISptLogger<ConfigProvider>? logger = null)
+    {
+        string userConfigPath = System.IO.Path.Combine(modDirectory, UserConfigFileName);
+        if (!File.Exists(userConfigPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            string userText = File.ReadAllText(userConfigPath, Encoding.UTF8);
+            if (JsonNode.Parse(userText, nodeOptions: null, JsoncDocumentOptions) is not JsonObject userObj)
+            {
+                return null;
+            }
+
+            if (userObj.TryGetPropertyValue("configVersion", out JsonNode? userVerNode))
+            {
+                if (userVerNode is not JsonValue verVal
+                    || verVal.GetValueKind() != JsonValueKind.Number
+                    || !verVal.TryGetValue<int>(out int verInt)
+                    || verInt != BalanceConstants.CurrentConfigVersion)
+                {
+                    logger?.Warning(
+                        $"[KeysInLoot] Ignoring incompatible configVersion in existing {UserConfigFileName} when writing fresh v{BalanceConstants.CurrentConfigVersion} overrides.");
+                    return null;
+                }
+            }
+
+            NormalizeLegacyConfigAliases(userObj);
+            return userObj;
+        }
+        catch (Exception ex)
+        {
+            logger?.Warning($"[KeysInLoot] Could not parse existing {UserConfigFileName} ({ex.Message}); rewriting clean overrides.");
+            return null;
+        }
     }
 
     public static string ReadEmbeddedDefaultConfig() =>

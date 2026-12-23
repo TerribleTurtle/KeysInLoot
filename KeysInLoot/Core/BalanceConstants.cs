@@ -18,6 +18,10 @@ public static class BalanceConstants
     public const string SptVersionRange = "~5.0.0";
     public const string ModUrl = "https://github.com/TerribleTurtle/KeysInLoot";
     public const string ModLicense = "MIT";
+    public const string SicHomePageRoute = "/keys-in-loot";
+    public const string SicHomePageDescription = "Tune key drop presets, smart rules, map/container multipliers, and per-key overrides live.";
+    public const string SicConfigEditorId = ModGuid;
+    public const string SicConfigEditorDisplayName = "KeysInLoot";
 
     public static readonly IReadOnlyList<string> ModContributors =
     [

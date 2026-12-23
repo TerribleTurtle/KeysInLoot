@@ -47,35 +47,45 @@ public sealed partial class RaidLootReceiptFeature(
     private readonly WishlistKeyBoostFeature _wishlistBoostEvaluator = new(keyCatalog);
     private readonly QuestBadLuckFeature _badLuckEvaluator = new();
 
-    public bool IsInitialized { get; private set; }
+    private volatile bool _isInitialized;
+    private bool _observersRegistered;
+
+    public bool IsInitialized => _isInitialized;
 
     internal bool IsActive =>
-        IsInitialized && configProvider.Settings is { Enabled: true, DebugLogs: true };
+        _isInitialized && configProvider.Settings is { Enabled: true, DebugLogs: true };
 
     public void Initialize()
     {
         ResolvedSettings settings = configProvider.Settings;
-        if (!settings.Enabled || !settings.DebugLogs || IsInitialized)
+        if (!settings.Enabled || !settings.DebugLogs || _isInitialized)
         {
             return;
         }
 
-        RegisterStaticContainerObservers();
-
-        bool patched;
         lock (PatchSync)
         {
+            if (_isInitialized)
+            {
+                return;
+            }
+
+            if (!_observersRegistered)
+            {
+                RegisterStaticContainerObservers();
+                _observersRegistered = true;
+            }
+
             FeaturesByLocationTable.AddOrUpdate(locationTable, this);
             Volatile.Write(ref s_latestFeature, this);
             EnsureGeneratorFieldCached();
-            patched = HarmonyReceiptBridge.EnsurePatched(logger);
+            bool patched = HarmonyReceiptBridge.EnsurePatched(logger);
             if (patched)
             {
                 Volatile.Write(ref s_isPatched, true);
+                _isInitialized = true;
             }
         }
-
-        IsInitialized = patched;
     }
 
     internal static void ResetGlobalPatchForTest()

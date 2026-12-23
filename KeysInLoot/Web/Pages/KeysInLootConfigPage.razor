@@ -1,0 +1,546 @@
+@page "/keys-in-loot"
+@layout BaseMudBlazorLayout
+@attribute [Authorize(Policy = "Administrator")]
+@namespace KeysInLoot.Web.Pages
+
+@using KeysInLoot.Core
+@using KeysInLoot.Web
+
+<KeysInLootPageStyles />
+
+<SptModPageShell Title="@BalanceConstants.ModName"
+                 Kicker="SPT Server Mod Configuration"
+                 Subtitle="Tune key & keycard drop presets, smart dynamic rules, container/map multipliers, and per-key overrides. Saves minimal overrides to config.user.jsonc so config.jsonc comments remain untouched."
+                 Icon="@Icons.Material.Filled.VpnKey"
+                 VersionBadge="@($"v{BalanceConstants.ModVersion}")"
+                 Stats="@HeaderStats"
+                 RestartReasons="@EffectiveRestartReasons">
+    <HeaderActions>
+        <div class="d-flex align-center flex-wrap gap-2">
+            <MudTooltip Text="Open SPT's built-in config editor (Mods → KeysInLoot → Raw JSON) to inspect raw JSON or edit Section 5 custom tables.">
+                <MudButton Href="/configs"
+                           Variant="Variant.Outlined"
+                           Color="Color.Default"
+                           Class="spt-mod-neutral-btn"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.DataObject">
+                    Open in /configs
+                </MudButton>
+            </MudTooltip>
+        </div>
+    </HeaderActions>
+
+    <ChildContent>
+        @if (_hasRuntimeDiskDivergence)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="spt-mod-alert spt-mod-alert-info">
+                <div class="d-flex align-center justify-space-between flex-wrap gap-2">
+                    <div>
+                        <MudText Typo="Typo.subtitle2" Style="font-weight: 800;">
+                            @(_hasUserOverrideFile
+                                ? "Live server memory differs from config.user.jsonc on disk"
+                                : "Live server memory differs from config.jsonc on disk")
+                        </MudText>
+                        <MudText Typo="Typo.caption" Class="spt-muted">
+                            @(_hasUserOverrideFile
+                                ? "Usually caused by clicking Apply now without Save (or Save without Apply now) in /configs. Click Save & Apply Live to persist these live values, or load the saved disk config."
+                                : "Usually caused by clicking Apply now in /configs without saving to disk. Click Save & Apply Live to save these live values to config.user.jsonc, or load the saved disk config.")
+                        </MudText>
+                    </div>
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Default"
+                               Class="spt-mod-neutral-btn"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Refresh"
+                               OnClick="LoadDiskConfigIntoDraft">
+                        Load Disk Config
+                    </MudButton>
+                </div>
+            </MudAlert>
+        }
+
+        <MudTabs Elevation="0"
+                 Rounded="true"
+                 Class="spt-mod-tabs"
+                 Color="Color.Transparent"
+                 SliderColor="Color.Warning"
+                 TabPanelsClass="pt-4">
+            <MudTabPanel Text="General &amp; Rules" Icon="@Icons.Material.Filled.Tune">
+                <MudStack Spacing="4">
+                    <SptSettingSection Title="Master Switch &amp; Preset"
+                                       Subtitle="Choose your overall key drop feel. Switching to or from Casual or Maniac also resizes container grids or item caps on server restart."
+                                       Icon="@Icons.Material.Filled.AutoAwesome">
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">
+                                    <span>Enable KeysInLoot</span>
+                                    @if (!ConfigService.StartupSettings.Enabled)
+                                    {
+                                        <SptRestartBadge Tooltip="KeysInLoot booted disabled (enabled: false). Restart SPT after enabling so catalog hydration and raid hooks register." />
+                                    }
+                                </div>
+                                <div class="spt-mod-row-desc">
+                                    Master switch. Disabling takes effect on the next raid for container and world drops; startup economy/grid changes revert on restart.
+                                </div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <MudSwitch T="bool"
+                                           AriaLabel="Enable KeysInLoot"
+                                           Value="@_draft.Enabled"
+                                           ValueChanged="v => MutateDraft(() => _draft.Enabled = v)"
+                                           Color="Color.Warning" />
+                            </div>
+                        </div>
+
+                        <div class="mt-3 mb-2">
+                            <MudText Typo="Typo.subtitle2" Style="font-weight: 800;" Class="mb-2">Balance Preset</MudText>
+                            <div class="kil-preset-grid">
+                                @foreach (PresetOption preset in PresetOptions)
+                                {
+                                    bool selected = string.Equals(_draft.Preset, preset.Key, StringComparison.OrdinalIgnoreCase);
+                                    <button type="button"
+                                            class="kil-preset-card @(selected ? "is-selected" : string.Empty)"
+                                            aria-pressed="@(selected ? "true" : "false")"
+                                            @onclick="() => SelectPreset(preset.Key)">
+                                        <span class="kil-preset-title-row">
+                                            <span style="font-weight: 800; font-size: 0.95rem;">@preset.Label</span>
+                                            @if (preset.ChangesContainerGrid)
+                                            {
+                                                <span class="spt-mod-restart-badge"
+                                                      title="This preset resizes container grids or item-count caps when the SPT server starts.">
+                                                    <MudIcon Icon="@Icons.Material.Filled.RestartAlt" Size="Size.Small" Style="font-size: 0.9rem;" />
+                                                    Grid: Restart
+                                                </span>
+                                            }
+                                            else if (selected)
+                                            {
+                                                <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Warning" Size="Size.Small" />
+                                            }
+                                        </span>
+                                        <span class="spt-muted" style="display: block; font-size: 0.78rem; line-height: 1.45;">@preset.Summary</span>
+                                    </button>
+                                }
+                            </div>
+                        </div>
+
+                        @if (DraftGridDiffersFromStartup)
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-3 spt-mod-alert spt-mod-alert-warning">
+                                <strong>Restart needed for container layout:</strong> <strong>@_draft.Preset</strong> uses different container grid sizes or item-count caps than SPT booted with. Save and restart SPT for the new grid layout to apply; drop-rate odds update immediately on your next raid.
+                            </MudAlert>
+                        }
+
+                        @if (IsCustomPreset)
+                        {
+                            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mt-3 spt-mod-alert spt-mod-alert-info">
+                                Custom preset uses Section 5 (<code>custom</code>) from your config files. Keep Smart Dynamic Rules below on <strong>Preset</strong> so they do not override your <code>custom</code> block, or edit raw <code>custom</code> tables in <a href="/configs" style="color: var(--spt-info);">/configs</a> (Mods → KeysInLoot → Raw JSON).
+                            </MudAlert>
+                        }
+                    </SptSettingSection>
+
+                    <SptSettingSection Title="Global Dials &amp; Safety"
+                                       Subtitle="Applied on top of every preset immediately on your next raid."
+                                       Icon="@Icons.Material.Filled.Speed">
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Global Spawn Weight Multiplier</div>
+                                <div class="spt-mod-row-desc">Overall container key-odds dial (1.0 = preset default, 1.5 ≈ +40% more keys, 0.5 ≈ half).</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <label for="kil-spawn-weight-mult" class="spt-sr-only">Global spawn weight multiplier</label>
+                                <MudNumericField T="double"
+                                                 InputId="kil-spawn-weight-mult"
+                                                 Value="@_draft.SpawnWeightMultiplier"
+                                                 ValueChanged="v => MutateDraft(() => _draft.SpawnWeightMultiplier = ClampFinite(v, 0.0, 100.0, BalanceConstants.DefaultSpawnWeightMultiplier))"
+                                                 Variant="Variant.Outlined"
+                                                 Margin="Margin.Dense"
+                                                 Min="0.0"
+                                                 Max="100.0"
+                                                 Step="0.1"
+                                                 Adornment="Adornment.End"
+                                                 AdornmentText="x"
+                                                 Style="width: clamp(112px, 34vw, 145px);" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Max Combined Key Multiplier</div>
+                                <div class="spt-mod-row-desc">Safety cap on stacked smart rules (Level × Anti-Dupe × Quest × Wishlist). Bad-Luck Protection keys get at least 30x.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <label for="kil-max-combined-mult" class="spt-sr-only">Max combined key multiplier</label>
+                                <MudNumericField T="double"
+                                                 InputId="kil-max-combined-mult"
+                                                 Value="@_draft.MaxCombinedKeyMultiplier"
+                                                 ValueChanged="v => MutateDraft(() => _draft.MaxCombinedKeyMultiplier = ClampFinite(v, BalanceConstants.MinMaxCombinedKeyMultiplier, 1000.0, BalanceConstants.DefaultMaxCombinedKeyMultiplier))"
+                                                 Variant="Variant.Outlined"
+                                                 Margin="Margin.Dense"
+                                                 Min="@BalanceConstants.MinMaxCombinedKeyMultiplier"
+                                                 Max="1000.0"
+                                                 Step="1.0"
+                                                 Adornment="Adornment.End"
+                                                 AdornmentText="x"
+                                                 Style="width: clamp(112px, 34vw, 145px);" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Protect Single-Copy World Key Spawns</div>
+                                <div class="spt-mod-row-desc">Keeps 1-per-raid world keys (Relaxation, Skybridge, Labs residential) out of containers so containers never steal their world spawn.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <MudSwitch T="bool"
+                                           AriaLabel="Protect single-copy world key spawns"
+                                           Value="@_draft.ProtectCappedWorldKeySpawns"
+                                           ValueChanged="v => MutateDraft(() => _draft.ProtectCappedWorldKeySpawns = v)"
+                                           Color="Color.Warning" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Pre-Raid Diagnostic Receipt Logs</div>
+                                <div class="spt-mod-row-desc">Logs a compact pre-raid loot receipt per raid (session mode, active rules, container/loose stats, and spawned keys).</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <MudSwitch T="bool"
+                                           AriaLabel="Pre-raid diagnostic receipt logs"
+                                           Value="@_draft.DebugLogs"
+                                           ValueChanged="v => MutateDraft(() => _draft.DebugLogs = v)"
+                                           Color="Color.Warning" />
+                            </div>
+                        </div>
+                    </SptSettingSection>
+
+                    <SptSettingSection Title="Smart Dynamic Rules"
+                                       Subtitle="Leave any setting on Preset to inherit the active preset's tuned default, or override it explicitly."
+                                       Icon="@Icons.Material.Filled.Psychology">
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Level Progression Scaling</div>
+                                <div class="spt-mod-row-desc">Shifts rare/keycard quality upward as your PMC or FIKA squad levels up without changing total keys per 100 containers.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <SptNullableToggle Value="@_draft.EnableLevelScaling"
+                                                   ValueChanged="v => MutateDraft(() => _draft.EnableLevelScaling = v)"
+                                                   InheritedValue="@ActivePresetDefinition.SmartRules.EnableLevelScaling"
+                                                   AriaLabel="Level progression scaling" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Home-Map Affinity Boost</div>
+                                <div class="spt-mod-row-desc">Favors keys that unlock doors on the map you are currently raiding without inflating total container drops.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <SptNullableToggle Value="@_draft.EnableHomeMapBoost"
+                                                   ValueChanged="v => MutateDraft(() => _draft.EnableHomeMapBoost = v)"
+                                                   InheritedValue="@ActivePresetDefinition.SmartRules.EnableHomeMapBoost"
+                                                   AriaLabel="Home-map affinity boost" />
+                                <SptNullableNumber Value="@_draft.HomeMapBoostMultiplier"
+                                                   ValueChanged="v => MutateDraft(() => _draft.HomeMapBoostMultiplier = v)"
+                                                   InheritedValue="@ActivePresetDefinition.SmartRules.HomeMapBoostMultiplier"
+                                                   Disabled="@(!EffectiveHomeMapBoostEnabled)"
+                                                   AriaLabel="Home-map affinity boost multiplier"
+                                                   Min="1.0"
+                                                   Max="25.0"
+                                                   Step="0.1"
+                                                   Suffix="x" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Owned-Key Anti-Duplicate Dampening</div>
+                                <div class="spt-mod-row-desc">Reduces drops for standard keys you already own in usable condition (decimal 0.0–1.0; e.g., 0.65 = 35% fewer duplicates).</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <SptNullableToggle Value="@_draft.EnableOwnedKeyDampening"
+                                                   ValueChanged="v => MutateDraft(() => _draft.EnableOwnedKeyDampening = v)"
+                                                   InheritedValue="@ActivePresetDefinition.SmartRules.EnableOwnedKeyDampening"
+                                                   AriaLabel="Owned-key anti-duplicate dampening" />
+                                <SptNullableNumber Value="@_draft.OwnedKeyMultiplier"
+                                                   ValueChanged="v => MutateDraft(() => _draft.OwnedKeyMultiplier = v)"
+                                                   InheritedValue="@ActivePresetDefinition.SmartRules.OwnedKeyMultiplier"
+                                                   Disabled="@(!EffectiveOwnedKeyDampeningEnabled)"
+                                                   AriaLabel="Owned-key anti-duplicate multiplier"
+                                                   Min="0.0"
+                                                   Max="1.0"
+                                                   Step="0.05"
+                                                   Suffix="x" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row kil-sub-row @(!EffectiveOwnedKeyDampeningEnabled ? "is-disabled" : string.Empty)">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Exempt Keycards &amp; Limited-Use Keys</div>
+                                <div class="spt-mod-row-desc">Spares all Keycards, 1–10 use limited keys, and Chekannaya 15 from owned-key anti-duplicate reduction.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <SptNullableToggle Value="@_draft.ExemptKeycardsAndLimitedKeys"
+                                                   ValueChanged="v => MutateDraft(() => _draft.ExemptKeycardsAndLimitedKeys = v)"
+                                                   InheritedValue="@ActivePresetDefinition.SmartRules.ExemptKeycardsAndLimitedKeys"
+                                                   Disabled="@(!EffectiveOwnedKeyDampeningEnabled)"
+                                                   AriaLabel="Exempt keycards and limited keys" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Active Quest Key Boost</div>
+                                <div class="spt-mod-row-desc">Boosts unowned door keys required by your currently active quests until you own a copy or finish the task.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <SptNullableToggle Value="@_draft.EnableQuestKeyBoost"
+                                                   ValueChanged="v => MutateDraft(() => _draft.EnableQuestKeyBoost = v)"
+                                                   InheritedValue="@ActivePresetDefinition.SmartRules.EnableQuestKeyBoost"
+                                                   AriaLabel="Active quest key boost" />
+                                <SptNullableNumber Value="@_draft.QuestKeyBoostMultiplier"
+                                                   ValueChanged="v => MutateDraft(() => _draft.QuestKeyBoostMultiplier = v)"
+                                                   InheritedValue="@ActivePresetDefinition.SmartRules.QuestKeyBoostMultiplier"
+                                                   Disabled="@(!EffectiveQuestKeyBoostEnabled)"
+                                                   AriaLabel="Active quest key boost multiplier"
+                                                   Min="1.0"
+                                                   Max="25.0"
+                                                   Step="0.25"
+                                                   Suffix="x" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Loose World Key Spawn Boost</div>
+                                <div class="spt-mod-row-desc">Lifts ultra-low static world key spawns smoothly toward the probability ceiling while preserving 100% of mixed valuable spots (GPUs/LedXs).</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <SptNullableToggle Value="@_draft.EnableLooseKeyBoost"
+                                                   ValueChanged="v => MutateDraft(() => _draft.EnableLooseKeyBoost = v)"
+                                                   InheritedValue="@ActivePresetDefinition.LooseLoot.EnableLooseKeyBoost"
+                                                   AriaLabel="Loose world key spawn boost" />
+                                <SptNullableNumber Value="@_draft.LooseKeyMultiplier"
+                                                   ValueChanged="v => MutateDraft(() => _draft.LooseKeyMultiplier = v)"
+                                                   InheritedValue="@ActivePresetDefinition.LooseLoot.LooseKeyMultiplier"
+                                                   Disabled="@(!EffectiveLooseKeyBoostEnabled)"
+                                                   AriaLabel="Loose world key spawn multiplier"
+                                                   Min="0.0"
+                                                   Max="50.0"
+                                                   Step="0.5"
+                                                   Suffix="x" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row kil-sub-row @(!EffectiveLooseKeyBoostEnabled ? "is-disabled" : string.Empty)">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Max Loose Key Probability Ceiling</div>
+                                <div class="spt-mod-row-desc">Decimal ceiling (0.01–0.95; e.g., 0.15 = 15%, 0.25 = 25%) for boosted static world key spawns.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <SptNullableNumber Value="@_draft.MaxLooseKeyProbability"
+                                                   ValueChanged="v => MutateDraft(() => _draft.MaxLooseKeyProbability = v)"
+                                                   InheritedValue="@ActivePresetDefinition.LooseLoot.MaxLooseKeyProbability"
+                                                   Disabled="@(!EffectiveLooseKeyBoostEnabled)"
+                                                   AriaLabel="Max loose key probability ceiling"
+                                                   Min="@BalanceConstants.MinLooseSaturationCeiling"
+                                                   Max="@BalanceConstants.MaxLooseSaturationCeiling"
+                                                   Step="0.01" />
+                            </div>
+                        </div>
+                    </SptSettingSection>
+
+                    <SptSettingSection Title="Optional Key-Hunting Helpers"
+                                       Subtitle="Off by default across all presets. Takes effect live on your next raid."
+                                       Icon="@Icons.Material.Filled.BookmarkAdded">
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">EFT Wishlist Key Focus</div>
+                                <div class="spt-mod-row-desc">Boosts unowned keys &amp; keycards starred on your in-game Wishlist (auto-tapers above 8 starred keys).</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <MudSwitch T="bool"
+                                           AriaLabel="Enable EFT Wishlist key focus"
+                                           Value="@_draft.EnableWishlistKeyBoost"
+                                           ValueChanged="v => MutateDraft(() => _draft.EnableWishlistKeyBoost = v)"
+                                           Color="Color.Warning" />
+                                <label for="kil-wishlist-mult" class="spt-sr-only">EFT Wishlist key boost multiplier</label>
+                                <MudNumericField T="double"
+                                                 InputId="kil-wishlist-mult"
+                                                 Value="@_draft.WishlistKeyBoostMultiplier"
+                                                 ValueChanged="v => MutateDraft(() => _draft.WishlistKeyBoostMultiplier = ClampFinite(v, BalanceConstants.MinWishlistKeyBoostMultiplier, 25.0, BalanceConstants.DefaultWishlistKeyBoostMultiplier))"
+                                                 Disabled="@(!_draft.EnableWishlistKeyBoost)"
+                                                 Variant="Variant.Outlined"
+                                                 Margin="Margin.Dense"
+                                                 Min="@BalanceConstants.MinWishlistKeyBoostMultiplier"
+                                                 Max="25.0"
+                                                 Step="0.25"
+                                                 Adornment="Adornment.End"
+                                                 AdornmentText="x"
+                                                 Style="width: clamp(112px, 34vw, 130px);" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Active Quest Bad-Luck Protection</div>
+                                <div class="spt-mod-row-desc">Gradually ramps odds for unowned active quest keys after consecutive dry raids (saved per profile in state/).</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <MudSwitch T="bool"
+                                           AriaLabel="Enable active quest bad-luck protection"
+                                           Value="@_draft.EnableBadLuckProtection"
+                                           ValueChanged="v => MutateDraft(() => _draft.EnableBadLuckProtection = v)"
+                                           Color="Color.Warning" />
+                            </div>
+                        </div>
+
+                        @if (_draft.EnableBadLuckProtection)
+                        {
+                            <MudGrid Spacing="2" Class="pt-2">
+                                <MudItem xs="12" sm="4">
+                                    <MudNumericField T="int"
+                                                     Label="Grace Dry Raids"
+                                                     Value="@_draft.BadLuckGraceRaids"
+                                                     ValueChanged="v => MutateDraft(() => _draft.BadLuckGraceRaids = Math.Max(BalanceConstants.MinBadLuckGraceRaids, v))"
+                                                     Variant="Variant.Outlined"
+                                                     Margin="Margin.Dense"
+                                                     Min="@BalanceConstants.MinBadLuckGraceRaids"
+                                                     Max="50" />
+                                </MudItem>
+                                <MudItem xs="12" sm="4">
+                                    <MudNumericField T="double"
+                                                     Label="Step Per Dry Raid"
+                                                     Value="@_draft.BadLuckStepPerRaid"
+                                                     ValueChanged="v => MutateDraft(() => _draft.BadLuckStepPerRaid = ClampFinite(v, BalanceConstants.MinBadLuckStepPerRaid, 10.0, BalanceConstants.DefaultBadLuckStepPerRaid))"
+                                                     Variant="Variant.Outlined"
+                                                     Margin="Margin.Dense"
+                                                     Min="@BalanceConstants.MinBadLuckStepPerRaid"
+                                                     Max="10.0"
+                                                     Step="0.1"
+                                                     Adornment="Adornment.End"
+                                                     AdornmentText="x" />
+                                </MudItem>
+                                <MudItem xs="12" sm="4">
+                                    <MudNumericField T="double"
+                                                     Label="Max Bad-Luck Multiplier"
+                                                     Value="@_draft.BadLuckMaxMultiplier"
+                                                     ValueChanged="v => MutateDraft(() => _draft.BadLuckMaxMultiplier = ClampFinite(v, BalanceConstants.MinBadLuckMaxMultiplier, 50.0, BalanceConstants.DefaultBadLuckMaxMultiplier))"
+                                                     Variant="Variant.Outlined"
+                                                     Margin="Margin.Dense"
+                                                     Min="@BalanceConstants.MinBadLuckMaxMultiplier"
+                                                     Max="50.0"
+                                                     Step="0.5"
+                                                     Adornment="Adornment.End"
+                                                     AdornmentText="x" />
+                                </MudItem>
+                                <MudItem xs="12" sm="6">
+                                    <MudSwitch T="bool"
+                                               Label="Count Player Scav raids toward PMC quest streaks"
+                                               Value="@_draft.BadLuckIncludeScavRaids"
+                                               ValueChanged="v => MutateDraft(() => _draft.BadLuckIncludeScavRaids = v)"
+                                               Color="Color.Warning" />
+                                </MudItem>
+                                <MudItem xs="12" sm="6">
+                                    <MudSwitch T="bool"
+                                               Label="Include Marked keys &amp; UltraRare keycards"
+                                               Value="@_draft.BadLuckIncludeMarkedAndKeycards"
+                                               ValueChanged="v => MutateDraft(() => _draft.BadLuckIncludeMarkedAndKeycards = v)"
+                                               Color="Color.Warning" />
+                                </MudItem>
+                            </MudGrid>
+                        }
+                    </SptSettingSection>
+
+                    <SptSettingSection Title="Economy &amp; Container Grids (Startup-Only)"
+                                       Subtitle="Flea Market bans, Fence bans, and container grid sizes are applied once when the SPT server boots. Save and restart SPT for changes here to take effect."
+                                       Icon="@Icons.Material.Filled.Storefront"
+                                       RestartRequired="true"
+                                       RestartTooltip="Flea Market bans, Fence bans, and container grid or item-count changes are applied once when the SPT server starts.">
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Ban Keys from Flea Market</div>
+                                <div class="spt-mod-row-desc">Blocks all cataloged keys &amp; keycards from the Flea Market for a self-found key progression.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <MudSwitch T="bool"
+                                           AriaLabel="Ban keys from Flea Market"
+                                           Value="@_draft.BanKeysFromFlea"
+                                           ValueChanged="v => MutateDraft(() => _draft.BanKeysFromFlea = v)"
+                                           Color="Color.Warning" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Ban Keys from Fence</div>
+                                <div class="spt-mod-row-desc">Adds all cataloged keys &amp; keycards to Fence's shop blacklist.</div>
+                            </div>
+                            <div class="spt-mod-row-control">
+                                <MudSwitch T="bool"
+                                           AriaLabel="Ban keys from Fence"
+                                           Value="@_draft.BanKeysFromFence"
+                                           ValueChanged="v => MutateDraft(() => _draft.BanKeysFromFence = v)"
+                                           Color="Color.Warning" />
+                            </div>
+                        </div>
+
+                        <div class="spt-mod-row">
+                            <div class="spt-mod-row-meta">
+                                <div class="spt-mod-row-title">Container Grid &amp; Item-Count Mode</div>
+                                <div class="spt-mod-row-desc">
+                                    Active draft grid profile: <strong>@DraftGridSummary</strong>
+                                    @if (DraftGridDiffersFromStartup)
+                                    {
+                                        <span class="spt-accent"> (differs from server boot — restart SPT after saving)</span>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    </SptSettingSection>
+                </MudStack>
+            </MudTabPanel>
+
+            <MudTabPanel Text="Containers &amp; Maps"
+                         Icon="@Icons.Material.Filled.Map"
+                         BadgeData="@(ActiveMapAndContainerOverrideCount > 0 ? ActiveMapAndContainerOverrideCount : null)"
+                         BadgeColor="Color.Warning">
+                <MapsAndContainersEditor ActiveTargets="@ActivePresetDefinition.TargetKeysPer100"
+                                         MapMultipliers="@_mapMultiplierMap"
+                                         BaseMapMultipliers="@_baseMapMultiplierMap"
+                                         ContainerMultipliers="@_containerMultiplierMap"
+                                         OnMapMultiplierChanged="HandleMapMultiplierChanged"
+                                         OnMapMultiplierReset="HandleMapMultiplierReset"
+                                         OnContainerMultiplierChanged="HandleContainerMultiplierChanged" />
+            </MudTabPanel>
+
+            <MudTabPanel Text="Key Overrides"
+                         Icon="@Icons.Material.Filled.Search"
+                         BadgeData="@(ActiveKeyOverrideCount > 0 ? ActiveKeyOverrideCount : null)"
+                         BadgeColor="Color.Warning">
+                <KeyOverridesEditor CatalogKeys="@_catalogKeys"
+                                    ExcludedKeys="@_excludedKeySet"
+                                    KeyMultipliers="@_keyMultiplierMap"
+                                    OnExclusionChanged="HandleKeyExclusionChanged"
+                                    OnMultiplierChanged="HandleKeyMultiplierChanged"
+                                    OnClearAllOverrides="HandleClearAllKeyOverrides" />
+            </MudTabPanel>
+        </MudTabs>
+    </ChildContent>
+
+    <Footer>
+        @{
+            bool draftHasPendingRestart = DraftHasPendingRestart;
+        }
+        <SptActionBar HasUnsavedChanges="@_isDirty"
+                      HasSyncDrift="@_hasRuntimeDiskDivergence"
+                      IsBusy="@_isBusy"
+                      CanReset="@_hasUserOverrideFile"
+                      ShowRestartHintOnSave="@draftHasPendingRestart"
+                      SaveLabel="@((_isDirty || _hasRuntimeDiskDivergence) && draftHasPendingRestart ? "Save (Restart Needed)" : "Save & Apply Live")"
+                      StatusText="@ActionBarStatusText"
+                      OnSave="SaveAsync"
+                      OnDiscard="DiscardChanges"
+                      OnReset="ResetToDefaultsAsync" />
+    </Footer>
+</SptModPageShell>

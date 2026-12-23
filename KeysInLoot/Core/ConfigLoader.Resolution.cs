@@ -93,6 +93,40 @@ public static partial class ConfigLoader
             BadLuckIncludeMarkedAndKeycards: raw.BadLuckIncludeMarkedAndKeycards);
     }
 
+    internal static ContainerDistributionSettings ResolveDistributionPreview(
+        string? rawPreset,
+        CustomPresetConfig? custom)
+    {
+        PresetName preset = ParsePreset(rawPreset, logger: null);
+        PresetDefinition baseDef = BalanceConstants.GetPresetDefinition(preset);
+        return ResolveContainerDistribution(
+            preset,
+            preset == PresetName.Custom ? (custom ?? new CustomPresetConfig()) : null,
+            baseDef.Distribution,
+            logger: null);
+    }
+
+    internal static PresetDefinition ResolveEffectivePresetDefaults(
+        string? rawPreset,
+        CustomPresetConfig? custom)
+    {
+        PresetName preset = ParsePreset(rawPreset, logger: null);
+        PresetDefinition baseDef = BalanceConstants.GetPresetDefinition(preset);
+        if (preset != PresetName.Custom || custom == null)
+        {
+            return baseDef;
+        }
+
+        var emptyOverrides = new KeysInLootConfig { Preset = nameof(PresetName.Custom), Custom = custom };
+        return new PresetDefinition(
+            Name: PresetName.Custom,
+            Distribution: ResolveContainerDistribution(PresetName.Custom, custom, baseDef.Distribution, logger: null),
+            SmartRules: ResolveSmartRules(emptyOverrides, custom, baseDef.SmartRules, logger: null),
+            LooseLoot: ResolveLooseLoot(emptyOverrides, custom, baseDef.LooseLoot, logger: null),
+            TargetKeysPer100: ResolveTargets(custom.TargetKeysPer100Containers, baseDef.TargetKeysPer100, logger: null),
+            TierRatios: ResolveTierRatios(custom.TierRatios, baseDef.TierRatios, logger: null));
+    }
+
     private static ContainerDistributionSettings ResolveContainerDistribution(
         PresetName preset,
         CustomPresetConfig? custom,
