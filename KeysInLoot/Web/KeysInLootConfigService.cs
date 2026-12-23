@@ -236,17 +236,17 @@ public sealed class KeysInLootConfigService
 
         if (startup.Economy.BanKeysFromFlea != current.Economy.BanKeysFromFlea)
         {
-            reasons.Add("Flea Market key ban (EconomyFeature) takes effect on server startup.");
+            reasons.Add("Flea Market key ban changes are applied when the SPT server starts — save and restart SPT.");
         }
 
         if (startup.Economy.BanKeysFromFence != current.Economy.BanKeysFromFence)
         {
-            reasons.Add("Fence shop key ban (EconomyFeature) takes effect on server startup.");
+            reasons.Add("Fence shop key ban changes are applied when the SPT server starts — save and restart SPT.");
         }
 
         if (DistributionRequiresRestart(startup.Distribution, current.Distribution))
         {
-            reasons.Add("Container grid sizing and item-count caps (ContainerGridFeature) take effect on server startup.");
+            reasons.Add("Container grid sizes and item-count caps are applied when the SPT server starts — save and restart SPT.");
         }
 
         return reasons;

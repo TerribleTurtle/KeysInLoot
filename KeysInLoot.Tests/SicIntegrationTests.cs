@@ -84,6 +84,8 @@ public sealed class SicIntegrationTests
         Assert.Contains(typeof(SptRestartBadge), shellTypes);
         Assert.Contains(typeof(SptNullableToggle), shellTypes);
         Assert.Contains(typeof(SptNullableNumber), shellTypes);
+        Assert.DoesNotContain(typeof(KeysInLootPageStyles), shellTypes);
+        Assert.Equal(typeof(KeysInLootConfigPage).Namespace, typeof(KeysInLootPageStyles).Namespace);
 
         foreach (Type shellType in shellTypes)
         {
@@ -425,21 +427,29 @@ public sealed class SicIntegrationTests
         // Live-safe preset swap (Balanced -> Hardcore keeps vanilla 2x2 container distribution)
         Assert.Empty(KeysInLootConfigService.GetPendingRestartReasons(balanced, hardcore));
 
-        // ContainerGridFeature startup changes (Balanced -> Casual or Maniac)
+        // Container grid startup changes (Balanced -> Casual or Maniac) use plain-English copy
+        IReadOnlyList<string> casualReasons = KeysInLootConfigService.GetPendingRestartReasons(balanced, casual);
         Assert.Contains(
-            KeysInLootConfigService.GetPendingRestartReasons(balanced, casual),
-            static r => r.Contains("ContainerGridFeature", StringComparison.Ordinal));
+            casualReasons,
+            static r => r.Contains("Container grid", StringComparison.OrdinalIgnoreCase)
+                && !r.Contains("ContainerGridFeature", StringComparison.Ordinal));
+        IReadOnlyList<string> maniacReasons = KeysInLootConfigService.GetPendingRestartReasons(balanced, maniac);
         Assert.Contains(
-            KeysInLootConfigService.GetPendingRestartReasons(balanced, maniac),
-            static r => r.Contains("ContainerGridFeature", StringComparison.Ordinal));
+            maniacReasons,
+            static r => r.Contains("Container grid", StringComparison.OrdinalIgnoreCase)
+                && !r.Contains("ContainerGridFeature", StringComparison.Ordinal));
 
-        // EconomyFeature startup changes
+        // Economy startup changes use plain-English copy
+        IReadOnlyList<string> fleaReasons = KeysInLootConfigService.GetPendingRestartReasons(balanced, fleaBanned);
         Assert.Contains(
-            KeysInLootConfigService.GetPendingRestartReasons(balanced, fleaBanned),
-            static r => r.Contains("EconomyFeature", StringComparison.Ordinal) && r.Contains("Flea", StringComparison.Ordinal));
+            fleaReasons,
+            static r => r.Contains("Flea", StringComparison.Ordinal)
+                && !r.Contains("EconomyFeature", StringComparison.Ordinal));
+        IReadOnlyList<string> fenceReasons = KeysInLootConfigService.GetPendingRestartReasons(balanced, fenceBanned);
         Assert.Contains(
-            KeysInLootConfigService.GetPendingRestartReasons(balanced, fenceBanned),
-            static r => r.Contains("EconomyFeature", StringComparison.Ordinal) && r.Contains("Fence", StringComparison.Ordinal));
+            fenceReasons,
+            static r => r.Contains("Fence", StringComparison.Ordinal)
+                && !r.Contains("EconomyFeature", StringComparison.Ordinal));
 
         // Booted disabled -> enabled requires restart to hydrate catalog & attach hooks
         Assert.NotEmpty(KeysInLootConfigService.GetPendingRestartReasons(disabled, balanced));

@@ -20,9 +20,11 @@
 
     <ChildContent>
         <MudStack Spacing="3">
-            <div class="d-flex flex-wrap align-center gap-3">
+            <search class="d-flex flex-wrap align-center gap-3">
                 <div style="flex: 1 1 320px; min-width: min(100%, 240px);">
+                    <label for="kil-key-search" class="spt-sr-only">Search keys</label>
                     <MudTextField T="string"
+                                  InputId="kil-key-search"
                                   @bind-Value="_searchText"
                                   Immediate="true"
                                   DebounceInterval="120"
@@ -32,20 +34,23 @@
                                   Adornment="Adornment.Start"
                                   AdornmentIcon="@Icons.Material.Filled.Search"
                                   Clearable="true"
-                                  FullWidth="true" />
+                                  FullWidth="true"
+                                  UserAttributes="@SearchInputAttributes" />
                 </div>
 
-                <div class="spt-mod-nullable-pills" role="group" aria-label="Filter keys">
+                <div class="spt-mod-filter-group" role="group" aria-label="Filter keys">
                     @foreach (string filter in FilterModes)
                     {
+                        bool active = _activeFilter == filter;
                         <button type="button"
-                                class="spt-mod-nullable-pill @(_activeFilter == filter ? "is-active" : string.Empty)"
+                                class="spt-mod-filter-pill @(active ? "is-active" : string.Empty)"
+                                aria-pressed="@(active ? "true" : "false")"
                                 @onclick="() => SetFilter(filter)">
                             @FormatFilterLabel(filter)
                         </button>
                     }
                 </div>
-            </div>
+            </search>
 
             @{
                 List<KeyRowModel> filtered = BuildFilteredRows();
@@ -63,7 +68,7 @@
 
             @if (filtered.Count == 0)
             {
-                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true">
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="spt-mod-alert spt-mod-alert-info">
                     No keys match your current search or filter.
                 </MudAlert>
             }
@@ -73,27 +78,28 @@
                     @foreach (KeyRowModel row in filtered.Take(_visibleLimit))
                     {
                         string rowCss = row.IsExcluded
-                            ? "spt-mod-key-row is-excluded"
+                            ? "kil-key-row is-excluded"
                             : row.Multiplier.HasValue
-                                ? "spt-mod-key-row is-modified"
-                                : "spt-mod-key-row";
+                                ? "kil-key-row is-modified"
+                                : "kil-key-row";
+                        string multInputId = $"kil-key-mult-{row.Id}";
 
                         <div @key="row.Id" class="@rowCss">
-                            <div style="flex: 1 1 320px; min-width: min(100%, 240px);">
+                            <div style="flex: 1 1 320px; min-width: min(100%, 200px);">
                                 <div class="d-flex align-center flex-wrap gap-2">
-                                    <span style="font-weight: 800; font-size: 0.92rem;">@row.Name</span>
-                                    <span class="spt-mod-tag @GetRarityCss(row.Rarity)">@row.RarityLabel</span>
+                                    <span style="font-weight: 800; font-size: 0.92rem; overflow-wrap: anywhere;">@row.Name</span>
+                                    <span class="kil-tag @GetRarityCss(row.Rarity)">@row.RarityLabel</span>
                                     @if (row.Kind == KeyKind.Keycard)
                                     {
-                                        <span class="spt-mod-tag is-rare">Keycard</span>
+                                        <span class="kil-tag is-rare">Keycard</span>
                                     }
                                     @if (row.QuestCount > 0)
                                     {
-                                        <span class="spt-mod-tag is-quest">@row.QuestCount Quest@(row.QuestCount == 1 ? string.Empty : "s")</span>
+                                        <span class="kil-tag is-quest">@row.QuestCount Quest@(row.QuestCount == 1 ? string.Empty : "s")</span>
                                     }
                                     @if (!row.IsInCatalog)
                                     {
-                                        <span class="spt-mod-tag">Unresolved ID</span>
+                                        <span class="kil-tag">Unresolved ID</span>
                                     }
                                 </div>
                                 <div class="d-flex align-center flex-wrap gap-2 mt-1">
@@ -105,14 +111,17 @@
                                 </div>
                             </div>
 
-                            <div class="d-flex align-center flex-wrap gap-3">
+                            <div class="d-flex align-center flex-wrap gap-3" style="max-width: 100%;">
                                 <MudSwitch T="bool"
                                            Label="Exclude"
+                                           AriaLabel="@($"Exclude {row.Name}")"
                                            Value="@row.IsExcluded"
                                            ValueChanged="v => OnExclusionChanged.InvokeAsync((row.Id, v))"
                                            Color="Color.Error" />
 
+                                <label for="@multInputId" class="spt-sr-only">@($"{row.Name} drop multiplier")</label>
                                 <MudNumericField T="double?"
+                                                 InputId="@multInputId"
                                                  Value="@row.Multiplier"
                                                  ValueChanged="v => OnMultiplierChanged.InvokeAsync((row.Id, v))"
                                                  Disabled="@row.IsExcluded"
@@ -124,7 +133,7 @@
                                                  Placeholder="1.0"
                                                  Adornment="Adornment.End"
                                                  AdornmentText="x"
-                                                 Style="width: 130px;" />
+                                                 Style="width: clamp(112px, 34vw, 130px);" />
 
                                 @if (row.IsExcluded || row.Multiplier.HasValue)
                                 {
@@ -132,7 +141,7 @@
                                         <MudIconButton Icon="@Icons.Material.Filled.Close"
                                                        Size="Size.Small"
                                                        Variant="Variant.Outlined"
-                                                       aria-label="Reset key override"
+                                                       aria-label="@($"Reset {row.Name} override")"
                                                        OnClick="() => ResetSingleKeyAsync(row.Id)" />
                                     </MudTooltip>
                                 }
@@ -145,7 +154,8 @@
                 {
                     <div class="d-flex justify-center pt-2">
                         <MudButton Variant="Variant.Outlined"
-                                   Color="Color.Info"
+                                   Color="Color.Default"
+                                   Class="spt-mod-neutral-btn"
                                    Size="Size.Small"
                                    OnClick="ShowMore">
                             Show more (@(filtered.Count - _visibleLimit) remaining)
@@ -161,6 +171,13 @@
     private const int DefaultPageSize = 40;
 
     private static readonly string[] FilterModes = ["all", "modified", "quest", "keycards", "ultrarare"];
+
+    private static readonly Dictionary<string, object> SearchInputAttributes = new()
+    {
+        ["autocorrect"] = "off",
+        ["autocapitalize"] = "none",
+        ["spellcheck"] = "false"
+    };
 
     private sealed record KeyRowModel(
         string Id,

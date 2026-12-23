@@ -11,6 +11,7 @@
             double current = ContainerMultipliers.TryGetValue(family.Key, out double v) ? v : BalanceConstants.NeutralMultiplier;
             double presetTarget = ActiveTargets.ForFamily(family.Family);
             bool modified = Math.Abs(current - BalanceConstants.NeutralMultiplier) > 1e-9;
+            string inputId = $"kil-container-mult-{family.Key}";
 
             <div class="spt-mod-row">
                 <div class="spt-mod-row-meta">
@@ -20,7 +21,9 @@
                     </div>
                 </div>
                 <div class="spt-mod-row-control">
+                    <label for="@inputId" class="spt-sr-only">@($"{family.Label} key drop multiplier")</label>
                     <MudNumericField T="double"
+                                     InputId="@inputId"
                                      Value="@current"
                                      ValueChanged="val => OnContainerMultiplierChanged.InvokeAsync((family.Key, val))"
                                      Variant="Variant.Outlined"
@@ -30,7 +33,7 @@
                                      Step="0.1"
                                      Adornment="Adornment.End"
                                      AdornmentText="x"
-                                     Style="width: 140px;" />
+                                     Style="width: clamp(112px, 34vw, 140px);" />
 
                     @if (modified)
                     {
@@ -38,7 +41,7 @@
                             <MudIconButton Icon="@Icons.Material.Filled.RestartAlt"
                                            Size="Size.Small"
                                            Variant="Variant.Outlined"
-                                           aria-label="Reset container multiplier"
+                                           aria-label="@($"Reset {family.Label} multiplier")"
                                            OnClick="() => OnContainerMultiplierChanged.InvokeAsync((family.Key, BalanceConstants.NeutralMultiplier))" />
                         </MudTooltip>
                     }
@@ -51,6 +54,9 @@
                        Subtitle="Adjust container key odds on specific maps. Customs (1.20x) and paid/endgame maps (1.25x) have built-in defaults; set 1.0x to flatten any of them."
                        Icon="@Icons.Material.Filled.Map">
         <MudGrid Spacing="2">
+            @{
+                int mapIndex = 0;
+            }
             @foreach (MapRow map in GetAllMapRows())
             {
                 bool definedInBaseConfig = BaseMapMultipliers.TryGetValue(map.Slug, out double baseVal);
@@ -60,17 +66,20 @@
                 double current = MapMultipliers.TryGetValue(map.Slug, out double v) ? v : defaultVal;
                 bool modified = Math.Abs(current - defaultVal) > 1e-9;
                 bool canRemove = map.IsCustomModdedMap && !definedInBaseConfig;
+                string mapInputId = $"kil-map-mult-{mapIndex++}-{SanitizeHtmlIdSegment(map.Slug)}";
 
                 <MudItem xs="12" sm="6" md="4">
-                    <div class="spt-mod-key-row @(modified ? "is-modified" : string.Empty)">
+                    <div class="kil-key-row @(modified ? "is-modified" : string.Empty)">
                         <div style="flex: 1 1 120px; min-width: 0;">
                             <div style="font-weight: 800; font-size: 0.9rem; overflow-wrap: anywhere;">@map.Label</div>
                             <div class="spt-mono spt-muted" style="font-size: 0.72rem; overflow-wrap: anywhere;">
                                 @map.Slug · default @defaultVal.ToString("0.0#", CultureInfo.InvariantCulture)x
                             </div>
                         </div>
-                        <div class="d-flex align-center gap-1" style="flex: 0 0 auto;">
+                        <div class="d-flex align-center gap-1" style="flex: 0 0 auto; max-width: 100%;">
+                            <label for="@mapInputId" class="spt-sr-only">@($"{map.Label} key drop multiplier")</label>
                             <MudNumericField T="double"
+                                             InputId="@mapInputId"
                                              Value="@current"
                                              ValueChanged="val => OnMapMultiplierChanged.InvokeAsync((map.Slug, val))"
                                              Variant="Variant.Outlined"
@@ -87,7 +96,7 @@
                                     <MudIconButton Icon="@(canRemove ? Icons.Material.Filled.Close : Icons.Material.Filled.RestartAlt)"
                                                    Size="Size.Small"
                                                    Variant="Variant.Outlined"
-                                                   aria-label="@(canRemove ? "Remove custom map" : "Reset map multiplier")"
+                                                   aria-label="@(canRemove ? $"Remove {map.Label} custom map" : $"Reset {map.Label} multiplier")"
                                                    OnClick="() => OnMapMultiplierReset.InvokeAsync(map.Slug)" />
                                 </MudTooltip>
                             }
@@ -97,16 +106,21 @@
             }
         </MudGrid>
 
-        <div class="d-flex flex-wrap align-center gap-2 mt-4 pt-3" style="border-top: 1px solid rgba(39, 39, 42, 0.65);">
+        <div class="d-flex flex-wrap align-center gap-2 mt-4 pt-3" style="border-top: 1px solid rgba(38, 38, 44, 0.85);">
             <div style="flex: 1 1 240px; min-width: min(100%, 200px);">
+                <label for="kil-custom-map-id" class="spt-sr-only">Modded map ID</label>
                 <MudTextField T="string"
+                              InputId="kil-custom-map-id"
                               @bind-Value="_newMapId"
-                              Placeholder="Add custom or modded map ID (e.g. modded_bunker)"
+                              Placeholder="Modded map ID (e.g. modded_bunker)"
                               Variant="Variant.Outlined"
                               Margin="Margin.Dense"
-                              FullWidth="true" />
+                              FullWidth="true"
+                              UserAttributes="@MapIdInputAttributes" />
             </div>
+            <label for="kil-custom-map-mult" class="spt-sr-only">Modded map drop multiplier</label>
             <MudNumericField T="double"
+                             InputId="kil-custom-map-mult"
                              @bind-Value="_newMapMultiplier"
                              Variant="Variant.Outlined"
                              Margin="Margin.Dense"
@@ -115,9 +129,10 @@
                              Step="0.1"
                              Adornment="Adornment.End"
                              AdornmentText="x"
-                             Style="width: 120px;" />
+                             Style="width: clamp(104px, 32vw, 120px);" />
             <MudButton Variant="Variant.Outlined"
-                       Color="Color.Info"
+                       Color="Color.Default"
+                       Class="spt-mod-neutral-btn"
                        Size="Size.Small"
                        Disabled="@string.IsNullOrWhiteSpace(_newMapId)"
                        StartIcon="@Icons.Material.Filled.Add"
@@ -131,6 +146,13 @@
 @code {
     private sealed record ContainerRow(string Key, string Label, ContainerFamily Family);
     private sealed record MapRow(string Slug, string Label, bool IsCustomModdedMap);
+
+    private static readonly Dictionary<string, object> MapIdInputAttributes = new()
+    {
+        ["autocorrect"] = "off",
+        ["autocapitalize"] = "none",
+        ["spellcheck"] = "false"
+    };
 
     private static readonly IReadOnlyList<ContainerRow> ContainerFamilies =
     [
@@ -204,5 +226,22 @@
         await OnMapMultiplierChanged.InvokeAsync((trimmed, mult));
         _newMapId = string.Empty;
         _newMapMultiplier = 1.25;
+    }
+
+    private static string SanitizeHtmlIdSegment(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return "unknown";
+        }
+
+        Span<char> buffer = value.Length <= 128 ? stackalloc char[value.Length] : new char[value.Length];
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            buffer[i] = char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-';
+        }
+
+        return new string(buffer);
     }
 }

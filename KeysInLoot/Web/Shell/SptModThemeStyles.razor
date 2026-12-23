@@ -61,14 +61,13 @@
     }
 
     .spt-mod-stats {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.65rem;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(116px, 1fr));
+        gap: 0.6rem;
         max-width: 100%;
     }
 
     .spt-mod-stat-pill {
-        flex: 1 1 112px;
         min-width: 0;
         padding: 0.6rem 0.85rem;
         border: 1px solid var(--spt-mod-border);
@@ -334,12 +333,19 @@
         width: min(100%, 1240px);
         margin-inline: auto;
         box-sizing: border-box;
-        padding: 0.75rem clamp(18px, 4vw, 32px);
+        padding: 0.7rem clamp(18px, 4vw, 32px);
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: 0.65rem;
+    }
+
+    .spt-mod-action-bar-status {
+        max-width: 440px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .spt-mod-action-bar .spt-mod-save-btn {
@@ -351,11 +357,18 @@
         font-weight: 800;
     }
 
+    .mud-tabs.mud-tabs-rounded.spt-mod-tabs .mud-tabs-tabbar,
     .spt-mod-tabs .mud-tabs-tabbar {
         border-radius: var(--spt-mod-radius, 10px);
         overflow: clip;
         background: var(--spt-mod-surface, #111115);
         border: 1px solid var(--spt-mod-border, #26262c);
+    }
+
+    .spt-mod-tabs .mud-badge.mud-theme-warning {
+        background-color: #221d0a !important;
+        color: #facc15 !important;
+        border: 1px solid rgba(250, 204, 21, 0.45);
     }
 
     .spt-mod-tabs .mud-tab {
@@ -390,100 +403,22 @@
         color: #09090b;
     }
 
-    /* Temporary Wave-1 compatibility rules removed in Wave 2.1 when moved to KeysInLootPageStyles.razor */
-    .spt-mod-preset-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-        gap: 0.85rem;
-    }
-
-    .spt-mod-preset-card {
-        display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        justify-content: flex-start;
-        text-align: left;
-        cursor: pointer;
-        width: 100%;
-        padding: 0.95rem 1rem;
-        border: 1px solid var(--spt-mod-border, #26262c);
-        border-radius: var(--spt-mod-control-radius, 8px);
-        background: var(--spt-mod-bg, #0b0b0e);
-        color: var(--spt-text, #f8fafc);
-        transition: border-color 140ms ease, background 140ms ease;
-    }
-
-    .spt-mod-preset-card:hover {
-        border-color: #52525b;
-        background: #16161b;
-    }
-
-    .spt-mod-preset-card.is-selected {
-        border-color: var(--spt-accent, #facc15);
-        background: rgba(250, 204, 21, 0.08);
-        box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.35);
-    }
-
-    .spt-mod-preset-title-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.5rem;
-        margin-bottom: 0.35rem;
-    }
-
-    .spt-mod-key-row {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.75rem 1rem;
-        padding: 0.75rem 0.9rem;
-        border: 1px solid var(--spt-mod-border, #26262c);
-        border-radius: var(--spt-mod-control-radius, 8px);
-        background: var(--spt-mod-bg, #0b0b0e);
-    }
-
-    .spt-mod-key-row.is-modified {
-        border-color: rgba(56, 189, 248, 0.55);
-        background: rgba(56, 189, 248, 0.06);
-    }
-
-    .spt-mod-key-row.is-excluded {
-        border-color: rgba(248, 113, 113, 0.55);
-        background: rgba(248, 113, 113, 0.07);
-    }
-
-    .spt-mod-tag {
-        display: inline-flex;
-        align-items: center;
-        padding: 0.1rem 0.45rem;
-        border-radius: 999px;
-        border: 1px solid var(--spt-mod-border-strong, #33333a);
-        font-size: 0.7rem;
-        font-weight: 700;
-        color: var(--spt-text-muted, #a1a1aa);
-    }
-
-    .spt-mod-tag.is-quest {
-        border-color: rgba(250, 204, 21, 0.45);
-        color: var(--spt-accent, #facc15);
-    }
-
-    .spt-mod-tag.is-rare {
-        border-color: rgba(56, 189, 248, 0.45);
-        color: var(--spt-info, #38bdf8);
-    }
-
-    .spt-mod-tag.is-ultra {
-        border-color: rgba(245, 158, 11, 0.6);
-        color: #fbbf24;
-    }
-
     @@media (pointer: coarse) {
         .spt-mod-filter-pill,
         .spt-mod-nullable-pill {
             min-block-size: 44px;
+        }
+    }
+
+    @@media (max-width: 1280px) {
+        .spt-mod-action-bar-status {
+            max-width: 260px;
+        }
+    }
+
+    @@media (max-width: 1100px) {
+        .spt-mod-action-bar-status {
+            display: none;
         }
     }
 
@@ -498,34 +433,52 @@
             padding: 1rem;
         }
 
+        .spt-mod-stats {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            width: 100%;
+        }
+
         .spt-mod-action-bar {
             bottom: 64px;
         }
 
         .spt-mod-action-bar-inner {
-            padding: 0.45rem 0.75rem;
-            gap: 0.4rem;
+            padding: 0.4rem 0.75rem;
+            gap: 0.35rem;
         }
 
-        .spt-mod-action-bar-status {
+        .spt-mod-action-bar .mud-chip {
+            height: 24px;
+            font-size: 0.72rem;
+            margin: 0;
+        }
+
+        .spt-mod-action-bar-actions {
+            gap: 0.35rem !important;
+        }
+
+        .spt-mod-action-bar-actions .mud-button-icon-start {
             display: none;
         }
 
         .spt-mod-action-bar-actions .mud-button-root {
-            padding-inline: 0.55rem;
-            min-height: 30px;
-            font-size: 0.76rem;
+            padding: 0.25rem 0.48rem;
+            min-width: 0;
+            min-height: 28px;
+            font-size: 0.71rem;
+            line-height: 1.2;
         }
     }
 
     @@media (max-width: 480px) {
-        .spt-mod-tabs .mud-tab .mud-icon-root {
+        .mud-tabs.spt-mod-tabs .mud-tab .mud-icon-root {
             display: none;
         }
 
-        .spt-mod-tabs .mud-tab {
-            padding-inline: 0.65rem;
-            min-width: 0;
+        .mud-tabs.spt-mod-tabs .mud-tab {
+            padding-inline: 0.35rem !important;
+            min-width: 0 !important;
+            font-size: 0.7rem;
         }
     }
 </style>

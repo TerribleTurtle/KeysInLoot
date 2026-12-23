@@ -43,6 +43,7 @@ public partial class KeysInLootConfigPage : ComponentBase
     [Inject] private KeysInLootConfigService ConfigService { get; set; } = default!;
     [Inject] private IKeyCatalog KeyCatalog { get; set; } = default!;
     [Inject] private ISnackbar Snackbar { get; set; } = default!;
+    [Inject] private IDialogService DialogService { get; set; } = default!;
 
     private KeysInLootConfig _draft = new();
     private IReadOnlyList<KeyDescriptor> _catalogKeys = [];
@@ -54,6 +55,7 @@ public partial class KeysInLootConfigPage : ComponentBase
     private Dictionary<string, double> _containerMultiplierMap = new(StringComparer.Ordinal);
     private bool _isDirty;
     private bool _isBusy;
+    private bool _isConfirmingReset;
     private bool _hasUserOverrideFile;
     private bool _hasRuntimeDiskDivergence;
 
@@ -82,6 +84,46 @@ public partial class KeysInLootConfigPage : ComponentBase
 
     private PresetDefinition ActivePresetDefinition =>
         ConfigLoader.ResolveEffectivePresetDefaults(_draft.Preset, _draft.Custom);
+
+    private bool EffectiveHomeMapBoostEnabled =>
+        _draft.EnableHomeMapBoost ?? ActivePresetDefinition.SmartRules.EnableHomeMapBoost;
+
+    private bool EffectiveOwnedKeyDampeningEnabled =>
+        _draft.EnableOwnedKeyDampening ?? ActivePresetDefinition.SmartRules.EnableOwnedKeyDampening;
+
+    private bool EffectiveQuestKeyBoostEnabled =>
+        _draft.EnableQuestKeyBoost ?? ActivePresetDefinition.SmartRules.EnableQuestKeyBoost;
+
+    private bool EffectiveLooseKeyBoostEnabled =>
+        _draft.EnableLooseKeyBoost ?? ActivePresetDefinition.LooseLoot.EnableLooseKeyBoost;
+
+    private bool DraftHasPendingRestart
+    {
+        get
+        {
+            ResolvedSettings startup = ConfigService.StartupSettings;
+            if (!startup.Enabled && _draft.Enabled)
+            {
+                return true;
+            }
+
+            if (startup.Enabled && !_draft.Enabled)
+            {
+                return startup.Economy.BanKeysFromFlea
+                    || startup.Economy.BanKeysFromFence
+                    || startup.Distribution.OverrideLootDistribution;
+            }
+
+            if (!startup.Enabled && !_draft.Enabled)
+            {
+                return false;
+            }
+
+            return startup.Economy.BanKeysFromFlea != _draft.BanKeysFromFlea
+                || startup.Economy.BanKeysFromFence != _draft.BanKeysFromFence
+                || DraftGridDiffersFromStartup;
+        }
+    }
 
     private int ActiveKeyOverrideCount => _excludedKeySet.Count + _keyMultiplierMap.Count;
 
@@ -435,7 +477,27 @@ public partial class KeysInLootConfigPage : ComponentBase
 
     private async Task ResetToDefaultsAsync()
     {
-        if (_isBusy)
+        if (_isBusy || _isConfirmingReset || !_hasUserOverrideFile)
+        {
+            return;
+        }
+
+        bool? confirmed;
+        _isConfirmingReset = true;
+        try
+        {
+            confirmed = await DialogService.ShowMessageBoxAsync(
+                "Reset user overrides?",
+                "This deletes config.user.jsonc and reloads defaults from config.jsonc immediately. Any custom presets, map/container multipliers, or per-key overrides stored in config.user.jsonc will be permanently removed.",
+                yesText: "Delete config.user.jsonc",
+                cancelText: "Cancel");
+        }
+        finally
+        {
+            _isConfirmingReset = false;
+        }
+
+        if (confirmed != true || _isBusy || !_hasUserOverrideFile)
         {
             return;
         }
