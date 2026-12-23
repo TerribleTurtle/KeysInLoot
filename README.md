@@ -17,7 +17,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
 - Protected key spawns: Focused vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, even at 0x global or map multipliers (unless you explicitly exclude that key). Single-copy (1-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so a container roll never eats their world spawn.
 - Solo and FIKA co-op: Install on the server only. Solo raids isolate your profile automatically; FIKA co-op raids (including Headless hosts and transits) combine all active players in your squad.
 - Optional key-hunting helpers (off by default): Focus unowned keys starred on your in-game EFT Wishlist (with an 8-key cap) or ramp odds for stubborn active quest keys across dry raids while leaving Marked keys and UltraRare Keycards untouched by default.
-- Server Information Center (SIC) web UI: Open **KeysInLoot** (`/keys-in-loot`) from SPT's web dashboard (or edit raw JSON under `/configs` → **Mods**) to switch presets, tweak rules, search keys by name, turn on `debugLogs`, and apply changes live on your next raid. Saves minimal overrides to `config.user.jsonc` without touching `config.jsonc` comments, surfaces inline badges and a post-save banner for startup-only changes, flags `/configs` drift, and clears `config.user.jsonc` with **Reset Overrides**.
+- Server Information Center (SIC) web UI: Open **KeysInLoot** (`/keys-in-loot`) from SPT's web dashboard (or edit raw JSON under `/configs` → **Mods**) to switch presets, tweak rules, adjust containers/maps, search keys by name, turn on `debugLogs`, and apply changes live on your next raid. Saves minimal overrides to `config.user.jsonc` without touching `config.jsonc` comments, warns before and after saving startup-only changes, flags `/configs` drift, and clears `config.user.jsonc` via a confirmed **Reset Overrides** action.
 
 ## Install (SPT `5.0.x`)
 
@@ -65,7 +65,7 @@ How the presets differ:
 
 ## Common tweaks (SIC web UI or `config.jsonc`)
 
-Use the **KeysInLoot** page (`/keys-in-loot`) in SPT's Server Information Center to adjust presets, smart rules, maps, containers, `debugLogs`, and per-key overrides live (inline **Restart required** badges appear on startup-only Flea/Fence and container-grid options, with a top-level banner after saving changes that differ from boot), or edit `config.user.jsonc` / `config.jsonc` directly:
+Use the **KeysInLoot** page (`/keys-in-loot`) in SPT's Server Information Center (**General & Rules**, **Containers & Maps**, and **Key Overrides**) to adjust presets, smart rules, maps, containers, `debugLogs`, and per-key overrides live (startup-only Flea/Fence and container-grid changes surface inline callouts, **Save (Restart Needed)**, and a post-save banner that clears automatically if reverted to boot settings), or edit `config.user.jsonc` / `config.jsonc` directly:
 
 | Setting | Default | What it does |
 | :--- | :---: | :--- |
