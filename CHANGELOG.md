@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.1.0]
+
+> **SPT `5.0.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Mid-Wipe Safe**
+> Extract `KeysInLoot-3.1.0.zip` directly into your SPT `5.0` root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`, creating `SPT_Runtime/user/mods/KeysInLoot/`).
+> **On SPT `4.1.x`?** Stay on [`2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) — `3.x` targets `SPT ~5.0.0` and will not load on `4.1.x`.
+
+Adds a built-in SPT `5.0` Server Information Center (SIC) web configuration UI and live next-raid config reload—no extra mods or setup required.
+
+### What's New
+- Built-in Server Information Center web UI (`/keys-in-loot`): Automatically appears in SPT's SIC sidebar and Mod Pages after install, organized into three tabs (**General & Rules**, **Containers & Maps**, and **Key Overrides**) styled to match SPT `5.0` across desktop and mobile viewports.
+- Live next-raid reload & comment-preserving overrides: Switch presets (`Balanced` ↔ `Hardcore`), adjust Smart Dynamic Rules, Wishlist Key Focus, Bad-Luck Protection, `debugLogs` raid receipts, container/map multipliers, or searchable per-key exclusions and multipliers without restarting SPT. Saves only minimal diffs to `config.user.jsonc` while keeping `config.jsonc` comments and any hand-edited Section 5 `custom` overrides untouched.
+- Built-in `/configs` integration & safety guards: Registers KeysInLoot under `/configs` → **Mods** for raw JSON and `custom` table editing, detects runtime-vs-disk drift, warns automatically before and after saving startup-only Flea, Fence, or container-grid changes (clearing immediately if reverted to boot-matching settings), and requires confirmation before **Reset Overrides** deletes `config.user.jsonc`.
+
+### Upgrading from 3.0.0
+- Drop-in update: `configVersion` stays `4` and all drop-rate math and presets are unchanged. Existing `config.user.jsonc` overrides carry over cleanly.
+
+See the [README](https://github.com/TerribleTurtle/KeysInLoot#readme) for setup examples and helper details, or [How It Works](https://github.com/TerribleTurtle/KeysInLoot/blob/main/docs/how-it-works.md) for the full preset and calibration reference.
+
 ## [3.0.0]
 
 > **SPT `5.0.x` (`.NET 10`) · Server-Only *(FIKA Host Only)* · Official SPT `5.0` Release**

@@ -6,7 +6,7 @@
 ![Mid-Wipe Safe](https://img.shields.io/badge/Save_Files-Mid--Wipe_Safe-1f883d?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6e7781?style=flat-square)](LICENSE)
 
-> **SPT `5.0.x` Server Mod (`v3.0.0`).** Still on **SPT `4.1.x`**? Download [`v2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) from [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases) or the **Versions** tab on [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) (SPT `3.11` `v1.7.0` is also under **Versions** on The Forge).
+> **SPT `5.0.x` Server Mod (`v3.1.0`).** Still on **SPT `4.1.x`**? Download [`v2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) from [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases) or the **Versions** tab on [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) (SPT `3.11` `v1.7.0` is also under **Versions** on The Forge).
 
 In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static container, each map's Jackets cover only a fraction of the pool, standard Safes drop zero keys, and dozens of loose world spawns sit below 0.3%. Built for SPT `5.0.x` (EFT `1.0`), Keys In Loot makes all 231 tradable keys and keycards findable across all 15 playable maps (including Labyrinth, Icebreaker, and The Lab Dark) while keeping EFT 1.0 non-Flea story, Terminal, and Hideout-crafted keys out of random loot pools. You can also switch to the `Maniac` preset for the classic v1.7.0 3x3 Jacket drop feel.
 
@@ -22,7 +22,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
 ## Install (SPT `5.0.x`)
 
 1. Stop your SPT `5.0.x` server.
-2. Download `KeysInLoot-3.0.0.zip` from [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) or [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases). *(On SPT `4.1.x`? Use [`v2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) instead — `v3.0.0` targets `SPT ~5.0.0` only.)*
+2. Download `KeysInLoot-3.1.0.zip` from [The Forge](https://sp-mod.com/mod/1248/keys-in-loot-kil) or [GitHub Releases](https://github.com/TerribleTurtle/KeysInLoot/releases). *(On SPT `4.1.x`? Use [`v2.2.0`](https://github.com/TerribleTurtle/KeysInLoot/releases/tag/2.2.0) instead — `v3.x` targets `SPT ~5.0.0` only.)*
 3. Extract the archive into your SPT root folder (the folder containing `EscapeFromTarkov.exe` and `SPT_Runtime/`):
    ```text
    <SPT_Root>/
@@ -36,7 +36,7 @@ In vanilla Tarkov, 30 tradable keys and keycards never spawn in any static conta
    ```
 4. Start the server and confirm this line in the console:
    ```text
-   [KeysInLoot] Ready v3.0.0 (preset: Balanced, catalog: 231 keys/keycards across 17 locations).
+   [KeysInLoot] Ready v3.1.0 (preset: Balanced, catalog: 231 keys/keycards across 17 locations).
    ```
 
 > [!NOTE]
