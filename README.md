@@ -181,6 +181,10 @@ Your files stay untouched on disk. If `config.jsonc` can't be parsed, the server
 ### How do I inspect raid loot or report a bug?
 Set `"debugLogs": true` for a compact server log summary per raid, or use the [Bug Report Form](https://github.com/TerribleTurtle/KeysInLoot/issues/new?template=bug_report.yml).
 
+## How this is built
+
+AI writes the code; I handle the design, testing, and maintenance.
+
 ## Credits, license, and deeper docs
 
 Big thanks to [MusicManiac](https://github.com/MusicManiac/KeysInLoot) for creating the original [*Keys In Loot (KIL)*](https://sp-mod.com/mod/1248/keys-in-loot-kil) mod and showing how much better SPT feels when keys turn up naturally in raid, and to Solethia for the SPT 3.11 per-location and rarity-tier work that preceded the SPT 4.1 and 5.0 releases.
